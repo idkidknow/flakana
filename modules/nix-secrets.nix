@@ -48,7 +48,7 @@ in
         postBuild = ''
           wrapProgram "$out/bin/nix-secrets" --run ${lib.escapeShellArg ''
             checkout="''${FLAKANA_PRIVATE_FLAKE:-$HOME/flakana-priv}"
-            set -- --module-system nixSecretsConfigurations --flake "$checkout#${system}" "$@"
+            set -- --output-name nixSecretsConfigurations --flake "$checkout#${system}" "$@"
           ''}
         '';
       };
