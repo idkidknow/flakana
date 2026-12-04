@@ -28,10 +28,7 @@ in
       enable = true;
       activate.enable = false;
       defaultRecipients = [ "master" ];
-      identityPaths = [
-        "/home/idkana/key.txt"
-        "/etc/ssh/ssh_host_ed25519_key"
-      ];
+      identityPaths = [ "/home/keys/master.txt" ];
     };
   };
 
@@ -66,7 +63,7 @@ in
         enable = true;
         package = cliFor pkgs;
         checks.missingSecrets.enable = lib.mkDefault false;
-        identityPaths = lib.mkDefault [ "/etc/ssh/ssh_host_ed25519_key" ];
+        identityPaths = lib.mkDefault [ "/var/lib/nix-secrets/identities.txt" ];
       };
       systemd.services.nix-secrets-activate.before = lib.mkIf (
         cfg.enable && cfg.activate.enable && cfg.activate.method == "systemd"
