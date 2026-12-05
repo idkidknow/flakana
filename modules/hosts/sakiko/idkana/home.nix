@@ -72,6 +72,7 @@
         }))
         glow
         self.packages.x86_64-linux.dbx
+        self.packages.x86_64-linux.open-orpheus
       ];
 
       programs.alacritty.enable = true;
