@@ -20,11 +20,11 @@
 
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "dbx";
-  version = "0.6.75";
+  version = "0.6.77";
 
   src = fetchurl {
     url = "https://github.com/t8y2/dbx/releases/download/v${finalAttrs.version}/DBX_${finalAttrs.version}_amd64.deb";
-    hash = "sha256-W1NyPJpP3LtY/MD3B6oW/IRa/HCaZsxC+bblJxp1TWQ=";
+    hash = "sha256-cL0JsZyCD1p/t3qb9O42zhgiS7/V8pdJ5NI+KdqjN/0=";
   };
 
   nativeBuildInputs = [
