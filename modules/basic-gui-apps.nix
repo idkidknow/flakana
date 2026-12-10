@@ -10,6 +10,7 @@
         kdePackages.kate
         kdePackages.dolphin
         kdePackages.dolphin-plugins
+        qview
       ];
     };
 }

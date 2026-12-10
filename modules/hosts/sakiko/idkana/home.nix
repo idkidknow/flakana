@@ -38,7 +38,6 @@
         mission-center
         cage
         libnotify
-        qview
         zed-editor
         obsidian
         vesktop
