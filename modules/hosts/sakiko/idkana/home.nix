@@ -42,7 +42,7 @@
         obsidian
         vesktop
         vscode
-        pkgs-master.jetbrains.idea
+        pkgs-master.intellij-idea
         isd
         kdePackages.okular
         krita
