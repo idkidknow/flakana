@@ -4,7 +4,7 @@ let
 in
 {
   flake.modules.nixos."hosts/tomori" =
-    { config, ... }:
+    { pkgs, config, ... }:
     let
       cert-path = config.security.acme.certs."${domain.root}".directory;
       port = 3000;
@@ -12,6 +12,7 @@ in
     {
       services.forgejo = {
         enable = true;
+        package = pkgs.forgejo;
 
         settings = {
           server = {
