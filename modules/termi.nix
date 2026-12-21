@@ -16,6 +16,10 @@
             shape = "beam";
             unfocused_shape = "hollow";
             blink = true;
+            animation = {
+              enabled = true;
+              duration_ms = 60;
+            };
           };
           shell.program = lib.mkIf (config.programs.fish.enable) "${lib.getExe config.programs.fish.package}";
         };
