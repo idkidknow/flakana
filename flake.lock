@@ -974,6 +974,7 @@
         "rust-overlay": "rust-overlay_2",
         "selector4nix": "selector4nix",
         "system-manager": "system-manager",
+        "termi": "termi",
         "uv2nix": "uv2nix",
         "vicinae": "vicinae"
       }
@@ -1173,6 +1174,29 @@
       "original": {
         "owner": "nix-systems",
         "repo": "default",
+        "type": "github"
+      }
+    },
+    "termi": {
+      "inputs": {
+        "mvn-trace-forge": [
+          "mvn-trace-forge"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797792633,
+        "narHash": "sha256-L7pz6P6rkheEA1ckXW9KVCjYdy+KB/8qlI/7iwxSBV4=",
+        "owner": "idkidknow",
+        "repo": "termi",
+        "rev": "a9f6c4d008288c4bbbc297604d269e2d442e8d1e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "idkidknow",
+        "repo": "termi",
         "type": "github"
       }
     },

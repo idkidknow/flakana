@@ -125,6 +125,12 @@
       url = "github:Avimitin/mvn-trace-forge";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    termi = {
+      url = "github:idkidknow/termi";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.mvn-trace-forge.follows = "mvn-trace-forge";
+    };
   };
 
   outputs =
