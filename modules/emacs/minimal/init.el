@@ -29,6 +29,8 @@
 
 (delete-selection-mode 1)
 (xterm-mouse-mode 1)
+(mouse-wheel-mode 1)
+
 ;; Fido supplies vertical, flex-matching completion for M-x, files and buffers;
 ;; TAB / M-TAB use the major mode's built-in completion-at-point functions.
 (fido-vertical-mode 1)
