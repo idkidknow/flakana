@@ -12,12 +12,20 @@ final case class Box(x: Double, y: Double, w: Double, h: Double) {
   def center = Point(x + w / 2, y + h / 2)
   def right = x + w
   def bottom = y + h
+  def expand(by: Double): Box = Box(x - by, y - by, w + 2 * by, h + 2 * by)
   def contains(p: Point): Boolean =
     p.x >= x && p.y >= y && p.x < right && p.y < bottom
 }
 
 private[imgv] def clamp(x: Double, lo: Double, hi: Double): Double =
   x.min(hi).max(lo)
+
+private[imgv] final case class Size(width: Int, height: Int)
+
+private[imgv] object View {
+  val minimum = Size(220, 160)
+  val default = Size(900, 600)
+}
 
 final case class Scrollbar(
     track: Box,
@@ -35,7 +43,7 @@ final case class Scrollbar(
  */
 final class View {
   private val zero = Point(0, 0)
-  private var screen = Box(0, 0, 900, 600)
+  private var screen = Box(0, 0, View.default.width, View.default.height)
   private var floating = Option.empty[Box]
   private var imageWidth = 1
   private var imageHeight = 1
@@ -67,9 +75,42 @@ final class View {
     fit()
   }
 
-  def configure(w: Int, h: Int, asLayer: Boolean): Unit = {
+  private[imgv] def initialSize(bounds: Size, style: Style): Size = {
+    val min = View.minimum
+    def available(span: Int): Int = {
+      val margin = (span / 20).max(style.padding)
+      (span - 2 * (margin + style.border)).max(1)
+    }
+    val maxW = available(bounds.width)
+    val maxH = available(bounds.height)
+    val smallest =
+      (min.width.toDouble / width).max(min.height.toDouble / height)
+    val largest = (maxW.toDouble / width).min(maxH.toDouble / height)
+    val factor = (1 / pixelRatio).max(smallest).min(largest)
+    Size(
+      (width * factor).round.toInt.max(min.width).min(maxW),
+      (height * factor).round.toInt.max(min.height).min(maxH),
+    )
+  }
+
+  private[imgv] def centerLayer(size: Size): Unit = {
+    val w = screen.w.min(size.width)
+    val h = screen.h.min(size.height)
+    def snap(n: Double) = (n * pixelRatio).round / pixelRatio
+    window =
+      Box(snap(screen.center.x - w / 2), snap(screen.center.y - h / 2), w, h)
+  }
+
+  def configure(
+      w: Int,
+      h: Int,
+      asLayer: Boolean,
+      style: Style = Style(),
+  ): Unit = {
     if (layer) floating = Some(window)
-    screen = Box(0, 0, w, h)
+    val margin = if (asLayer) 0 else style.padding
+    val border = style.border.min((w.min(h) - 1).max(0) / 2)
+    screen = Box(margin, margin, w, h).expand(-border)
     layer = asLayer
     window =
       if (!layer) screen
@@ -77,7 +118,7 @@ final class View {
         val fw = window.w.min(w * 0.75).round.toDouble
         val fh = window.h.min(h * 0.75).round.toDouble
         val box = floating.getOrElse(Box((w - fw) / 2, (h - fh) / 2, fw, fh))
-        box.copy(w = box.w.min(w), h = box.h.min(h))
+        box.copy(w = box.w.min(screen.w), h = box.h.min(screen.h))
       }
     move(zero)
     pan(zero)
@@ -118,15 +159,16 @@ final class View {
 
   def move(delta: Point): Unit = if (layer) {
     window = window.copy(
-      x = clamp(window.x + delta.x, 0, screen.w - window.w),
-      y = clamp(window.y + delta.y, 0, screen.h - window.h),
+      x = clamp(window.x + delta.x, screen.x, screen.right - window.w),
+      y = clamp(window.y + delta.y, screen.y, screen.bottom - window.h),
     )
   }
 
+  def movesWindow(direct: Boolean): Boolean =
+    layer && (direct || (width * scale <= window.w + 0.001 && height * scale <= window.h + 0.001))
+
   def drag(delta: Point, direct: Boolean): Point = {
-    val fits =
-      width * scale <= window.w + 0.001 && height * scale <= window.h + 0.001
-    if (layer && (direct || fits)) {
+    if (movesWindow(direct)) {
       move(delta)
       zero
     } else pan(delta)
@@ -141,26 +183,29 @@ final class View {
         b: Double,
         d: Double,
         near: Boolean,
+        start: Double,
         limit: Double,
         min: Double,
     ) =
-      if (near) (clamp(a + d, 0, b - min), b)
+      if (near) (clamp(a + d, start, b - min), b)
       else (a, clamp(b + d, (a + min).min(limit), limit))
     val (l, r) = edges(
       start.x,
       start.right,
       delta.x,
       press.x < start.center.x,
-      screen.w,
-      220,
+      screen.x,
+      screen.right,
+      View.minimum.width,
     )
     val (t, b) = edges(
       start.y,
       start.bottom,
       delta.y,
       press.y < start.center.y,
-      screen.h,
-      160,
+      screen.y,
+      screen.bottom,
+      View.minimum.height,
     )
     window = Box(l, t, r - l, b - t)
     pan(zero)

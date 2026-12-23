@@ -30,6 +30,7 @@ private object Apng {
   ): Picture = {
     val width = png_get_image_width(png, info)
     val height = png_get_image_height(png, info)
+    val depth = png_get_bit_depth(png, info).toInt
     val hidden = png_get_first_frame_is_hidden(png, info).toInt
     if (
       width <= 0 || height <= 0 || width.toLong * height > Int.MaxValue / 4 ||
@@ -85,7 +86,7 @@ private object Apng {
         }
       }
     }
-    Picture(file, width, height, frames.result())
+    Picture(file, width, height, frames.result(), Metadata("APNG", depth))
   }
 
   private def over(

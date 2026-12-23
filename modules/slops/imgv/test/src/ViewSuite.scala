@@ -9,6 +9,64 @@ class ViewSuite extends munit.FunSuite {
     v
   }
 
+  test("opening an image uses one output pixel per image pixel when it fits") {
+    val v = new View
+    val bounds = Size(1600, 1000)
+    val style = Style(border = 4, shadow = 18)
+    v.load(720, 450)
+    for (ratio <- List(1.0, 1.5, 2.0)) {
+      v.pixelRatio = ratio
+      val size = v.initialSize(bounds, style)
+      v.configure(size.width + 8, size.height + 8, false, style)
+      assertEquals(v.image, v.window)
+      assertEquals(v.scale * ratio, 1.0)
+    }
+  }
+
+  test("small images grow proportionally to reach the control minimum") {
+    val v = new View
+    v.load(32, 32)
+    assertEquals(v.initialSize(Size(1280, 720), Style()), Size(220, 220))
+    v.load(12, 6)
+    assertEquals(v.initialSize(Size(1280, 720), Style()), Size(320, 160))
+    v.load(2, 4)
+    assertEquals(v.initialSize(Size(1280, 720), Style()), Size(220, 440))
+  }
+
+  test("large images fit both axes with room for the frame and shadow") {
+    val v = new View
+    val style = Style(border = 2, shadow = 40)
+    v.load(3000, 1500)
+    assertEquals(v.initialSize(Size(1000, 600), style), Size(896, 448))
+    v.load(1500, 3000)
+    assertEquals(v.initialSize(Size(1000, 600), style), Size(258, 516))
+  }
+
+  test("extreme aspect ratios leave space for the menu without cropping") {
+    val v = new View
+    v.load(9000, 100)
+    val size = v.initialSize(Size(1000, 800), Style())
+    assertEquals(size, Size(900, 160))
+    v.configure(size.width, size.height, false)
+    assertEquals(v.image, Box(0, 75, 900, 10))
+  }
+
+  test("opening a layer centers the image and later loads keep the placement") {
+    val v = new View
+    val style = Settings().layer
+    v.pixelRatio = 1.5
+    v.load(720, 450)
+    v.configure(1200, 800, true, style)
+    v.centerLayer(v.initialSize(Size(1200, 800), style))
+    assertEquals(v.window, Box(360, 250, 480, 300))
+    assertEquals(v.image, v.window)
+    v.move(Point(40, -30))
+    val moved = v.window
+    v.load(800, 1600)
+    v.configure(1200, 800, true, style)
+    assertEquals(v.window, moved)
+  }
+
   test("fit preserves aspect and reflows after rotation and resize") {
     val v = view()
     v.load(800, 400)

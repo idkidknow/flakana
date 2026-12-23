@@ -22,7 +22,28 @@ private[imgv] object Cairo {
       w: Double,
       h: Double,
   ): Unit = extern
+  def cairo_set_source_rgba(
+      c: Handle,
+      r: Double,
+      g: Double,
+      b: Double,
+      alpha: Double,
+  ): Unit = extern
+  def cairo_save(c: Handle): Unit = extern
+  def cairo_restore(c: Handle): Unit = extern
+  def cairo_clip(c: Handle): Unit = extern
+  def cairo_surface_mark_dirty(s: Handle): Unit = extern
+  def cairo_set_source_surface(
+      c: Handle,
+      s: Handle,
+      x: Double,
+      y: Double,
+  ): Unit = extern
+  def cairo_paint(c: Handle): Unit = extern
   def cairo_fill(c: Handle): Unit = extern
+  def cairo_set_line_width(c: Handle, width: Double): Unit = extern
+  def cairo_set_line_cap(c: Handle, cap: Int): Unit = extern
+  def cairo_stroke(c: Handle): Unit = extern
   def cairo_new_path(c: Handle): Unit = extern
   def cairo_move_to(c: Handle, x: Double, y: Double): Unit = extern
   def cairo_arc(

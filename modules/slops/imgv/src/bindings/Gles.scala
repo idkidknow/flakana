@@ -54,6 +54,7 @@ private[imgv] object Gles {
       kind: Int,
       data: Ptr[Byte],
   ): Unit = extern
+  def glDisable(cap: Int): Unit = extern
   def glEnable(cap: Int): Unit = extern
   def glBlendFunc(src: Int, dst: Int): Unit = extern
   def glEnableVertexAttribArray(index: Int): Unit = extern

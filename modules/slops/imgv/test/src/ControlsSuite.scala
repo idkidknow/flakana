@@ -16,6 +16,36 @@ class ControlsSuite extends munit.FunSuite {
   }
 
   test(
+    "copy is available in the layer menu only with an image and reports the result without filenames"
+  ) {
+    val empty = new Viewer
+    val c = new Controls(empty)
+    c.motion(empty.view.window.center)
+    c.button(273, true, 0)
+    c.button(273, false, 1)
+    assert(!c.panel.get.buttons.exists(_.text.startsWith("Copy image")))
+    c.copyImage()
+    assertEquals(empty.takeCopy(), None)
+    val (viewer, controls) = fixture()
+    viewer.settings = Settings(filename = false)
+    controls.motion(viewer.view.window.center)
+    controls.button(273, true, 2)
+    controls.button(273, false, 3)
+    val copy =
+      controls.panel.get.buttons.find(_.text.startsWith("Copy image")).get
+    controls.motion(copy.box.center)
+    controls.button(272, true, 4)
+    controls.button(272, false, 5)
+    assert(controls.panel.isEmpty)
+    assert(viewer.takeCopy().isDefined)
+    assertEquals(viewer.takeCopy(), None)
+    viewer.copyResult(Right(()))
+    assertEquals(controls.caption, Some("Image copied"))
+    viewer.tick(viewer.captionDeadline)
+    assertEquals(controls.caption, None)
+  }
+
+  test(
     "right click opens menu, right drag from the center resizes without opening it"
   ) {
     val (viewer, c) = fixture()
@@ -223,5 +253,156 @@ class ControlsSuite extends munit.FunSuite {
     c.button(272, false, 100)
     assertEquals(clock.frame, 100)
     assert(!clock.playing)
+  }
+
+  test(
+    "empty startup has an open action, a compact menu and no image-only actions"
+  ) {
+    val viewer = new Viewer()
+    val controls = new Controls(viewer)
+    assert(viewer.empty)
+    assertEquals(viewer.title, "imgv")
+    val p = viewer.view.window.center
+    controls.motion(p)
+    controls.button(272, true, 1)
+    controls.button(272, false, 2)
+    assertEquals(viewer.dialog, Some(Dialog.Open))
+    viewer.dialog = None
+    controls.button(273, true, 3)
+    controls.button(273, false, 4)
+    val names = controls.panel.get.buttons.map(_.text)
+    assert(names.contains("Open…") && names.contains("Settings"))
+    assert(!names.contains("Details") && !names.contains("Reset"))
+  }
+
+  test(
+    "layer dialogs share the screen with the picture and stay put while it moves"
+  ) {
+    for (kind <- List(Dialog.Settings, Dialog.Details, Dialog.Open)) {
+      val (viewer, controls) = fixture()
+      viewer.view.configure(1800, 900, true)
+      viewer.view.move(Point(-1000, 0))
+      val before = viewer.view.window
+      viewer.request(kind)
+      val panel = DialogPanel.create(viewer, kind)
+      val placed = panel.place(1800, 900, true)
+      assert(placed.x > before.right)
+      assert(placed.right <= 1800 && placed.bottom <= 900)
+      assert(!panel.captures(before.center))
+      assert(panel.captures(placed.center))
+      assertEquals(viewer.view.window, before)
+      controls.motion(before.center)
+      controls.button(272, true, 1)
+      controls.motion(before.center + Point(50, 0), 10)
+      controls.button(272, false, 20)
+      assertEquals(viewer.view.window.x, before.x + 50)
+      assertEquals(panel.place(1800, 900, true), placed)
+      val scale = viewer.view.scale
+      controls.wheel(-10)
+      assert(viewer.view.scale > scale)
+      assertEquals(viewer.dialog, Some(kind))
+    }
+  }
+
+  test(
+    "a panel uses the free side of the output and remains reachable after a resize"
+  ) {
+    val (viewer, _) = fixture()
+    viewer.view.configure(1600, 900, true)
+    viewer.view.move(Point(2000, 0))
+    val panel = new Preferences(viewer)
+    val placed = panel.place(1600, 900, true)
+    assert(placed.right < viewer.view.window.x)
+    val small = panel.place(620, 540, true)
+    assert(
+      small.x >= 0 && small.y >= 0 && small.right <= 620 && small.bottom <= 540
+    )
+  }
+
+  test("the caption expires, reappears on hover and respects the setting") {
+    val (viewer, controls) = fixture()
+    val file = viewer.picture.get.file.getName
+    assertEquals(controls.caption, Some(file))
+    viewer.tick(viewer.captionDeadline)
+    assertEquals(controls.caption, None)
+    controls.motion(viewer.view.window.origin + Point(40, 12))
+    assertEquals(controls.caption, Some(file))
+    viewer.settings = Settings(filename = false)
+    assertEquals(controls.caption, None)
+    val text = "旅行记录".repeat(60) + ".png"
+    val rect = Overlay.caption(text, 260, 1.5) { (_, _, _) => () }
+    assert(rect.w <= 261 && rect.w > 100)
+  }
+
+  test(
+    "dragging over a left-hand output transfers on release and preserves the grab"
+  ) {
+    val (viewer, c) = fixture()
+    val target = Monitor(11, "Left", Some(Box(-1200, -50, 1200, 900)))
+    viewer.monitors =
+      List(target, Monitor(22, "Right", Some(Box(0, 0, 800, 600))))
+    viewer.output = Some(22)
+    c.motion(viewer.view.window.origin + Point(20, 30))
+    c.button(272, true, 1)
+    c.motion(Point(-400, 230), 10)
+    assertEquals(viewer.transfer, None)
+    assert(c.caption.exists(_.contains("Left")))
+    c.button(272, false, 20)
+    assertEquals(viewer.transfer, Some(Transfer(target, Some(Point(780, 250)))))
+  }
+
+  test(
+    "a menu transfer works without logical geometry and panning stays local"
+  ) {
+    val (viewer, c) = fixture()
+    val target = Monitor(11, "Left", None)
+    viewer.monitors = List(target, Monitor(22, "Right", None))
+    viewer.output = Some(22)
+    val center = viewer.view.window.center
+    viewer.view.zoom(2, center)
+    c.motion(center)
+    c.button(272, true, 1)
+    c.motion(Point(-400, 230), 10)
+    c.button(272, false, 20)
+    assertEquals(viewer.transfer, None)
+    c.motion(center)
+    c.button(273, true, 30)
+    c.button(273, false, 35)
+    for (name <- List("Move to display   ›", "Left")) {
+      val button = c.panel.get.buttons.find(_.text == name).get
+      c.motion(button.box.center)
+      c.button(272, true, 40)
+      c.button(272, false, 45)
+    }
+    assertEquals(viewer.transfer, Some(Transfer(target, None)))
+  }
+
+  test(
+    "a small layer keeps file and display actions legible alongside adjustments"
+  ) {
+    val (viewer, c) = fixture(animated = true)
+    viewer.monitors = List(Monitor(1, "A", None), Monitor(2, "B", None))
+    val w = viewer.view.window
+    viewer.view.resize(w, w.center, Point(-180, -140))
+    c.motion(viewer.view.window.center)
+    c.button(273, true, 0)
+    c.button(273, false, 5)
+    def click(text: String): Unit = {
+      val buttons = c.panel.get.buttons
+      assert(buttons.forall(_.box.h >= 24))
+      c.motion(buttons.find(_.text == text).get.box.center)
+      c.button(272, true, 10)
+      c.button(272, false, 15)
+    }
+    click("Transform   ›")
+    click("+90°")
+    assertEquals(viewer.view.rotation, 1)
+    click("‹   Back")
+    click("Adjust   ›")
+    click("+")
+    assertEquals(viewer.brightness, 5)
+    click("‹   Back")
+    click("Details")
+    assertEquals(viewer.dialog, Some(Dialog.Details))
   }
 }

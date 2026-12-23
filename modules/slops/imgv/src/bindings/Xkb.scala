@@ -33,5 +33,6 @@ private[imgv] object Xkb {
       component: Int,
   ): Int = extern
   def xkb_state_key_get_one_sym(state: Handle, key: Int): Int = extern
+  def xkb_state_key_get_utf32(state: Handle, key: Int): Int = extern
   def xkb_keysym_to_lower(key: Int): Int = extern
 }

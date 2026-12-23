@@ -9,6 +9,8 @@ final class Renderer(present: () => Unit) {
   private val program = link()
   private val tone = glGetUniformLocation(program, c"tone")
   private val overlay = glGetUniformLocation(program, c"overlay")
+  private val shade = glGetUniformLocation(program, c"shade")
+  private val extent = glGetUniformLocation(program, c"extent")
   private val vertices = new Array[Float](16)
   private val limit = {
     val n = stackalloc[Int]()
@@ -16,6 +18,8 @@ final class Renderer(present: () => Unit) {
     (!n).max(1)
   }
   private val ui = texture(smooth = false)
+  private val label = texture(smooth = false)
+  private var lastCaption = Option.empty[(String, Double, Double, Box)]
   private var cached = Option.empty[Frame]
   private var tiles = Vector.empty[Tile]
   private var ratio = 1.0
@@ -113,27 +117,77 @@ final class Renderer(present: () => Unit) {
     cached = Some(frame)
   }
 
-  def draw(viewer: Viewer, controls: Controls, w: Int, h: Int): Unit = {
-    val view = viewer.view
-    ratio = view.pixelRatio
+  def clear(): Unit = {
+    glDisable(0x0c11)
+    glClearColor(0, 0, 0, 0)
+    glClear(0x4000)
+    glEnable(0x0c11)
+    present()
+  }
+
+  private def begin(scale: Double, w: Int, h: Int): Unit = {
+    ratio = scale
     width = w
     height = h
     glViewport(0, 0, w, h)
-    if (view.layer) {
-      glScissor(0, 0, w, h)
-      glClearColor(0, 0, 0, 0)
-      glClear(0x4000)
+    glScissor(0, 0, w, h)
+    glClearColor(0, 0, 0, 0)
+    glClear(0x4000)
+  }
+
+  private def shadow(box: Box, radius: Int, opacity: Int): Unit =
+    if (radius > 0) {
+      val area = box.expand(radius)
+      glUniform2f(shade, radius.toFloat, opacity / 100f)
+      glUniform2f(extent, area.w.toFloat, area.h.toFloat)
+      quad(area, Box(0, 0, 1, 1), 0, false)
+      glUniform2f(shade, 0, 0)
     }
+
+  private def paintDialog(panel: DialogPanel): Unit = {
+    glUniform1i(overlay, 1)
+    glBindTexture(Texture, ui)
+    panel.refreshTexture(ratio) {
+      Canvas.paint(panel.bounds, ratio)(panel.paint)(pixels)
+    }
+    quad(panel.bounds, Box(0, 0, 1, 1), 0, false)
+  }
+
+  private[imgv] def dialog(
+      panel: DialogPanel,
+      scale: Double,
+      w: Int,
+      h: Int,
+  ): Unit = {
+    begin(scale, w, h)
+    paintDialog(panel)
+    present()
+  }
+
+  private[imgv] def draw(
+      viewer: Viewer,
+      controls: Controls,
+      w: Int,
+      h: Int,
+      dialog: Option[DialogPanel],
+  ): Unit = {
+    val view = viewer.view
+    begin(view.pixelRatio, w, h)
+    val style = viewer.style
+    val frameBox = view.window.expand(style.border)
+    shadow(frameBox, style.padding, style.opacity)
+    if (style.border > 0) fill(frameBox, style.color)
     fill(view.window, viewer.background.rgb)
-    val frame = viewer.frame
-    if (!cached.exists(_ eq frame))
-      upload(frame, viewer.imageWidth, viewer.imageHeight)
-    glUniform1i(overlay, 0)
-    glUniform2f(tone, viewer.brightness / 100f, 1 + viewer.contrast / 100f)
-    tiles.foreach { tile =>
-      glBindTexture(Texture, tile.id)
-      filter(viewer.smooth)
-      quad(view.image, tile.source, view.rotation, view.mirror)
+    viewer.picture.foreach { photo =>
+      val frame = photo.frames(viewer.playback.frame)
+      if (!cached.exists(_ eq frame)) upload(frame, photo.width, photo.height)
+      glUniform1i(overlay, 0)
+      glUniform2f(tone, viewer.brightness / 100f, 1 + viewer.contrast / 100f)
+      tiles.foreach { tile =>
+        glBindTexture(Texture, tile.id)
+        filter(viewer.smooth)
+        quad(view.image, tile.source, view.rotation, view.mirror)
+      }
     }
     view.bars.foreach { bar =>
       def inset(b: Box) =
@@ -145,13 +199,49 @@ final class Renderer(present: () => Unit) {
         if (bar.track.contains(controls.mouse)) 0x86e4d2 else 0xc3c7d1,
       )
     }
-    controls.panel.foreach { panel =>
+    val panel = controls.panel
+    if (panel.isEmpty && dialog.isEmpty) viewer.spin.foreach { angle =>
+      val p = view.window.center
+      scissor(view.window)
+      glUniform1i(overlay, 1)
+      glBindTexture(Texture, ui)
+      Overlay.spinner(angle, ratio, !viewer.empty)(pixels)
+      quad(Box(p.x - 20, p.y - 20, 40, 40), Box(0, 0, 1, 1), 0, false)
+    }
+    panel.foreach { panel =>
       scissor(view.window)
       glUniform1i(overlay, 1)
       glBindTexture(Texture, ui)
       val area =
         Overlay.paint(panel, controls.mouse, viewer.playback, ratio)(pixels)
       quad(area, Box(0, 0, 1, 1), 0, false)
+    }
+    controls.caption.foreach { text =>
+      scissor(view.window)
+      glUniform1i(overlay, 1)
+      glBindTexture(Texture, label)
+      val maxWidth = (view.window.w - 40).max(1).min(560)
+      val size = lastCaption match {
+        case Some((name, scale, max, box))
+            if name == text && scale == ratio && max == maxWidth =>
+          box
+        case _ =>
+          val box = Overlay.caption(text, maxWidth, ratio)(pixels)
+          lastCaption = Some((text, ratio, maxWidth, box))
+          box
+      }
+      def snap(n: Double) = (n * ratio).round / ratio
+      val area = size.copy(
+        x = snap(view.window.center.x - size.w / 2),
+        y = snap(view.window.y + 14),
+      )
+      quad(area, Box(0, 0, 1, 1), 0, false)
+    }
+    dialog.foreach { panel =>
+      // A layer dialog can extend beyond the viewer's clip rectangle.
+      glScissor(0, 0, w, h)
+      shadow(panel.bounds, 18, 48)
+      paintDialog(panel)
     }
     val error = glGetError()
     if (error != 0) throw new java.io.IOException(f"GLES error 0x$error%04x")
@@ -196,7 +286,16 @@ private object Renderer {
       |uniform sampler2D image;
       |uniform vec2 tone;
       |uniform bool overlay;
+      |uniform vec2 shade;
+      |uniform vec2 extent;
       |void main() {
+      |  if (shade.x > 0.0) {
+      |    vec2 edge = extent * (0.5 - abs(uv - 0.5));
+      |    vec2 d = max(vec2(1.0) - edge / shade.x, 0.0);
+      |    float falloff = max(1.0 - length(d), 0.0);
+      |    gl_FragColor = vec4(0.0, 0.0, 0.0, shade.y * falloff * falloff);
+      |    return;
+      |  }
       |  vec4 c = texture2D(image, uv);
       |  vec3 rgb = clamp((c.rgb - 0.5) * tone.y + 0.5 + tone.x, 0.0, 1.0);
       |  gl_FragColor = overlay ? c.bgra : vec4(rgb * c.a, c.a);

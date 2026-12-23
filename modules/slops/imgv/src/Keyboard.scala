@@ -51,6 +51,12 @@ private final class Keyboard {
       xkb_state_mod_name_is_active(state, c"Mod4", 8) > 0
     }
 
+  def control: Boolean =
+    state != null && xkb_state_mod_name_is_active(state, c"Control", 8) > 0
+
+  def character(key: Int): Int =
+    if (state == null) 0 else xkb_state_key_get_utf32(state, key + 8)
+
   def symbol(key: Int): Int =
     if (state == null) 0
     else xkb_keysym_to_lower(xkb_state_key_get_one_sym(state, key + 8))

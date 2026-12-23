@@ -15,6 +15,8 @@
           libxkbcommon
           libglvnd
           cairo
+          pango
+          glib
           imagemagick
           libpng
         ];
@@ -28,6 +30,7 @@
           mill
           self.packages.${system}.mtf
           pkgs.bubblewrap
+          pkgs.wl-clipboard
         ];
       };
     };

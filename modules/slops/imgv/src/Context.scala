@@ -4,6 +4,28 @@ import cats.effect.{IO, Resource}
 import scala.scalanative.unsafe.*
 import imgv.bindings.Egl.*
 
+final class Context private (d: Handle, cfg: Handle, ctx: Handle) {
+  import Context.*
+  private var current: Handle = null
+  private lazy val renderer =
+    new Renderer(() => check(eglSwapBuffers(d, current) != 0, "eglSwapBuffers"))
+
+  private def select(surface: Handle): IO[Unit] = IO {
+    val context = if (surface == null) null else ctx
+    check(eglMakeCurrent(d, surface, surface, context) != 0, "eglMakeCurrent")
+    current = surface
+  }
+
+  /** Only the innermost active binding may use the shared renderer. */
+  def bind(window: Long): Resource[IO, Renderer] = for {
+    surface <- own("eglCreatePlatformWindowSurface") {
+      eglCreatePlatformWindowSurface(d, cfg, window.toPtr[Byte], null)
+    }(eglDestroySurface(d, _))
+    _ <- Resource.make(IO(current).flatTap(_ => select(surface)))(select)
+    result <- Resource.eval(IO(renderer))
+  } yield result
+}
+
 object Context {
   private val End = 0x3038
   private val Wayland = 0x31d8
@@ -48,7 +70,7 @@ object Context {
     !config
   }
 
-  def open(display: Long, window: Long): Resource[IO, Renderer] = for {
+  def open(display: Long): Resource[IO, Context] = for {
     _ <- Resource.onFinalize(IO(eglReleaseThread()).void)
     d <- own("eglGetPlatformDisplay")(
       eglGetPlatformDisplay(Wayland, display.toPtr[Byte], null)
@@ -58,18 +80,5 @@ object Context {
       val attrs = Array(0x3098, 2, End)
       eglCreateContext(d, cfg, null, attrs.at(0))
     }(eglDestroyContext(d, _))
-    surface <- own("eglCreatePlatformWindowSurface") {
-      eglCreatePlatformWindowSurface(d, cfg, window.toPtr[Byte], null)
-    }(eglDestroySurface(d, _))
-    _ <- Resource.make(
-      IO(check(eglMakeCurrent(d, surface, surface, ctx) != 0, "eglMakeCurrent"))
-    )(_ => IO(eglMakeCurrent(d, null, null, null)).void)
-    renderer <- Resource.eval(
-      IO(
-        new Renderer(() =>
-          check(eglSwapBuffers(d, surface) != 0, "eglSwapBuffers")
-        )
-      )
-    )
-  } yield renderer
+  } yield new Context(d, cfg, ctx)
 }

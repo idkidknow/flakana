@@ -3,10 +3,87 @@ package imgv
 import scala.scalanative.unsafe.*
 import imgv.bindings.Cairo.*
 
-/** Cairo rasterizes just the menu or scrubber into a small premultiplied ARGB
- *  texture. It never owns the window or handles input.
- */
+/** The premultiplied ARGB pixels are valid only during the upload callback. */
 object Overlay {
+  private[imgv] def spinner(angle: Double, ratio: Double, overImage: Boolean)(
+      upload: (Int, Int, Ptr[Byte]) => Unit
+  ): Unit = {
+    val n = (40 * ratio).round.toInt
+    val surface = cairo_image_surface_create(0, n, n)
+    val ctx = cairo_create(surface)
+    try {
+      cairo_scale(ctx, n / 40.0, n / 40.0)
+      if (overImage) {
+        cairo_set_source_rgba(ctx, 0.08, 0.09, 0.12, 0.78)
+        cairo_arc(ctx, 20, 20, 20, 0, 2 * math.Pi)
+        cairo_fill(ctx)
+      }
+      cairo_set_line_width(ctx, 3)
+      cairo_set_line_cap(ctx, 1)
+      cairo_set_source_rgba(ctx, 0.72, 0.82, 0.86, 0.16)
+      cairo_arc(ctx, 20, 20, 15, 0, 2 * math.Pi)
+      cairo_stroke(ctx)
+      cairo_set_source_rgb(ctx, 0.525, 0.894, 0.824)
+      cairo_arc(ctx, 20, 20, 15, angle, angle + 2.2)
+      cairo_stroke(ctx)
+      cairo_surface_flush(surface)
+      upload(n, n, cairo_image_surface_get_data(surface))
+    } finally {
+      cairo_destroy(ctx)
+      cairo_surface_destroy(surface)
+    }
+  }
+
+  def caption(text: String, maxWidth: Double, ratio: Double)(
+      upload: (Int, Int, Ptr[Byte]) => Unit
+  ): Box = Zone {
+    import bindings.Pango.*
+    import bindings.Glib.g_object_unref
+    val context =
+      pango_font_map_create_context(pango_cairo_font_map_get_default())
+    val layout = pango_layout_new(context)
+    val font = pango_font_description_from_string(c"Sans Medium")
+    try {
+      val unit = ratio * 1024 // PANGO_SCALE
+      pango_font_description_set_absolute_size(font, 14 * unit)
+      pango_layout_set_font_description(layout, font)
+      pango_layout_set_single_paragraph_mode(layout, 1)
+      pango_layout_set_text(layout, toCString(text), -1)
+      pango_layout_set_width(layout, ((maxWidth - 30) * unit).toInt.max(1))
+      pango_layout_set_ellipsize(layout, 2) // PANGO_ELLIPSIZE_MIDDLE
+      val width = stackalloc[Int]()
+      val height = stackalloc[Int]()
+      pango_layout_get_pixel_size(layout, width, height)
+      val x = (15 * ratio).round.toInt
+      val y = (7 * ratio).round.toInt
+      val w = !width + 2 * x
+      val h = !height + 2 * y
+      val surface = cairo_image_surface_create(0, w, h)
+      val ctx = cairo_create(surface)
+      try {
+        val r = w.min(h) / 2.0
+        val half = math.Pi / 2
+        cairo_arc(ctx, w - r, h / 2.0, r, -half, half)
+        cairo_arc(ctx, r, h / 2.0, r, half, 3 * half)
+        cairo_set_source_rgba(ctx, 0.08, 0.09, 0.12, 0.84)
+        cairo_fill(ctx)
+        cairo_move_to(ctx, x, y)
+        cairo_set_source_rgb(ctx, 0.96, 0.97, 0.99)
+        pango_cairo_show_layout(ctx, layout)
+        cairo_surface_flush(surface)
+        upload(w, h, cairo_image_surface_get_data(surface))
+        Box(0, 0, w / ratio, h / ratio)
+      } finally {
+        cairo_destroy(ctx)
+        cairo_surface_destroy(surface)
+      }
+    } finally {
+      pango_font_description_free(font)
+      g_object_unref(layout)
+      g_object_unref(context)
+    }
+  }
+
   def paint(panel: Panel, mouse: Point, time: Playback, ratio: Double)(
       upload: (Int, Int, Ptr[Byte]) => Unit
   ): Box = Zone {

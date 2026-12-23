@@ -9,6 +9,29 @@ import scala.scalanative.unsigned.*
 private[imgv] object Png {
   type Handle = Ptr[Byte]
 
+  // png_image (simplified API v1) handles errors internally.
+  type Image = CStruct9[
+    Handle,
+    Int,
+    Int,
+    Int,
+    Int,
+    Int,
+    Int,
+    Int,
+    CArray[Byte, Nat.Digit2[Nat._6, Nat._4]],
+  ]
+  @blocking def png_image_write_to_memory(
+      image: Ptr[Image],
+      memory: Ptr[Byte],
+      size: Ptr[CSize],
+      convertTo8Bit: Int,
+      pixels: Ptr[Byte],
+      stride: Int,
+      colormap: Ptr[Byte],
+  ): Int = extern
+  def png_image_free(image: Ptr[Image]): Unit = extern
+
   def png_get_libpng_ver(png: Handle): CString = extern
   def png_create_read_struct(
       version: CString,
@@ -24,6 +47,7 @@ private[imgv] object Png {
   ): Unit = extern
   def png_get_num_frames(png: Handle, info: Handle): Int = extern
   def png_get_first_frame_is_hidden(png: Handle, info: Handle): UByte = extern
+  def png_get_bit_depth(png: Handle, info: Handle): UByte = extern
   def png_get_image_width(png: Handle, info: Handle): Int = extern
   def png_get_image_height(png: Handle, info: Handle): Int = extern
   def png_get_rowbytes(png: Handle, info: Handle): CSize = extern

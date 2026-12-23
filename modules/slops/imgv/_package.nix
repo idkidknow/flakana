@@ -6,6 +6,8 @@
   mkMavenRepository,
   makeDesktopItem,
   copyDesktopItems,
+  makeBinaryWrapper,
+  wl-clipboard,
 }:
 clangStdenv.mkDerivation {
   pname = "imgv";
@@ -25,6 +27,7 @@ clangStdenv.mkDerivation {
     mill
     (mkMavenRepository { lockFile = ./mtf.lock.json; })
     copyDesktopItems
+    makeBinaryWrapper
   ];
 
   buildPhase = ''
@@ -36,6 +39,7 @@ clangStdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 out/nativeLink.dest/imgv "$out/bin/imgv"
+    wrapProgram "$out/bin/imgv" --prefix PATH : "${lib.makeBinPath [ wl-clipboard ]}"
     runHook postInstall
   '';
 

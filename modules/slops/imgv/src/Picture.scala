@@ -3,7 +3,7 @@ package imgv
 import cats.effect.{IO, Resource}
 import java.io.{File, IOException}
 import scala.scalanative.libc.stdio
-import scala.scalanative.unsafe.*
+import scala.scalanative.unsafe.{Size as _, *}
 import imgv.bindings.Magick.*
 
 final case class Frame(rgba: Array[Byte], delay: Int)
@@ -12,6 +12,7 @@ final case class Picture(
     width: Int,
     height: Int,
     frames: Vector[Frame],
+    metadata: Metadata = Metadata(),
 )
 
 object Picture {
@@ -26,7 +27,9 @@ object Picture {
     finally MagickRelinquishMemory(reason)
   }
 
-  def load(file: File): Picture = Zone {
+  private def withFile[A](
+      file: File
+  )(read: (Ptr[stdio.FILE], String) => A)(using Zone): A = {
     // Pass a real stream so names containing brackets or colons stay literal.
     val handle = stdio.fopen(toCString(file.getPath), c"rb")
     if (handle == null) throw new IOException("cannot open file")
@@ -34,13 +37,43 @@ object Picture {
       val ext = file.getName
         .substring(file.getName.lastIndexOf('.') + 1)
         .toLowerCase(java.util.Locale.ROOT)
+      read(handle, ext)
+    } finally stdio.fclose(handle)
+  }
+
+  private[imgv] def dimensions(file: File): Option[Size] = Zone {
+    withFile(file) { (handle, ext) =>
+      ext match {
+        case "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "apng" | "webp" =>
+          val wand = NewMagickWand()
+          if (wand == null) None
+          else
+            try {
+              if (MagickPingImageFile(wand, handle) == 0) None
+              else {
+                val w = MagickGetImageWidth(wand).toInt
+                val h = MagickGetImageHeight(wand).toInt
+                val orientation = MagickGetImageOrientation(wand)
+                Option.when(w > 0 && h > 0) {
+                  if (orientation >= 5 && orientation <= 8) Size(h, w)
+                  else Size(w, h)
+                }
+              }
+            } finally DestroyMagickWand(wand)
+        case _ => None
+      }
+    }
+  }
+
+  def load(file: File): Picture = Zone {
+    withFile(file) { (handle, ext) =>
       val animation =
         if (ext == "png" || ext == "apng") Apng.read(file, handle) else None
       animation.getOrElse {
         stdio.rewind(handle)
         decode(file, handle, ext)
       }
-    } finally stdio.fclose(handle)
+    }
   }
 
   private def decode(file: File, handle: Ptr[stdio.FILE], ext: String)(using
@@ -56,6 +89,9 @@ object Picture {
       check(input, MagickReadImageFile(input, handle) != 0)
       val count = MagickGetNumberImages(input).toInt
       check(input, count > 0)
+      MagickResetIterator(input)
+      check(input, MagickNextImage(input) != 0)
+      val metadata = Metadata.read(input)
       if (count > 1) {
         val merged = MagickCoalesceImages(input)
         check(input, merged != null)
@@ -106,7 +142,7 @@ object Picture {
           else (delay * 1000 / hz).max(10).min(Int.MaxValue).toInt,
         )
       }
-      Picture(file, width, height, frames)
+      Picture(file, width, height, frames, metadata)
     } finally DestroyMagickWand(wand)
   }
 }
@@ -118,16 +154,31 @@ final class Album private (
 ) {
   def position: String = s"${current + 1}/${files.size}"
 
-  /** Keep the last good image on a failed navigation. */
-  def read(step: Int): Picture = {
+  private[imgv] def target(from: Option[Int], step: Int): Option[Int] = {
+    val next = Math.floorMod(from.getOrElse(current) + step, files.size)
+    Option.unless(next == current)(next)
+  }
+
+  private[imgv] def name(index: Int): String = files(index).getName
+
+  private[imgv] def neighbor(index: Int, step: Int): (Album, Picture) = {
+    val next = new Album(files, current, directory)
+    (next, next.readFrom(index, step))
+  }
+
+  def read(step: Int): Picture = readFrom(current + step, step)
+
+  private def readFrom(start: Int, step: Int): Picture = {
     val attempts =
       if (step != 0) files.size - 1 else if (directory) files.size else 1
     var n = 0
     while (n < attempts) {
       val i = Math.floorMod(
-        current + (if (step == 0) n else step * (n + 1)),
+        start + (if (step == 0) n else step * n),
         files.size,
       )
+      if (step != 0 && i == current)
+        throw new IOException("no other readable images")
       val file = files(i)
       try {
         val picture = Picture.load(file)
@@ -153,6 +204,13 @@ object Album {
       .split(" ")
       .toSet
 
+  def supported(name: String): Boolean = {
+    val dot = name.lastIndexOf('.')
+    dot >= 0 && extensions.contains(
+      name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT)
+    )
+  }
+
   def open(path: String): Album = {
     val file = new File(path).getAbsoluteFile
     val directory = file.isDirectory
@@ -160,11 +218,7 @@ object Album {
       throw new IOException(s"$file: no such image")
     val parent = if (directory) file else file.getParentFile
     val entries = Option(parent.listFiles()).toVector.flatten.filter { entry =>
-      val name = entry.getName
-      val dot = name.lastIndexOf('.')
-      dot >= 0 && extensions.contains(
-        name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT)
-      ) && entry.isFile
+      supported(entry.getName) && entry.isFile
     }
     val files =
       (if (directory || entries.contains(file)) entries else entries :+ file)
