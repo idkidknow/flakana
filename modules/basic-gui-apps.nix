@@ -1,3 +1,4 @@
+{ self, ... }:
 {
   flake.modules.homeManager.common-desktop =
     { pkgs, ... }:
@@ -10,7 +11,7 @@
         kdePackages.kate
         kdePackages.dolphin
         kdePackages.dolphin-plugins
-        qview
+        self.packages.${pkgs.stdenv.hostPlatform.system}.imgv
       ];
     };
 }
