@@ -39,6 +39,7 @@
         ))
         google-chrome
         self.packages.x86_64-linux.dbx
+        intellij-idea
       ];
 
       flakana.emacs.enable = true;
