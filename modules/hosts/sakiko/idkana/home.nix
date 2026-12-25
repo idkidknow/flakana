@@ -53,7 +53,7 @@
         kdePackages.kdenlive
         wl-clipboard
         wakatime-cli
-        old-pkgs.anki
+        anki-bin
         thunderbird
         elan
         android-tools
