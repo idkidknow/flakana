@@ -32,6 +32,7 @@ stdenv.mkDerivation {
   ];
 
   env = {
+    LC_ALL = "C.UTF-8";
     JAVA_HOME = graalvm.home;
     GRAALVM_HOME = graalvm.home;
     GRAALVM_REACHABILITY_METADATA = reachabilityMetadata;

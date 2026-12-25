@@ -8,7 +8,6 @@ import fs2.Stream
 import fs2.io.file.Files
 import fs2.io.file.Path
 import fs2.io.process.ProcessBuilder
-import fs2.io.process.Redirect
 import io.circe.generic.auto.*
 
 import java.nio.charset.StandardCharsets
@@ -75,7 +74,7 @@ object Flakana {
       }
     }
 
-    rg(marker.regex, path / "flakana")
+    rg(marker.regex, path / "flakana", fileType = "nix")
       .evalMap { result =>
         IO.println(s"${result.path}:${result.lineNumber}")
           *> IO.println(result.line)
@@ -109,16 +108,13 @@ object Flakana {
     val dst = path / "flakana-priv"
     val files = ProcessBuilder("jj", "file", "list", "-T", "path ++ \"\\0\"")
       .withWorkingDirectory(src)
-      .spawn[IO]
-      .use { proc =>
-        proc.stdout
-          .split(_ == 0.toByte)
-          .filter(_.nonEmpty)
-          .map(chunk => new String(chunk.toArray, StandardCharsets.UTF_8))
-          .map(src.resolve)
-          .compile
-          .to(Set)
-      }
+      .stdoutBytes()
+      .split(_ == 0.toByte)
+      .filter(_.nonEmpty)
+      .map(chunk => new String(chunk.toArray, StandardCharsets.UTF_8))
+      .map(src.resolve)
+      .compile
+      .to(Set)
       .await
     val dirs = files.flatMap { file =>
       Iterator.unfold(file.parent) {
@@ -156,6 +152,11 @@ object Flakana {
         s"+ /${relPath}"
       }
     val rules = preserveRules ++ dirRules ++ fileRules ++ Seq("- *")
+    val stdin = Stream
+      .emits(rules)
+      .covary[IO]
+      .map(_ + '\u0000')
+      .through(fs2.text.utf8.encode)
 
     ProcessBuilder(
       "rsync",
@@ -168,24 +169,7 @@ object Flakana {
       "--info=progress2",
       s"$src/",
       s"$dst/",
-    )
-      .withStdin(Redirect.Pipe)
-      .withStdout(Redirect.Inherit)
-      .withStderr(Redirect.Inherit)
-      .spawn[IO]
-      .useOn { proc =>
-        val stdin = Stream
-          .emits(rules)
-          .covary[IO]
-          .map(_ + '\u0000')
-          .through(fs2.text.utf8.encode)
-          .through(proc.stdin)
-          .compile
-          .drain
-        val (_, exitValue) = (stdin, proc.exitValue).parTupled.await
-        IO.println(s"rsync: exit $exitValue")
-      }
-      .await
+    ).runWithInput(stdin).await
   }
 
   def osBuild(path: Path): IO[Path] = asyncScope[IO] {

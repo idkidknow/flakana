@@ -60,7 +60,7 @@ object main extends IOApp {
         path.map(_.flatMap(Flakana.syncPriv))
       } orElse Opts.subcommand(
         name = "track",
-        help = """Track "# track" comments in flakana.""",
+        help = """Track "# track" comments in flakana's .nix files.""",
       ) {
         path.map(_.flatMap(Flakana.track))
       } orElse Opts.subcommand(
