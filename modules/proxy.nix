@@ -9,6 +9,16 @@
     let
       cfg = config.flakana.proxy;
       tailscaleSocksPort = 1055;
+
+      # track (nixos-unstable): https://github.com/NixOS/nixpkgs/pull/607227
+      # track: https://github.com/cilium/ebpf/issues/2152
+      daePatched = pkgs.dae.overrideAttrs (oldAttrs: {
+        postConfigure = (oldAttrs.postConfigure or "") + ''
+          go mod download github.com/cilium/ebpf
+          substituteInPlace "$GOPATH/pkg/mod/github.com/cilium/ebpf@v0.22.0/btf/kernel.go" \
+            --replace-fail 'return s == "vmlinux"' 'return s == "vmlinux" || filepath.Ext(s) == ".extra"'
+        '';
+      });
     in
     {
       options = {
@@ -46,6 +56,7 @@
 
         services.dae = {
           enable = true;
+          package = daePatched;
           # world-readable in the nix store
           config = ''
             global {

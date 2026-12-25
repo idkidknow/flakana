@@ -11,7 +11,7 @@
 
     nixpkgs-master.url = "github:NixOS/nixpkgs/master";
 
-    # nixpkgs-8ce4ef6c.url = "github:NixOS/nixpkgs?rev=8ce4ef6cb6f871616146b9fe26d2a5ae594e94fe";
+    nixpkgs-23bf3288.url = "github:NixOS/nixpkgs?rev=23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
 
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
@@ -97,7 +97,7 @@
     };
 
     nix-cachyos-kernel = {
-      url = "github:xddxdd/nix-cachyos-kernel/f20c85dac2eef06564ebc27729264f4f75ae7e1c";
+      url = "github:xddxdd/nix-cachyos-kernel";
     };
 
     selector4nix = {
