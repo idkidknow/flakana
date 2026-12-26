@@ -1,0 +1,172 @@
+package waike.shell.panels
+
+import waike.config.Side
+import waike.shell.*
+import waike.shell.Message.*
+import waike.shell.preferences.SettingsPanel
+import waike.graphics.*
+import waike.ui.*
+import waike.ui.View.*
+
+private[waike] object PanelView {
+  val resultStride = 58f
+}
+
+private[waike] final class PanelView(
+    val state: Model,
+    val popup: Popup,
+    screen: Size,
+    val metrics: Metrics,
+) {
+  private val theme = state.theme
+  private[panels] val words = state.labels
+  private[panels] val palette = theme.colors
+  private[panels] val widgets = new Widgets(palette, (theme.radius * .65f).min(16))
+  private[panels] val info = state.info
+  private[panels] val machine = info.machine
+  private[panels] val output = popup.output
+  private[panels] val bar = state.bar(output)
+  private[panels] val small = Font(12, 500)
+  private[panels] val body = Font(14, 550)
+  private[panels] val strong = Font(15, 650)
+
+  private[panels] val compact = screen.w < 450
+  private[panels] val pad = if (compact) 14f else 22f
+  private val maxWidth =
+    if (popup.panel == Panel.Settings) 824f
+    else if (popup.panel.inHub) 438f
+    else if (popup.panel == Panel.Tray) 304f
+    else 392f
+  private[panels] val width =
+    (screen.w - (if (bar.enabled) bar.zone else 0) - 14).max(1).min(maxWidth)
+  private val limit =
+    if (popup.panel == Panel.Settings) 40f.min(screen.h * .06f)
+    else (bar.margin + theme.radius * 1.75f + 6).min(screen.h * .12f)
+  private[panels] val available = (screen.h - 2 * limit).max(1)
+  private val settingsHeight = available.min(724)
+  private[panels] val results = popup.results(state)
+  def selectedKey: Option[String] = results.lift(popup.selected).map(r => "result-" + r.id)
+
+  private[panels] val stackSearch = width - pad * 2 < 310
+  private val searchChrome = if (stackSearch) 199f else 155f
+  private val listRows = ((available - searchChrome) / PanelView.resultStride).toInt.max(1).min(7)
+  private val searchHeight = searchChrome + PanelView.resultStride * listRows
+
+  def frame(preferred: Size, anchor: Float): Rect = {
+    val rail = Chrome.rail(screen, bar)
+    val target = popup.panel match {
+      case Panel.Home | Panel.Tools => preferred.h.min(605f)
+      case Panel.Launcher | Panel.Windows =>
+        searchHeight.min(if (results.isEmpty) 349f else preferred.h)
+      case Panel.Settings => settingsHeight
+      case Panel.Calendar => 546f
+      case Panel.Network => 540f
+      case Panel.Audio => preferred.h.max(255).min(578)
+      case Panel.Media if info.track.isEmpty => 280f
+      case Panel.Performance => 428f
+      case Panel.Notifications =>
+        if (state.inbox.entries.size > 1) 564f else 564f.min(preferred.h.max(348))
+      case Panel.Session if popup.confirm.isDefined => 222f
+      case Panel.Tray => preferred.h.max(192).min(552)
+      case _ => preferred.h
+    }
+    val h = target.min(available)
+    val x =
+      if (bar.side == Side.Left) (if (bar.enabled) rail.right else 0f)
+      else (if (bar.enabled) rail.x else screen.w) - width
+    val placement = if (popup.panel.inHub) 605f.min(available) else h
+    val y =
+      if (popup.panel == Panel.Settings) (screen.h - placement) / 2
+      else (anchor - placement / 2).max(limit).min(screen.h - limit - placement)
+    Rect(x, y, width, h)
+  }
+
+  private[panels] def close = widgets.iconButton(
+    "close",
+    Icons.close,
+    Close,
+    words.close,
+    palette.muted,
+    palette.surface,
+    32,
+    16,
+  )
+
+  private[panels] def heading(
+      title: String,
+      leading: String,
+      subtitle: String = "",
+      action: Option[View[Message]] = None,
+  ): View[Message] = {
+    val name = label(title, Font(20, 650), palette.text)
+    val text =
+      if (subtitle.isEmpty) name.grow()
+      else column(2)(name, label(subtitle, small, palette.muted)).wrapHeight.grow()
+    val controls = Vector(icon(leading, 21, palette.accent), text) ++ action :+ close
+    row(12)(controls*).height(48)
+  }
+
+  private[panels] def card[A](v: View[A]): View[A] = v.surface(palette.surface, widgets.radius)
+
+  private[panels] def empty(iconName: String, title: String, detail: String = ""): View[Nothing] = {
+    val message = Vector(
+      icon(iconName, 30, palette.muted),
+      label(title, strong, palette.text, Align.Center),
+    ) ++ Option.when(detail.nonEmpty)(label(detail, small, palette.muted, Align.Center))
+    column(10)((space +: message :+ space)*).pad(12, 0).grow()
+  }
+
+  private[panels] def keyButton(
+      id: String,
+      labelText: String,
+      path: String,
+      msg: Message,
+      active: Boolean = false,
+      color: Color = palette.accent,
+  ): View[Message] =
+    widgets
+      .button(id, msg, if (active) color.opacity(.15f) else palette.surface, 12)(
+        row(9)(
+          icon(path, 17, if (active) color else palette.muted),
+          label(labelText, body, if (active) color else palette.text).grow(),
+        ).pad(13, 0)
+      )
+      .height(42)
+
+  def view: View[Message] = {
+    val contents = popup.panel match {
+      case Panel.Home | Panel.Launcher | Panel.Windows | Panel.Tools => new HubPanel(this).view
+      case Panel.Calendar => new CalendarPanel(this).calendar
+      case Panel.Controls => new ControlsPanel(this).controls
+      case Panel.Audio => new ControlsPanel(this).audioDevices
+      case Panel.Network => new NetworkPanel(this).networks
+      case Panel.Appearance => new AppearancePanel(this).view
+      case Panel.Settings => new SettingsPanel(state, width, settingsHeight).view
+      case Panel.Media => new MediaPanel(this).media
+      case Panel.Performance => new ControlsPanel(this).performance
+      case Panel.Notifications => new NotificationPanel(this).notifications
+      case Panel.Session => new MenuPanel(this).session
+      case Panel.Tray => new MenuPanel(this).tray
+    }
+    val scroll = popup.panel match {
+      case Panel.Home | Panel.Tools | Panel.Launcher | Panel.Windows | Panel.Notifications |
+          Panel.Tray | Panel.Audio | Panel.Network | Panel.Settings =>
+        false
+      case Panel.Controls => available < 544
+      case Panel.Appearance => true
+      case Panel.Calendar => available < 360
+      case Panel.Media | Panel.Session => available < 496
+      case Panel.Performance => available < 370
+    }
+    val content = if (scroll) {
+      val natural = popup.panel match {
+        case Panel.Calendar => contents.height(320)
+        case Panel.Performance => contents.height(388)
+        case _ => contents
+      }
+      stack(natural.scroll("viewport"))
+    } else contents
+    val padded = if (popup.panel == Panel.Settings) content else content.pad(pad, 20)
+    padded.keyed(popup.panel.toString)
+  }
+}

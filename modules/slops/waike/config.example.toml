@@ -1,0 +1,155 @@
+# All keys are optional. The active entries below are the defaults.
+# Validate edits with waike --check-config -c PATH.
+
+[general]
+language = "auto" # auto / en / zh
+focus_minutes = 25 # 1–180
+refresh_seconds = 5 # System statistics, 2–120
+
+[theme]
+# Dark presets include midnight, fjord, plum, lagoon, ember, mocha, gruvbox and dracula.
+# Light presets include dawn, sage, linen and sakura.
+preset = "midnight"
+font = "sans-serif"
+mono = "monospace"
+icon_theme = "hicolor"
+opacity = 97 # 40–100
+radius = 22 # 0–32
+motion = true
+
+# Set theme.preset to "coast" to use this palette. Omitted colors come from lagoon.
+# [theme.palettes.coast]
+# preset = "lagoon"
+# base = "#181e29"
+# surface = "#252d3b"
+# text = "#eff3fa"
+# muted = "#a9b4c7"
+# accent = "#9ce1dc"
+# secondary = "#c6bbfa"
+# warm = "#ffc3a4"
+# danger = "#ff9ba8"
+
+[bar]
+enabled = true
+side = "left" # left / right
+width = 52 # 44–84
+margin = 8 # 0–40, zero sits flush against the edge
+reserve = true # Keep windows clear of the bar and both margins.
+
+# Set all three groups together. Use at least one module and no duplicates.
+# Add "dock" for favorites and windows on this output.
+[bar.modules]
+start = ["launcher", "workspaces", "windows"]
+center = ["clock"]
+end = ["media", "stats", "tray", "notifications", "status", "session"]
+
+[modules]
+menu_tab = "home" # home / launcher / windows / tools
+workspace_style = "numbers" # numbers / icons / dots
+show_empty = true
+window_icon = false
+dock_limit = 5 # 1–10
+dock_running = true
+clock_12h = false
+clock_date = "day" # day / month_day / none
+media_cover = true
+stats_numbers = false
+tray_limit = 4 # 0–8, zero puts all icons in the tray panel
+tray_size = 18 # 14–24
+unread_count = false
+show_network = true
+show_volume = true
+hide_full_battery = false
+show_light = true # Backlight slider on this output
+session_overview = true
+
+[wallpaper]
+# "none" leaves the existing background in place while playback is paused.
+# Other sources include the scenes below, "#24304A", absolute paths and "~/Pictures/sky.jpg".
+source = "none"
+playlist = ["landscape", "aurora", "dunes"] # Any source except "none"
+playing = false
+order = "sequential" # sequential / shuffle / pingpong
+minutes = 15 # 1–180
+duration_ms = 1400 # 300–2500
+# Use [] for instant changes or several effects for random selection.
+# ink / glass / eclipse / zephyr / fireflies / relief / silver / opal / silk / mist
+transitions = ["ink"]
+
+# Use niri msg outputs for connector names. Omitted keys inherit the defaults above.
+# [outputs.DP-1.bar]
+# side = "right"
+# [outputs.DP-1.modules]
+# show_light = false
+# [outputs.DP-1.wallpaper]
+# source = "landscape"
+# [outputs."HDMI.1".bar]
+# enabled = false
+
+[launcher]
+favorites = [] # Desktop IDs such as ["termi.desktop", "firefox.desktop"]
+
+# Shortcuts follow favorites. Start a query with > to search only shortcuts.
+# [[launcher.shortcuts]]
+# name = "Project folder"
+# description = "Open in the file manager"
+# icon = "files"
+# command = ["xdg-open", "~/project"]
+# keywords = ["project", "work"]
+
+# Use one array element per argument. No shell expansion except ~ and ~/.
+# An empty array hides the action.
+[commands]
+terminal = ["termi"]
+files = ["xdg-open", "~"]
+lock = ["swaylock"]
+suspend = ["systemctl", "suspend"]
+logout = ["niri", "msg", "action", "quit", "--skip-confirmation"]
+reboot = ["systemctl", "reboot"]
+poweroff = ["systemctl", "poweroff"]
+
+[notifications]
+enabled = true
+output = "focused" # A disconnected connector falls back to the focused output.
+sound = true # Low urgency is always silent.
+muted_apps = [] # Desktop IDs or app names to send straight to the notification center
+history_limit = 50 # 1–200 expired entries
+toast_enabled = true
+toast_body = true
+toast_countdown = true
+toast_seconds = 6 # 1–30, capped by shorter application timeouts
+toast_limit = 3 # 1–4
+toast_position = "auto" # auto / topleft / topright / bottomleft / bottomright
+# First match wins. Match a desktop ID, an app name or "*".
+# delivery = standard / priority / quiet / block. Zero seconds uses the global duration.
+# rules = [
+#   { app = "org.telegram.desktop", delivery = "priority", seconds = 9 },
+#   { app = "Mail", category = "email.arrived", preview = false, sound = false },
+#   { app = "*", urgency = "low", delivery = "quiet", archive = false },
+# ]
+
+# Hiding an indicator keeps the corresponding device control available.
+[osd]
+enabled = true
+speaker = true
+microphone = true
+brightness = true
+output = "focused"
+position = "bottom" # top / center / bottom
+margin = 32 # 0–160, ignored when centered
+width = 304 # 220–480
+duration_ms = 1450 # 300–5000
+percentage = true
+
+[services]
+tray = true
+audio = true
+media = true
+network = true
+brightness = true
+
+[gui]
+remember = true # Disable to keep subsequent edits in memory until exit.
+fixed = [] # Lock fields or groups, e.g. ["bar.side", "theme", "services.network"]
+# [gui.outputs]
+# eDP-1 = ["bar.enabled", "wallpaper.source"]

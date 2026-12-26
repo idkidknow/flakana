@@ -1,0 +1,213 @@
+//| extends: mill.script.ScalaModule.Raw
+//| scalaVersion: 3.10.1
+//| moduleDeps: [Services.scala]
+
+package integration
+
+import Session.*
+import Support.*
+import java.nio.{ByteBuffer, ByteOrder}
+import scala.util.Using
+
+final class Hardware(session: Session) {
+  import session.*
+  private val sink = "@DEFAULT_AUDIO_SINK@"
+  private val source = "@DEFAULT_AUDIO_SOURCE@"
+  private def wp(args: String*) = run(("wpctl" +: args)*)
+  private def volume(device: String) = wp("get-volume", device)
+  private def set(level: Int, device: String = sink) = wp("set-volume", device, s"$level%")
+
+  def check(): Unit = {
+    require(env("PIPEWIRE_RUNTIME_DIR") == root.toString && env("PIPEWIRE_REMOTE") == "pipewire-0")
+    os.write.over(settings, config.replace("network = false", "network = true"))
+    sway(s"output $primary scale 1")
+    sway(s"focus output $primary")
+    move(34, 450)
+    val conf = root / "config/pipewire/pipewire.conf.d/40-test.conf"
+    os.write(
+      conf,
+      """context.objects = [
+ { factory = adapter args = { factory.name = support.null-audio-sink
+   node.name = waike-test node.description = Studio media.class = Audio/Sink audio.position = [ FL FR ] } }
+ { factory = adapter args = { factory.name = support.null-audio-sink
+   node.name = waike-speakers node.description = Speakers media.class = Audio/Sink audio.position = [ FL FR ] } }
+ { factory = adapter args = { factory.name = support.null-audio-sink
+   node.name = waike-test-mic node.description = Microphone media.class = Audio/Source/Virtual audio.position = [ FL FR ] } }
+]
+""",
+      createFolders = true,
+    )
+    Using.Manager { use =>
+      use(start("pipewire", "pipewire"))
+      eventually("private audio graph")(os.exists(root / "pipewire-0"))
+      // The policy profile skips host device discovery. Only the three virtual nodes exist.
+      use(start("wireplumber", "wireplumber", "-p", "policy"))
+      eventually("default virtual sink")(
+        attempt("wpctl", "get-volume", sink).out.text().contains("Volume:")
+      )
+      Services(session, Service.Network) { network =>
+        val privateBus = env.updated("DBUS_SYSTEM_BUS_ADDRESS", address)
+        Using.resource(startWith(privateBus, "hardware-shell", bin)) { _ =>
+          eventually("hardware session")(frame().near(34, 21, accent))
+          pause(600)
+          checkSound()
+          val before = frame().rgb(748, 827)
+          set(35)
+          eventually("volume OSD", 4)(frame().near(663, 827, accent))
+          assert(!frame().near(748, 827, accent))
+          set(88)
+          eventually("OSD follows hotkey repeats", 2)(frame().near(748, 827, accent))
+          eventually("OSD expiry", 3)(frame().near(748, 827, before))
+          toggle("controls")
+          checkNetwork(network)
+          checkAudio()
+        }
+      }
+    }.get
+    os.write.over(settings, config)
+  }
+
+  private def checkSound(): Unit = {
+    val pcm = root / "monitor.raw"
+    Using.resource(
+      start(
+        "monitor",
+        "pw-record",
+        "--raw",
+        "--format",
+        "s16",
+        "--channels",
+        "2",
+        "-P",
+        "{ stream.capture.sink = true }",
+        pcm.toString,
+      )
+    ) { _ =>
+      eventually("null sink monitor")(os.exists(pcm) && os.size(pcm) > 16384)
+      def peak: Int = {
+        val samples =
+          ByteBuffer.wrap(os.read.bytes(pcm)).order(ByteOrder.nativeOrder()).asShortBuffer()
+        var max = 0
+        while (samples.hasRemaining) max = math.max(max, samples.get().toInt)
+        max
+      }
+      run("notify-send", "-u", "low", "-t", "500", "Quiet")
+      run("notify-send", "-h", "boolean:suppress-sound:true", "-t", "500", "Silent")
+      pause(650)
+      assert(peak < 8, "low or suppressed notice played a sound")
+      run("notify-send", "-t", "500", "Message")
+      eventually("notification reached virtual sink", 4)(peak > 100)
+    }
+    println("PASS  PipeWire notification sounds and suppression")
+  }
+
+  private def checkNetwork(peer: Services): Unit = {
+    import peer.*
+    assert(!received("list devices"), "queried network list with the picker closed")
+    click(130, 502)
+    expect("saved Office")
+    pause(300)
+    assert(!received("wifi false"), "opening details switched Wi-Fi off")
+    click(157, 480)
+    expect("connect Office")
+    eventually("active connection refreshed", 3)(count("list devices") >= 2)
+    pause(250)
+    click(319, 351)
+    expect("requested scan")
+    pause(650)
+    click(157, 543)
+    pause(200)
+    run("wtype", "bad-test", "-k", "Return")
+    expect("activation 4")
+    pause(550)
+    assert(!received("save New"))
+    run("wtype", "good-testX", "-k", "BackSpace", "-k", "Return")
+    expect("save New")
+    pause(350)
+    click(157, 417)
+    pause(180)
+    click(160, 445)
+    expect("updated autoconnect")
+    pause(350)
+    click(160, 585)
+    pause(200)
+    copy(" new-test ")
+    run("wtype", "-s", "150", "-M", "ctrl", "-k", "v", "-m", "ctrl", "-s", "180", "-k", "Return")
+    expect("updated password")
+    pause(350)
+    click(160, 533)
+    expect("disconnect /Office")
+    pause(350)
+    click(185, 806)
+    pause(180)
+    click(155, 479)
+    pause(180)
+    click(155, 507)
+    pause(180)
+    assert(!received("delete Away"))
+    click(345, 806)
+    expect("delete Away")
+    pause(250)
+    key("Escape")
+    pause(180)
+    click(356, 806)
+    pause(180)
+    run("wtype", "Hidden")
+    click(156, 463)
+    click(156, 463)
+    click(345, 806)
+    expect("hidden join")
+    expect("save rejected")
+    eventually("connected but not saved warning", 3) {
+      val image = frame()
+      (90 until 410).exists(x => (389 until 434).exists(y => image.near(x, y, 0xff9ba8, 35)))
+    }
+    val log = os.read(root / "hardware-shell.log")
+    assert(!List("bad-test", "good-test", "new-test").exists(log.contains))
+    click(364, 351)
+    expect("wifi false")
+    pause(250)
+    click(364, 351)
+    expect("wifi true")
+    key("BackSpace")
+    pause(350)
+    println(
+      "PASS  Wi-Fi scan, WPA retry, hidden join, profile changes, disconnect, forget and radio"
+    )
+  }
+
+  private def checkAudio(): Unit = {
+    click(252, 566)
+    eventually("volume slider", 3)(volume(sink).contains("Volume: 0.50"))
+    click(104, 566)
+    eventually("mute", 3)(volume(sink).contains("[MUTED]"))
+    click(180, 627)
+    pause(300)
+    def current =
+      wp("inspect", sink).linesIterator.find(_.contains("node.name =")).get.split('"')(1)
+    val initial = current
+    click(183, if (initial == "waike-test") 560 else 516)
+    eventually("output switch", 3)(current != initial)
+    click(111, 742)
+    eventually("microphone mute", 3)(volume(source).contains("[MUTED]"))
+    closePanel()
+    service("services.audio")
+    pause(1600)
+    wp("set-mute", sink, "0")
+    set(58)
+    pause(350)
+    assert(!frame().near(663, 827, accent), "stopped audio listener produced an OSD")
+    service("services.audio")
+    pause(850)
+    set(73)
+    eventually("audio listener resumed", 4)(frame().near(663, 827, accent))
+    service("osd.speaker")
+    set(59)
+    pause(350)
+    assert(!frame().near(663, 827, accent), "disabled speaker OSD was visible")
+    wp("set-mute", source, "0")
+    set(54, source)
+    eventually("microphone OSD still enabled", 4)(frame().near(663, 827, lavender))
+    println("PASS  audio controls, output selection, listener restart and OSD")
+  }
+}

@@ -1,0 +1,17 @@
+// Merge these entries into your existing niri config. Start only one shell.
+spawn-at-startup "waike"
+
+layer-rule {
+    match namespace="^waike-wallpaper$"
+    place-within-backdrop true
+}
+
+binds {
+    Mod+D repeat=false { spawn "waike" "--toggle" "launcher"; }
+    Mod+A repeat=false { spawn "waike" "--toggle" "controls"; }
+    Mod+Comma repeat=false { spawn "waike" "--toggle" "settings"; }
+    Mod+N repeat=false { spawn "waike" "--toggle" "notifications"; }
+    Mod+Shift+A repeat=false { spawn "waike" "--toggle" "appearance"; }
+    Mod+Shift+D repeat=false { spawn "waike" "--toggle" "windows"; }
+    Mod+Shift+S repeat=false { spawn "waike" "--toggle" "session"; }
+}

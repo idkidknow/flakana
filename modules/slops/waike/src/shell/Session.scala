@@ -1,0 +1,524 @@
+package waike.shell
+
+import cats.effect.{IO, Resource}
+import cats.effect.std.{Queue, Supervisor}
+import cats.syntax.all.*
+import fs2.Stream
+import fs2.concurrent.SignallingRef
+import java.nio.file.Path
+import scala.concurrent.ExecutionContext
+import scala.concurrent.duration.*
+import waike.config.{PreferenceStore, Preferences, Services, Settings}
+import waike.desktop.{
+  Applications,
+  Application,
+  Audio,
+  Backlight,
+  Control,
+  Desktop,
+  LocalClock,
+  Machine,
+  NetworkInfo,
+  Niri,
+  PipeWire,
+  SystemInfo,
+  WifiError,
+}
+import waike.desktop.bus.{BusAction, BusEvent, DesktopBus, NetworkManager}
+import waike.shell.preferences.CopyFeedback
+
+// The display loop owns the model, Wayland objects and session bus. Workers publish events.
+private[waike] final class Session private (
+    initial: Model,
+    path: Path,
+    bus: Option[DesktopBus],
+    supervisor: Supervisor[IO],
+    worker: ExecutionContext,
+    mailbox: Session.Mailbox,
+    controls: Queue[IO, (Long, Control)],
+    refreshApps: Queue[IO, String],
+    wifiVisible: SignallingRef[IO, Boolean],
+    services: SignallingRef[IO, Services],
+) {
+  import Session.*
+  private var state = initial
+  private var outputs = Vector.empty[String]
+  private var pointer = Option.empty[String]
+  private var icons = new Applications.Icons(initial.settings.theme.iconTheme)
+  private var toastPointer = Option.empty[Int]
+  private var next = Option.empty[Preferences]
+  private var saveAt = Long.MaxValue
+  private var revision = 0L
+  private var observed = initial.info
+  private var settle = Option.empty[Long]
+
+  private[waike] def wake: IO[Unit] = mailbox.signal.offer(())
+  def imageReady(path: String, now: Long): Unit =
+    state.editor
+      .flatMap(e => e.resumePreview(state.wallpaper(e.output), path, now))
+      .foreach(e => state = state.withEditor(e))
+
+  def model: Model = state
+  def reloaded: Option[Preferences] = next
+  def enter(output: String): Unit = pointer = Some(output)
+  def hover(id: Option[Int]): Unit = toastPointer = id
+  def leave(): Unit = toastPointer = None
+
+  def capacity(output: String, height: Float): Unit = {
+    val slots = ((height.toInt - 32) / 170).max(1).min(4)
+    if (!state.toastCapacity.get(output).contains(slots))
+      state = state.copy(toastCapacity = state.toastCapacity.updated(output, slots))
+  }
+
+  def attach(names: Vector[String], connected: Vector[String]): Unit =
+    if (names != outputs || state.connected != connected) {
+      outputs = names
+      pointer = pointer.filter(names.contains)
+      val popup = state.popup.flatMap { p =>
+        if (names.contains(p.output)) Some(p)
+        else if (p.panel == Panel.Settings) Some(target().fold(p)(name => p.copy(output = name)))
+        else None
+      }
+      state = state.copy(
+        connected = connected,
+        popup = popup,
+        toasts = state.toasts.filter(t => names.contains(t.output)),
+        toastCapacity = state.toastCapacity.filter((name, _) => names.contains(name)),
+        indicator = state.indicator.filter(i => names.contains(i.output)),
+      )
+    }
+
+  private def target(requested: String = ""): Option[String] =
+    Controller.output(outputs, state.desktop, pointer, requested)
+
+  private def notificationOutput = Controller.notificationOutput(outputs, state, pointer)
+
+  private def failure(title: String, error: Throwable): IO[Unit] = IO {
+    val text = Option(error.getMessage).getOrElse(error.toString)
+    System.err.println(s"waike: $title: $text")
+    target().foreach { output =>
+      val now = System.nanoTime()
+      val t = Toast(output, title, text, now + 5000000000L, duration = 5000000000L)
+      state = state.copy(toasts = Notifications.fill(state, state.toasts.enqueue(t), now))
+    }
+  }
+
+  private def run(title: String, io: IO[Unit]): IO[Unit] =
+    supervisor
+      .supervise(io.handleErrorWith(e => mailbox.publish(Event.Failed(title, e))).evalOn(worker))
+      .void
+
+  private def flush: IO[Unit] = IO.defer {
+    if (saveAt == Long.MaxValue) IO.unit
+    else
+      PreferenceStore.save(path, state.preferences).attempt.flatMap { result =>
+        IO {
+          saveAt = Long.MaxValue
+          val message = result.left.toOption.map(e => Option(e.getMessage).getOrElse(e.toString))
+          message.foreach(s => System.err.println(s"waike: could not save settings: $s"))
+          if (state.saveError != message) state = state.copy(saveError = message)
+        } *> result.fold(
+          e =>
+            failure(state.labels("Changes active for this session", "更改已生效，未能写入本地"), e)
+              .whenA(state.editor.isEmpty),
+          _ => IO.unit,
+        )
+      }
+  }
+
+  private def applyPreferences(previous: Model): IO[Unit] = {
+    val after = state.settings.services
+    val before = previous.settings.services
+    val remember = previous.settings.gui.remember != state.settings.gui.remember ||
+      (state.settings.gui.remember && previous.settings != state.settings)
+    val theme = state.settings.theme.iconTheme
+    val reloadIcons = theme != previous.settings.theme.iconTheme
+    if (reloadIcons) icons = new Applications.Icons(theme)
+    if (remember) saveAt = System.nanoTime() + 220000000L
+    val leaving = previous.popup.map(_.panel) != state.popup.map(_.panel)
+    val subscriptions =
+      (before.notifications, before.tray, before.media) != (
+        after.notifications,
+        after.tray,
+        after.media,
+      )
+    val update =
+      if (!subscriptions) IO.unit
+      else
+        bus
+          .traverse_(_.configure(after))
+          .handleErrorWith(e =>
+            failure(state.labels("Could not update desktop services", "更新桌面服务失败"), e)
+          ) *>
+          IO { state = state.copy(notificationServer = bus.exists(_.notifications)) }
+    refreshApps.offer(theme).whenA(reloadIcons) *> update *> (services.set(after) *> IO {
+      observed = observed.enabled(after)
+    })
+      .whenA(before != after) *>
+      flush.whenA(leaving || (previous.settings.gui.remember && !state.settings.gui.remember))
+  }
+
+  private def applyUpdate(result: Update, select: Selection = unavailable): IO[Unit] = {
+    val previous = state
+    state = result.model
+    applyPreferences(previous) *> result.effects.traverse_ {
+      case Effect.Niri(action) => run("niri action failed", Niri.send(action))
+      case Effect.Activate(id) => run("Unable to open application", Applications.launch(id))
+      case Effect.RetrySave =>
+        IO { saveAt = 0L } *> flush
+      case Effect.CopyText(target, text) =>
+        select(text).handleError(_ => false).flatMap { ok =>
+          IO {
+            val feedback = CopyFeedback(target, ok, System.nanoTime() + 1800000000L)
+            state.editor.foreach(e => state = state.withEditor(e.copy(feedback = Some(feedback))))
+          }
+        }
+      case Effect.ScanFolder(path, token) =>
+        run(
+          "Wallpaper folder",
+          IO.blocking(waike.config.PictureBrowser.list(path))
+            .flatMap(result => mailbox.publish(Event.Directory(token, result))),
+        )
+      case Effect.RefreshApps => refreshApps.offer(state.settings.theme.iconTheme)
+      case Effect.PlaySound(sound) => run("Notification sound", sound.play.handleError(_ => ()))
+      case Effect.Wireless(token, command) =>
+        run(
+          "Wi-Fi",
+          NetworkManager
+            .execute(command)
+            .flatMap(error => mailbox.publish(Event.Wireless(token, error))),
+        )
+      case Effect.Change(control) =>
+        revision += 1
+        settle = Some(Long.MaxValue)
+        controls.offer(revision -> control)
+      case Effect.Send(action) =>
+        bus.traverse_(_.send(action)).handleErrorWith(failure("D-Bus action failed", _))
+    }
+  }
+
+  def dispatch(
+      output: String,
+      message: Message,
+      select: Selection,
+      activate: Activation = noToken,
+  ): IO[Unit] = IO.defer {
+    def deliver(token: Option[String]): IO[Unit] = IO.defer {
+      val result = Controller.update(state, output, message, System.nanoTime())
+      val effects = result.effects.map {
+        case Effect.Send(BusAction.Invoke(id, key, _)) =>
+          Effect.Send(BusAction.Invoke(id, key, token))
+        case other => other
+      }
+      applyUpdate(result.copy(effects = effects), select)
+    }
+    message match {
+      case Message.Invoke(id, key) =>
+        state.inbox.live(id).filter(_.notice.actions.exists(_._1 == key)) match {
+          case Some(entry) =>
+            activate { token =>
+              IO.defer {
+                if (state.inbox.live(id).exists(_.notice eq entry.notice)) deliver(token)
+                else IO.unit
+              }
+            }
+          case None => deliver(None)
+        }
+      case _ => deliver(None)
+    }
+  }
+
+  private def receive(event: BusEvent): IO[Unit] = IO.defer {
+    event match {
+      case BusEvent.Command("reload", _) =>
+        flush *> Settings
+          .load(path, optional = path == Settings.defaultPath)
+          .flatMap(PreferenceStore.load(path, _))
+          .attempt
+          .flatMap {
+            case Left(error) => failure("Configuration unchanged", error) *> IO.raiseError(error)
+            case Right(settings) => IO { next = Some(settings) }
+          }
+      case BusEvent.Command(command, requested) if command != "close" =>
+        val selected = target(requested)
+        if (Panel.parse(command).isEmpty)
+          IO.raiseError(new IllegalArgumentException(s"unknown command '$command'"))
+        else if (selected.isEmpty)
+          IO.raiseError(
+            new IllegalArgumentException(
+              if (requested.isEmpty) "no enabled output" else s"no enabled output '$requested'"
+            )
+          )
+        else applyUpdate(Controller.receive(state, selected, event, System.nanoTime()))
+      case BusEvent.Post(n) =>
+        val resolve =
+          if (
+            (n.appIcon.isEmpty && n.imagePath.isEmpty) ||
+            Notifications.rule(n, state.settings.services).delivery == waike.config.Delivery.Block
+          ) IO.pure(n)
+          else
+            IO.blocking {
+              n.copy(
+                appIcon = icons.notification(n.appIcon).getOrElse(""),
+                imagePath =
+                  if (n.image.isDefined) "" else icons.notification(n.imagePath).getOrElse(""),
+              )
+            }
+        resolve.flatMap { notice =>
+          applyUpdate(
+            Controller.receive(state, notificationOutput, BusEvent.Post(notice), System.nanoTime())
+          )
+        }
+      case _ => applyUpdate(Controller.receive(state, target(), event, System.nanoTime()))
+    }
+  }
+
+  // Keep collecting authoritative state during a drag. A late device event
+  // should never pull a thumb away from the pointer or undo a newer click.
+  private def report(info: SystemInfo): Unit = {
+    // The last sample of a stopped source may already be in the mailbox.
+    observed = info.enabled(state.settings.services)
+    if (settle.isEmpty)
+      state = Controller.readings(
+        state,
+        observed.copy(track = state.info.track),
+        target(),
+        System.nanoTime(),
+      )
+  }
+
+  private def accept(event: Event): IO[Unit] = IO.defer {
+    event match {
+      case Event.Directory(token, result) =>
+        IO {
+          state.editor
+            .filter(e =>
+              e.pane == waike.shell.preferences.Pane.Folders && e.folderPending.contains(token)
+            )
+            .foreach { e =>
+              state = state.withEditor(
+                e.copy(
+                  folderPending = None,
+                  listing = result,
+                  folderText = result.fold(e.folderText)(_.path),
+                )
+              )
+            }
+        }
+      case Event.Failed(title, error) => failure(title, error)
+      case Event.Time(clock) => IO { state = state.copy(clock = clock) }
+      case Event.Sample(machine) =>
+        IO {
+          report(observed.copy(machine = machine))
+          state = state.copy(history = (state.history :+ machine).takeRight(60))
+        }
+      case Event.Sound(audio) => IO(report(observed.copy(audio = audio)))
+      case Event.Light(level) =>
+        IO(report(observed.copy(machine = observed.machine.copy(light = level))))
+      case Event.Wireless(token, problem) =>
+        state.popup.filter(_.wifi.pending.exists(_._1 == token)) match {
+          case Some(p) =>
+            IO {
+              state = state.copy(popup = Some(p.copy(wifi = p.wifi.completed(token, problem))))
+            }
+          case None
+              if !state.popup.exists(_.panel == Panel.Network) && state.settings.services.network =>
+            problem
+              .filterNot(_ == WifiError.Scan)
+              .traverse_(e => failure("Wi-Fi", new java.io.IOException(state.labels.wifiError(e))))
+          case None => IO.unit
+        }
+      case Event.Network(network) => IO(report(observed.copy(network = network)))
+      case Event.Applied(seq) =>
+        IO {
+          if (seq == revision) settle = Some(System.nanoTime() + 120000000L)
+        }
+      case Event.Apps(apps) =>
+        IO {
+          state =
+            state.withResults(Applications.ordered(apps, state.settings.favorites), state.desktop)
+        }
+      case Event.Windows(desktop) => IO { state = state.withResults(state.apps, desktop) }
+    }
+  }
+
+  def drain: IO[Unit] = for {
+    events <- mailbox.events.tryTakeN(None)
+    _ <- events.traverse_(accept)
+    _ <- bus.traverse_(_.drain(receive))
+    _ <- IO.defer {
+      val now = System.nanoTime()
+      if (settle.exists(_ <= now)) {
+        settle = None
+        report(observed)
+      }
+      state = Controller.hoverToast(state, toastPointer, now)
+      applyUpdate(Controller.tick(state, notificationOutput, now))
+    }
+    _ <- flush.whenA(saveAt <= System.nanoTime())
+    visible = state.popup.exists(_.panel == Panel.Network)
+    _ <- wifiVisible.get.flatMap(current => wifiVisible.set(visible).whenA(current != visible))
+  } yield ()
+
+  def await(deadline: Long): IO[Unit] = IO.defer {
+    val due =
+      deadline.min(saveAt).min(Controller.deadline(state)).min(settle.getOrElse(Long.MaxValue))
+    val wake = bus.fold(mailbox.signal.take)(b => IO.race(mailbox.signal.take, b.await).void)
+    if (due == Long.MaxValue) wake
+    else {
+      val delay = due - System.nanoTime()
+      if (delay <= 0) IO.unit
+      else IO.race(wake, IO.sleep(delay.nanos)).void
+    }
+  }
+}
+
+private[waike] object Session {
+  // Only a key or pointer event can offer a selection on the current seat.
+  type Activation = (Option[String] => IO[Unit]) => IO[Unit]
+  val noToken: Activation = send => send(None)
+  type Selection = String => IO[Boolean]
+  val unavailable: Selection = _ => IO.pure(false)
+
+  private enum Event {
+    case Directory(token: Long, result: Option[waike.config.FolderListing])
+    case Time(clock: LocalClock)
+    case Windows(desktop: Desktop)
+    case Sample(machine: Machine)
+    case Sound(audio: Audio)
+    case Network(network: Option[NetworkInfo])
+    case Wireless(token: Long, problem: Option[WifiError])
+    case Light(level: Option[Int])
+    case Applied(revision: Long)
+    case Apps(apps: Vector[Application])
+    case Failed(title: String, error: Throwable)
+  }
+
+  // Racing a queue take against a timeout can lose the event. Race only the wake-up signal.
+  private final class Mailbox(val events: Queue[IO, Event], val signal: Queue[IO, Unit]) {
+    def publish(event: Event): IO[Unit] = events.offer(event) *> signal.offer(())
+  }
+
+  private def clock(box: Mailbox): IO[Unit] =
+    (IO.realTime.flatMap(t => IO.sleep((60010 - t.toMillis % 60000).millis)) *>
+      LocalClock.read.flatMap(t => box.publish(Event.Time(t)))).foreverM
+
+  private def applications(
+      settings: Settings,
+      box: Mailbox,
+      refresh: Queue[IO, String],
+  ): IO[Unit] = {
+    def load(theme: String) = new Applications.Catalog(theme).load
+      .flatMap(a => box.publish(Event.Apps(a)))
+      .handleErrorWith(e => box.publish(Event.Failed("Cannot read desktop entries", e)))
+    load(settings.theme.iconTheme) *> refresh.take.flatMap(load).foreverM
+  }
+
+  private[waike] def coalesce(batch: List[(Long, Control)]): List[(Long, Control)] =
+    batch
+      .foldLeft(List.empty[(Long, Control)]) { (acc, entry) =>
+        (acc.headOption.map(_._2), entry._2) match {
+          case (Some(Control.Volume(_)), Control.Volume(_)) |
+              (Some(Control.MicVolume(_)), Control.MicVolume(_)) |
+              (Some(Control.Brightness(_)), Control.Brightness(_)) =>
+            entry :: acc.tail
+          case _ => entry :: acc
+        }
+      }
+      .reverse
+
+  private def sample(options: Services, box: Mailbox): IO[Unit] = {
+    val sampler = new SystemInfo.Sampler(options)
+    val update = sampler.machine
+      .flatMap(m => box.publish(Event.Sample(m)))
+      .handleErrorWith(e => box.publish(Event.Failed("System monitor unavailable", e)))
+    (update *> IO.sleep(options.refresh.seconds)).foreverM
+  }
+
+  private def adjust(box: Mailbox, commands: Queue[IO, (Long, Control)]): IO[Unit] = {
+    val batch = for {
+      first <- commands.take
+      _ <- first._2 match {
+        case Control.Volume(_) | Control.MicVolume(_) | Control.Brightness(_) => IO.sleep(28.millis)
+        case _ => IO.unit
+      }
+      rest <- commands.tryTakeN(None)
+      changes = coalesce(first :: rest)
+      _ <- changes.traverse_ { (_, command) =>
+        val refresh = command match {
+          case Control.Brightness(_) =>
+            SystemInfo.brightness.flatMap(b => box.publish(Event.Light(b)))
+          case _ => IO.unit
+        }
+        (SystemInfo.execute(command) *> refresh).handleErrorWith(e =>
+          box.publish(Event.Failed("Control failed", e))
+        )
+      }
+      _ <- box.publish(Event.Applied(changes.last._1))
+    } yield ()
+    batch.foreverM
+  }
+
+  private def watch(
+      options: SignallingRef[IO, Services],
+      enabled: Services => Boolean,
+      box: Mailbox,
+  )(
+      stream: => Stream[IO, Event]
+  ): IO[Unit] =
+    options.discrete
+      .map(enabled)
+      .changes
+      .switchMap(on => if (on) stream else Stream.empty)
+      .evalMap(box.publish)
+      .compile
+      .drain
+
+  def open(
+      initial: Model,
+      path: Path,
+      bus: Option[DesktopBus],
+      worker: ExecutionContext,
+  ): Resource[IO, Session] =
+    for {
+      supervisor <- Supervisor[IO]
+      events <- Resource.eval(Queue.bounded[IO, Event](256))
+      signal <- Resource.eval(Queue.circularBuffer[IO, Unit](1))
+      mailbox = new Mailbox(events, signal)
+      controls <- Resource.eval(Queue.unbounded[IO, (Long, Control)])
+      refresh <- Resource.eval(Queue.circularBuffer[IO, String](1))
+      wifiVisible <- Resource.eval(SignallingRef[IO, Boolean](false))
+      services <- Resource.eval(SignallingRef[IO, Services](initial.settings.services))
+      session = new Session(
+        initial,
+        path,
+        bus,
+        supervisor,
+        worker,
+        mailbox,
+        controls,
+        refresh,
+        wifiVisible,
+        services,
+      )
+      settings = initial.settings
+      tasks = List(
+        Niri.events.evalMap(d => mailbox.publish(Event.Windows(d))).compile.drain,
+        clock(mailbox),
+        applications(settings, mailbox, refresh),
+        services.discrete
+          .changesBy(s => (s.refresh, s.brightness))
+          .switchMap(s => Stream.eval(sample(s, mailbox)))
+          .compile
+          .drain,
+        adjust(mailbox, controls),
+        watch(services, _.audio, mailbox)(PipeWire.events.map(Event.Sound.apply)),
+        watch(services, _.brightness, mailbox)(Backlight.changes.map(Event.Light.apply)),
+        watch(services, _.network, mailbox)(
+          wifiVisible.discrete.changes.switchMap(NetworkManager.events).map(Event.Network.apply)
+        ),
+      )
+      _ <- Resource.eval(tasks.traverse_(io => supervisor.supervise(io.evalOn(worker))))
+      _ <- Resource.onFinalize(session.flush)
+    } yield session
+}

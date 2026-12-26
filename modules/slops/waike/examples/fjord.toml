@@ -1,0 +1,66 @@
+# Both docks show favorites and local windows. The laptop uses a shorter dock on the right.
+[general]
+language = "zh"
+
+[bar]
+margin = 8
+width = 54
+
+[modules]
+workspace_style = "icons"
+show_empty = false
+clock_date = "month_day"
+hide_full_battery = true
+dock_limit = 5
+
+[bar.modules]
+start = ["launcher", "status", "stats", "workspaces"]
+center = ["dock"]
+end = ["media", "tray", "notifications", "clock", "session"]
+
+[wallpaper]
+source = "landscape"
+playlist = ["landscape", "aurora", "dunes", "#252B39"]
+order = "shuffle"
+transitions = ["ink", "silver", "fireflies"]
+
+[outputs.DP-1.modules]
+show_light = false
+
+[outputs.eDP-1.wallpaper]
+source = "aurora"
+playlist = ["aurora", "#1B2845", "landscape"]
+order = "pingpong"
+transitions = ["glass"]
+
+[outputs.eDP-1.bar]
+side = "right"
+width = 48
+
+[outputs.eDP-1.modules]
+dock_limit = 3
+
+[outputs.eDP-1.bar.modules]
+start = ["launcher", "status", "workspaces"]
+center = ["dock"]
+end = ["media", "clock", "session"]
+
+[launcher]
+favorites = ["termi.desktop", "firefox.desktop", "org.gnome.Nautilus.desktop"]
+
+[[launcher.shortcuts]]
+name = "Project folder"
+description = "Open in the file manager"
+icon = "files"
+command = ["xdg-open", "~/project"]
+keywords = ["work", "projects"]
+
+[notifications]
+output = "DP-1"
+
+[theme]
+preset = "fjord"
+font = "Open Sans"
+mono = "JetBrains Mono"
+opacity = 96
+radius = 24

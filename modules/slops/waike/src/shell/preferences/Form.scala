@@ -1,0 +1,417 @@
+package waike.shell.preferences
+
+import waike.config.{Field, Fields}
+import waike.graphics.*
+import waike.shell.{Icons, Model}
+import waike.ui.{Insets, Widgets, View}
+import waike.ui.View.*
+import waike.shell.preferences.Edit.*
+
+private[preferences] final class Form(
+    val state: Model,
+    val editor: Editor,
+    val width: Float,
+    val height: Float,
+) {
+  val p = state.theme.colors
+  val words = state.labels
+  val widgets = new Widgets(p, (state.theme.radius * .6f).min(15))
+  val prefs = editor.values
+  val output = editor.output
+  val screens = editor.names(state.connected)
+  val display = Fields.output(output)
+  val narrow = width < 428
+  val tiny = width < 340
+  val compactTitle = width < 273
+  val titleButton = if (compactTitle) 29f else 34f
+  val short = height < 525
+  val small = Font(12, 500)
+  val body = Font(14, 550)
+  val strong = Font(15, 650)
+  val gap = if (narrow || short) 12f else 16f
+  val inset = if (narrow) 10f else 16f
+  val fixed = words("Locked · General", "已锁定 · 通用")
+  val preview = new LookPreview(words, widgets, prefs)
+
+  def symbol(
+      id: String,
+      path: String,
+      action: Edit,
+      title: String,
+      side: Float = 32,
+      tint: Color = p.muted,
+      background: Color = Color.Transparent,
+  ) =
+    widgets.iconButton(id, path, action, title, tint, background, side, if (side < 30) 14 else 17)
+
+  def action(id: String, text: String, event: Edit): View[Edit] =
+    widgets
+      .button(id, event, p.surface, 12)(
+        label(text, body, p.text, Align.Center).pad(10, 0)
+      )
+      .height(38)
+
+  def copyControl(id: String, target: CopyTarget, tip: String, caption: String = ""): View[Edit] = {
+    val status = editor.feedback.filter(_.target == target).map(_.ok)
+    val (path, color, text) = status match {
+      case Some(true) => (Icons.check, p.accent, words("Copied", "已复制"))
+      case Some(false) => (Icons.info, p.danger, words("Copy failed", "复制失败"))
+      case None => (Icons.copy, p.muted, caption)
+    }
+    val hint = if (status.nonEmpty) text else tip
+    if (caption.isEmpty) symbol(id, path, Copy(target), hint, titleButton, color, p.surface)
+    else
+      widgets
+        .button(id, Copy(target), p.surface, 12)(
+          row(7)(
+            icon(path, 16, color),
+            label(text, body, if (status.isDefined) color else p.text, Align.Center).grow(),
+          ).pad(10, 0)
+        )
+        .size(134, 34)
+        .tip(hint)
+  }
+
+  def lineInput(id: String, text: String, hint: String)(update: String => Edit): View[Edit] =
+    widgets
+      .textField(id, text, hint, body, maxLength = Fields.lineLimit)(update)
+      .pad(12, 0)
+      .height(40)
+      .surface(p.surface, 11, p.accent.opacity(.24f))
+
+  def draftFooter(valid: Boolean): View[Edit] =
+    row(8)(
+      space,
+      action("cancel-draft", words.cancel, Back),
+      widgets
+        .button("save-draft", Submit, p.accent, 11)(
+          label(words("Save", "保存"), body, p.ink, Align.Center).pad(20, 0)
+        )
+        .enabled(valid),
+    ).height(38).pad(Insets(0, 0, 9, 0))
+
+  def link(id: String, path: String, caption: String, event: Edit): View[Edit] =
+    widgets
+      .button(id, event, p.surface, widgets.radius)(
+        row(10)(
+          icon(path, 17, p.accent),
+          label(caption, body, p.text).grow(),
+          icon(Icons.right, 16, p.muted),
+        ).pad(inset, 0)
+      )
+      .height(48)
+
+  def editText(field: Field[String]): View[Edit] = {
+    val value = field.get(prefs)
+    val button = widgets
+      .button("edit-" + field.key, Input(InputTarget.Text(field)), p.base.opacity(.68f), 10)(
+        row(6)(label(value, body, p.accent).grow(), icon(Icons.edit, 15, p.muted)).pad(10, 0)
+      )
+      .height(34)
+      .tip(value)
+    setting(field, if (narrow) button else button.width((width * .48f).min(300)), stacked = narrow)
+  }
+
+  def section(text: String): View[Nothing] = label(text, strong, p.text).height(24)
+
+  def empty(path: String, title: String): View[Nothing] =
+    column(10)(
+      space,
+      icon(path, 32, p.muted),
+      label(title, strong, p.text, Align.Center),
+      space,
+    ).pad(8, 0).grow()
+
+  def scopedPage(caption: String, content: View[Edit], wallpaper: Boolean = false): View[Edit] =
+    column(10)(displays(caption, wallpaper), scroll(content)).grow()
+
+  def group(controls: View[Edit]*): View[Edit] = {
+    val rows = controls.zipWithIndex.map { (v, index) =>
+      if (index == 0) v
+      else v.behind { (c, r, _) => c.line(r.x + inset, r.y, r.right - inset, r.y, p.line, 1) }
+    }
+    column()(rows*).surface(p.surface, widgets.radius)
+  }
+
+  def scroll(content: View[Edit]): View[Edit] =
+    content
+      .scroll("scroll-" + editor.page.id + "-" + editor.pane.productPrefix)
+      .fadeEdges(p.base)
+      .pad(Insets(0, 0, 9, 0))
+      .grow()
+
+  def mark(field: Field[?], reserve: Boolean = true): View[Edit] = {
+    if (field.locked(prefs))
+      stack(icon(Icons.lock, 15, p.muted)).size(28, 28).tip(fixed + " · " + field.key)
+    else if (field.changed(prefs)) {
+      val title = words("Restore", "还原为") + " " + Catalog.format(field, prefs.configured, words)
+      val suffix =
+        if (editor.page == Page.Review) field.output.fold("")(name => "/" + name) else ""
+      symbol(
+        "reset-" + field.key + suffix,
+        Icons.reset,
+        Restore(field),
+        title,
+        28,
+        p.accent,
+        p.accent.opacity(.09f),
+      )
+    } else box(0, 0).size(if (reserve) 28 else 0, 0)
+  }
+
+  def title(field: Field[?]): String = Catalog.title(field)(words)
+
+  def fieldLabel(field: Field[?], detail: String = "", caption: String = ""): View[Nothing] = {
+    val name = if (caption.nonEmpty) caption else title(field)
+    val text =
+      if (detail.isEmpty && tiny) paragraph(name, body, p.text)
+      else if (detail.isEmpty) label(name, body, p.text)
+      else {
+        val help = if (tiny) paragraph(detail, small, p.muted) else label(detail, small, p.muted)
+        column(2)(label(name, body, p.text), help).wrapHeight
+      }
+    if (narrow) text.grow()
+    else row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow()).grow()
+  }
+
+  def setting(
+      field: Field[?],
+      control: View[Edit],
+      detail: String = "",
+      stacked: Boolean = false,
+      caption: String = "",
+  ): View[Edit] = {
+    val leading = fieldLabel(field, detail, caption)
+    val reset = mark(field)
+    val enabled = control.readOnly(field.locked(prefs))
+    val item =
+      if (stacked)
+        column(3)(
+          row(6)(leading, reset).height(if (detail.isEmpty) 28 else 39),
+          enabled,
+        ).pad(Insets(inset, 6, inset, 10))
+      else row(8)(leading, reset, enabled).pad(inset, 0).height(if (detail.nonEmpty) 64 else 55)
+    item.keyed(field.key)
+  }
+
+  def toggle(
+      field: Field[Boolean],
+      detail: String = "",
+      allow: Boolean = true,
+      caption: String = "",
+  ): View[Edit] = {
+    val value = field.get(prefs)
+    val track = widgets.switchTrack(value)
+    if (!allow || field.locked(prefs))
+      setting(
+        field,
+        stack(track.enabled(allow)).size(42, 30).tip(detail),
+        detail,
+        caption = caption,
+      )
+    else {
+      val content = row(8)(fieldLabel(field, detail, caption), mark(field), track).pad(inset, 0)
+      val button = widgets.button("edit-" + field.key, Change(field, !value))(content)
+      stack(button).height(if (detail.nonEmpty) 64 else 55).keyed(field.key)
+    }
+  }
+
+  def number(
+      field: Field[Int],
+      bounds: Range.Inclusive,
+      detail: String = "",
+      step: Int = 1,
+  ): View[Edit] = {
+    val min = bounds.start
+    val max = bounds.end
+    val value = field.get(prefs)
+    def change(v: Int) = Adjust(field, v.max(min).min(max))
+    val track = widgets.sliderWithGesture(
+      "edit-" + field.key,
+      (value - min).toFloat / (max - min),
+      step = step.toFloat / (max - min),
+      // Resizing the host mid-drag moves the slider under the pointer.
+      continuous = !state.popup.exists(p =>
+        (field.output.contains(p.output) || field.output.contains("")) &&
+          (field.key == "bar.width" || field.key == "bar.margin")
+      ),
+    ) { (v, gesture) =>
+      val raw = v * (max - min)
+      val offset = if (gesture.isDefined) (raw / step).round * step else raw.round
+      Adjust(field, (min + offset).min(max), gesture)
+    }
+    val formatted = Catalog.format(field, prefs, words)
+    val controls = row(4)(
+      symbol(
+        "less-" + field.key,
+        Icons.minus,
+        change(value - step),
+        words("Decrease", "减少"),
+        28,
+        p.text,
+        p.base.opacity(.58f),
+      ).enabled(value > min),
+      track.height(34).grow(),
+      symbol(
+        "more-" + field.key,
+        Icons.plus,
+        change(value + step),
+        words("Increase", "增加"),
+        28,
+        p.text,
+        p.base.opacity(.58f),
+      ).enabled(value < max),
+      widgets
+        .button(
+          "value-" + field.key,
+          Input(InputTarget.Number(field, bounds)),
+          p.base.opacity(.55f),
+          8,
+        )(
+          label(formatted, Font(13, 600), p.accent, Align.Center)
+        )
+        .size(67, 30)
+        .tip(words("Enter exact value", "输入精确值")),
+    ).height(34)
+    val stacked = width < 490
+    setting(
+      field,
+      if (stacked) controls else controls.width((width * .53f).min(316)),
+      detail = detail,
+      stacked = stacked,
+    )
+  }
+
+  def choices[
+      A <: waike.config.Side | waike.config.WorkspaceStyle | waike.config.ClockDate |
+        waike.config.Language | waike.config.MenuTab | waike.config.PlayOrder |
+        waike.config.Transition | waike.config.ToastPosition | waike.config.OsdPosition
+  ](field: Field[A], values: Vector[A], caption: String = ""): View[Edit] = {
+    val stacked = width < 488 || values.size > 3
+    val options = values.map { item =>
+      val selected = field.get(prefs) == item
+      val title = Catalog.valueName(item, words)
+      val id = if (selected) "edit-" + field.key else field.key + "-" + item.toString
+      widgets
+        .button(
+          id,
+          Change(field, item),
+          if (selected) p.accent.opacity(.18f) else Color.Transparent,
+          9,
+        )(
+          label(title, Font(13, 550), if (selected) p.accent else p.muted, Align.Center)
+        )
+        .grow()
+    }
+    val perRow = if (width < 438 && options.size > 3) (options.size + 1) / 2 else options.size
+    val rows = options.grouped(perRow).map(group => row(2)(group*).height(30)).toVector
+    val buttons =
+      column(3)(rows*).pad(3).height(33f * rows.size + 3).surface(p.base.opacity(.64f), 11)
+    setting(
+      field,
+      if (stacked) buttons else buttons.width(if (values.size == 2) 178 else 258),
+      stacked = stacked,
+      caption = caption,
+    )
+  }
+
+  def carousel[A](id: String, options: Vector[A], current: A, title: String)(
+      change: A => Edit
+  ): View[Edit] = {
+    def step(i: Int) = change(options(Math.floorMod(options.indexOf(current) + i, options.size)))
+    row(2)(
+      symbol("prev-" + id, Icons.left, step(-1), words("Previous", "上一个"), 30),
+      label(title, body, p.accent, Align.Center, keepEnd = true).grow().tip(title),
+      symbol("next-" + id, Icons.right, step(1), words("Next", "下一个"), 30),
+    ).pad(2).height(34).surface(p.base.opacity(.63f), 12)
+  }
+
+  def displayName(n: String): String =
+    if (n.isEmpty) words("Defaults", "默认值")
+    else if (state.connected.contains(n)) n
+    else words(s"$n · Offline", s"$n · 离线")
+
+  def displays(labelText: String, wallpaper: Boolean = false): View[Edit] = {
+    def name(n: String) = displayName(n)
+    val screens = if (output.isEmpty) "" +: this.screens else this.screens
+    val room = (width - (if (tiny) 90 else 179) - (screens.size - 1) * 5) / screens.size
+    val tabWidth =
+      (screens.iterator.map(n => name(n).length * 8f + 57).max.max(112)).min(188).min(room)
+    val selector =
+      if (tabWidth < (if (tiny) 85 else 105))
+        carousel("output", screens, output, name(output))(Screen.apply)
+          .surface(p.surface, 12)
+          .grow()
+      else
+        row(5)(screens.map { n =>
+          val active = output == n
+          val color = if (active) p.accent else p.muted
+          val changed = editor.overrides.exists(_.output.contains(n))
+          widgets
+            .button(
+              "output-" + n,
+              Screen(n),
+              if (active) p.accent.opacity(.15f) else p.surface,
+              11,
+            )(
+              row(6)(
+                icon(Icons.monitor, 15, color),
+                label(name(n), Font(13, 550), color, keepEnd = true).grow(),
+                if (changed) paint(6, 6)((c, r, _) => c.circle(r.cx, r.cy, 3, p.warm))
+                else box(0, 0),
+              ).pad(11, 0)
+            )
+            .width(tabWidth)
+            .tip(name(n))
+        }*).height(34)
+    val extra =
+      if (wallpaper && editor.isPage(Page.Appearance) && !tiny)
+        row(2)(
+          mark(display.wallpaper, false),
+          symbol(
+            "wallpaper-settings",
+            Icons.gear,
+            Navigate(Page.Wallpaper),
+            words("Wallpaper settings", "壁纸设置"),
+            31,
+            p.muted,
+            p.surface,
+          ),
+        ).wrapWidth
+      else if (wallpaper) mark(display.wallpaper, false)
+      else if (state.connected.exists(_ != output)) {
+        val copy = editor.pane match {
+          case Pane.Customize(_) => words("Copy module settings to other displays", "复制模块设置到其他屏幕")
+          case _ => words("Copy layout to other displays", "复制布局到其他屏幕")
+        }
+        symbol("copy-outputs", Icons.copy, CopyToOthers, copy, 32, p.muted, p.surface)
+          .enabled(editor.copied(state.connected) != prefs)
+      } else box(0, 0)
+    val text = if (tiny) box(0, 0).grow(.01f) else label(labelText, body, p.text).grow()
+    val hint = words("Defaults and display overrides", "默认值与单屏覆盖")
+    val tint = if (output.isEmpty) p.accent else p.muted
+    val profiles =
+      if (width >= 520 && screens.size <= 2 && tabWidth * screens.size <= width - 260)
+        widgets
+          .button("display-profiles", Profiles, p.surface, 11)(
+            row(6)(
+              icon(Icons.sliders, 16, tint),
+              label(words("Profiles", "屏幕配置"), Font(13, 550), tint),
+            ).pad(10, 0)
+          )
+          .wrapWidth
+          .height(32)
+          .tip(hint)
+      else symbol("display-profiles", Icons.sliders, Profiles, hint, 32, tint, p.surface)
+    row(7)(text, extra, profiles, selector).height(34).pad(Insets(0, 0, 9, 0))
+  }
+
+  def searchBox(id: String, text: String, placeholder: String)(change: String => Edit): View[Edit] =
+    row(6)(
+      icon(Icons.search, 18, p.accent),
+      widgets.textField(id, text, placeholder, Font(15))(change).grow(),
+      if (text.nonEmpty)
+        symbol("clear-" + id, Icons.close, change(""), words("Clear", "清空"), 27, p.muted, p.base)
+      else box(0, 0),
+    ).pad(13, 0).surface(p.surface, widgets.radius, p.accent.opacity(.32f)).height(46)
+}

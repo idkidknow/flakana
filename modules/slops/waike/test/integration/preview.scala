@@ -1,0 +1,134 @@
+//| extends: mill.script.ScalaModule.Raw
+//| scalaVersion: 3.10.1
+//| moduleDeps: [Support.scala]
+
+import integration.Support.*
+import java.awt.image.BufferedImage
+
+object Preview {
+  def main(args: Array[String]): Unit = isolated { (root, env) =>
+    val output = root / "preview.png"
+    val config = examples / "config.example.toml"
+    val fjord = examples / "examples/fjord.toml"
+    def render(file: os.Path, options: String*): BufferedImage = {
+      os.remove(output)
+      val size = if (options.contains("--size")) Nil else List("--size", "1040x760")
+      os.proc(binary, "-c", file, "--preview", output, size, options)
+        .call(cwd = root, env = env, propagateEnv = false, timeout = 12000)
+      png(os.read.bytes(output))
+    }
+    def pixels(image: BufferedImage) =
+      image.getRGB(0, 0, image.getWidth, image.getHeight, null, 0, image.getWidth)
+
+    val plain = render(config)
+    assert(plain.size == (1040, 760) && plain.rgb(34, 21) == accent)
+    assert(pixels(plain).sameElements(pixels(render(config))), "non-deterministic sample state")
+    val panels = List(
+      "home",
+      "launcher",
+      "windows",
+      "tools",
+      "controls",
+      "audio",
+      "network",
+      "media",
+      "calendar",
+      "notifications",
+      "appearance",
+      "performance",
+      "session",
+      "tray",
+    )
+    for (panel <- panels) {
+      val opened = render(config, "--panel", panel)
+      def changed(x: Int, y: Int) = opened.getRGB(x, y) != plain.getRGB(x, y)
+      val changes = (88 until 407 by 24).map(x => (68 until 710 by 24).count(changed(x, _))).sum
+      assert(changes > 70, s"$panel missing or transparent")
+      assert(!(0 until 760 by 23).exists(changed(642, _)), s"$panel drew outside the sheet")
+    }
+    val pages = List(
+      "appearance",
+      "bar",
+      "modules",
+      "favorites",
+      "services",
+      "general",
+      "wallpaper",
+      "notifications",
+      "osd",
+      "actions",
+      "review",
+    )
+    val fingerprints = pages.map { page =>
+      val image = render(config, "--panel", "settings", "--page", page)
+      assert(image.rgb(106, 88) == accent, page)
+      assert((0 until 760 by 40).forall(y => image.getRGB(970, y) == plain.getRGB(970, y)), page)
+      // Compare the body alone so a highlighted navigation tab cannot distinguish two pages.
+      java.util.Arrays.hashCode(image.getRGB(290, 114, 551, 493, null, 0, 551))
+    }
+    assert(fingerprints.distinct.size == pages.size, "indistinguishable settings pages")
+    val tiny = render(
+      fjord,
+      "--size",
+      "360x480",
+      "--panel",
+      "settings",
+      "--page",
+      "modules",
+      "--scale",
+      "1.25",
+    )
+    assert(tiny.size == (450, 600))
+    for (connector <- List("DP-1", "eDP-1")) {
+      val rounded = render(
+        fjord,
+        "--size",
+        "690x770",
+        "--output",
+        connector,
+        "--panel",
+        "settings",
+        "--scale",
+        "1.25",
+      )
+      assert(rounded.size == (863, 963))
+      assert(pixels(rounded).forall(p => (p >>> 24) == 255), s"translucent seam on $connector")
+    }
+    val light = render(
+      examples / "examples/dawn.toml",
+      "--scale",
+      "1.25",
+      "--output",
+      "eDP-1",
+      "--panel",
+      "calendar",
+    )
+    assert(light.size == (1300, 950) && light.rgb(1270, 18) == dawn)
+    assert(render(fjord, "--size", "420x480", "--panel", "controls").size == (420, 480))
+    def aurora() = render(fjord, "--output", "eDP-1", "--panel", "appearance")
+    val sky = aurora()
+    assert((sky.rgb(100, 120) & 255) > (sky.rgb(100, 120) >> 16))
+    assert(pixels(sky).sameElements(pixels(aurora())))
+    val wall = root / "wall.toml"
+    def wallpaper(settings: String, options: String*) = {
+      os.write.over(wall, s"[wallpaper]\n$settings\n")
+      render(wall, options*)
+    }
+    val playlist = wallpaper("playing=true\nplaylist=[\"#384FA4\", \"aurora\"]")
+    assert(playlist.rgb(980, 680) == 0x384fa4)
+    val warm = wallpaper("source=\"dunes\"\n[theme]\npreset=\"plum\"", "--panel", "appearance")
+    assert((warm.rgb(740, 280) >> 16) > 220)
+    val svg = root / "surface.svg"
+    os.write(
+      svg,
+      """<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#dd3399"/></svg>""",
+    )
+    def image(path: os.Path) = wallpaper(s"source=\"$path\"\n[bar]\nenabled=false")
+    val vector = image(svg)
+    assert(vector.rgb(520, 380) == 0xdd3399)
+    val raster = root / "raster.png"
+    os.move(output, raster)
+    assert(image(raster).getRGB(520, 380) == vector.getRGB(520, 380))
+    println("PASS  raster previews, panels, settings pages, fractional scale, SVG and PNG")
+  }
+}

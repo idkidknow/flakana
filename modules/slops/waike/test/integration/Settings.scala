@@ -1,0 +1,587 @@
+//| extends: mill.script.ScalaModule.Raw
+//| scalaVersion: 3.10.1
+//| moduleDeps: [VirtualInput.scala]
+//| mvnDeps: [io.github.edadma::toml:0.2.2]
+
+package integration
+
+import Session.*
+import Support.*
+import io.github.edadma.toml.{TomlParser, TomlValue}
+import scala.util.Using
+import ujson.{Arr, Obj, Value}
+
+final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
+  import session.*
+  private val profile = root / "preferences.toml"
+  private val text = config + "\n[gui]\nfixed = [\"services.network\", \"bar.side\"]\n"
+  private val ephemeral = config + "\n[gui]\nremember = false\n"
+  private val favorites = Arr("fixture.desktop", "probe.desktop")
+  private def ready = frame().near(34, 21, accent) && frame(secondary).near(1114, 21, accent)
+  private def snap(name: String): Unit = snapshot(s"settings-$name")
+  private def drag(x: Int, start: Int, stop: Int): Unit = {
+    move(x, start)
+    pause(80)
+    dragPointer(0, stop - start)
+    pause(100)
+  }
+  private def clipboard(): String = {
+    val result = attempt("wl-paste", "-n")
+    if (result.exitCode == 0) result.out.text() else ""
+  }
+  private def copied(label: String, marker: String): String = {
+    var data = ""
+    eventually(label) {
+      data = clipboard()
+      data.contains(marker)
+    }
+    data
+  }
+  private def toml(data: String): Value = {
+    def convert(value: TomlValue): Value = value match {
+      case TomlValue.Str(s) => ujson.Str(s)
+      case TomlValue.Bool(b) => ujson.Bool(b)
+      case TomlValue.Num(n) => ujson.Num(n.toDouble)
+      case TomlValue.Arr(xs) => Arr.from(xs.map(convert))
+      case TomlValue.Obj(xs) => Obj.from(xs.iterator.map((k, v) => k -> convert(v)))
+      case other => sys.error(s"Unexpected TOML value $other")
+    }
+    convert(TomlValue.Obj(TomlParser.parse(data).fold(sys.error, _.root)))
+  }
+  private def read(path: os.Path) = ujson.read(os.read(path))
+  private def value(group: Value, key: String): Option[Value] = group.obj.get(key).map(_("value"))
+
+  def check(): Unit = {
+    os.write(profile, text)
+    layout()
+    os.write(
+      apps / "fixture.desktop",
+      os.read(apps / "probe.desktop").replace("WaylandTest Probe", "Fixture Example"),
+    )
+    val initial = stateFiles
+    shell("settings", profile) {
+      eventually("settings rails", 25)(ready)
+      toggle("launcher")
+      ctrl("comma")
+      eventually("open settings from launcher")(visible())
+      snap("open")
+      click(810, 436)
+      run("wtype", "-s", "100", "FFBC73")
+      snap("palette")
+      assert(ready, "draft colors escaped the preview")
+      key("Return")
+      eventually("apply custom palette to both rails") {
+        frame().near(34, 21, 0xffbc73) && frame(secondary).near(1114, 21, 0xffbc73)
+      }
+      val saved = newFile(initial)
+      def local = read(saved)("settings")
+      def outputs = read(saved)("outputs")
+      val palette = local("theme.preset")("value").str
+      assert(local("theme.palettes")("value")(palette)("accent").str == "#FFBC73")
+      ctrl("z")
+      eventually("undo palette")(ready)
+      find("modules.tray_limit")
+      key("Right")
+      snap("tray")
+      ctrl("z")
+      find("notifications.toast_seconds")
+      snap("notifications")
+      checkImages()
+      find("theme.radius")
+      key("Right")
+      eventually("auto-save radius")(value(local, "theme.radius").exists(_.num == 23))
+      assert(visible())
+      ctrl("z")
+      key("Escape")
+      eventually("close after undo")(!visible())
+      assert(local == Obj())
+
+      showSettings()
+      find("theme.opacity")
+      key("Left")
+      ctrl("z")
+      ctrl("y")
+      click(1110, 380)
+      eventually("outside click closes edited settings")(!visible())
+      assert(local("theme.opacity")("value").num == 96)
+      run(bin, "--reload")
+      eventually("live changes survived reload")(ready)
+      showSettings()
+      click(135, 302)
+      move(616, 390)
+      pause(80)
+      dragPointer(40, 0)
+      eventually("host rail resized while editing") {
+        outputs.obj.get(primary).flatMap(value(_, "bar.width")).exists(_.num > 58)
+      }
+      ctrl("z")
+      eventually("resize kept keyboard focus")(!outputs.obj.contains(primary) && visible())
+      click(789, 190) // Select HEADLESS-2 before editing the locked side.
+      snap("bar")
+      find("bar.width")
+      key("Right")
+      find("bar.side")
+      key("Left")
+      click(135, 351)
+      drag(356, 270, 412)
+      snap("modules")
+      click(140, 382)
+      click(406, 191)
+      for (query <- List("Probe", "Fixture")) {
+        run("wtype", "-s", "90", query, "-s", "80", "-k", "Return")
+        key("Escape")
+      }
+      drag(370, 283, 360)
+      snap("favorites")
+      click(140, 757)
+      snap("review")
+      ctrl("c")
+      val changes = toml(copied("copy local changes", "[theme]"))
+      assert(changes.obj.keySet == Set("theme", "launcher", "outputs"))
+      assert(changes("theme") == Obj("opacity" -> 96))
+      assert(changes("launcher")("favorites") == favorites)
+      assert(changes("outputs").obj.keySet == Set(secondary))
+      val bar = changes("outputs")(secondary)("bar")
+      assert(bar("modules")("center") == Arr("clock", "launcher") && bar("width").num == 49)
+      eventually("favorites saved before close")(
+        value(local, "launcher.favorites").contains(favorites)
+      )
+      assert(visible())
+      val data = read(saved)
+      assert(data("config").str == profile.toString && data("version").num == 3)
+      assert(
+        local("theme.opacity")("value").num == 96 && local("launcher.favorites")(
+          "value"
+        ) == favorites
+      )
+      assert(outputs.obj.keySet == Set(secondary))
+      val screen = outputs(secondary)
+      assert(screen("bar.width")("value").num == 49 && !screen.obj.contains("bar.side"))
+      assert(screen("bar.modules")("value")("center") == Arr("clock", "launcher"))
+      assert(!os.list(root / "state/waike").exists(_.ext == "tmp") && os.read(profile) == text)
+      click(34, 261)
+      eventually("blank rail closes sheet")(!visible())
+    }
+    restore(newFile(initial))
+    checkOsd()
+    checkMixed()
+    retry()
+    services()
+    hotplug()
+    temporary()
+    move(1050, 500)
+    switchProfile()
+    largeCopy()
+  }
+
+  private def checkImages(): Unit = {
+    val pictures = root / "Pictures"
+    os.write(
+      pictures / "Coast.svg",
+      """<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><rect width="100" height="80" fill="#27649a"/></svg>""",
+      createFolders = true,
+    )
+    find("wallpaper.playlist")
+    key("Return")
+    pause(250)
+    ctrl("a")
+    run("wtype", "-s", "90", pictures.toString, "-s", "80", "-k", "Return")
+    snap("images")
+    pause(200)
+    click(353, 268)
+    click(797, 753)
+    eventually("selected image wallpaper", 4)(frame().near(1090, 617, 0x27649a))
+    snap("wallpaper")
+    ctrl("z")
+    eventually("undo playlist and wallpaper together")(!frame().near(1090, 617, 0x27649a))
+    find("wallpaper.transitions")
+    key("Return")
+    pause(200)
+    click(822, 360)
+    for (i <- 0 until 10) {
+      click(424 + i % 2 * 285, 420 + i / 2 * 56)
+      pause(140)
+    }
+    snap("effects")
+    click(822, 360)
+    click(424, 420)
+    key("Escape")
+  }
+
+  private def restore(saved: os.Path): Unit = shell("settings-restore", profile) {
+    eventually("settings survived relaunch")(frame().near(34, 21, accent))
+    move(1120, 500)
+    showSettings()
+    click(140, 644)
+    click(825, 419)
+    eventually("copy TOML path")(clipboard() == profile.toString)
+    click(825, 485)
+    eventually("copy state path")(clipboard() == saved.toString)
+    click(790, 544)
+    val contents = copied("copy full TOML", "[commands]")
+    val exported = toml(contents)
+    assert(exported("commands")("poweroff") == Arr())
+    assert(exported("theme")("opacity").num == 96)
+    assert(exported("gui")("fixed").arr.map(_.str).toSet == Set("services.network", "bar.side"))
+    assert(exported("bar")("width").num == 52)
+    val other = exported("outputs")(secondary)
+    assert(other("bar")("width").num == 49 && !other.obj.contains("wallpaper"))
+    val file = root / "export.toml"
+    os.write(file, contents)
+    run(bin, "--check-config", "-c", file.toString)
+    click(140, 757)
+    eventually("restored changes page")((frame().rgb(98, 747) >> 8 & 255) >= 64)
+    snap("restored")
+    click(805, 132)
+    eventually("reset clears overrides")(read(saved)("outputs") == Obj())
+    assert(read(saved)("settings") == Obj())
+    eventually("reset applied on both outputs")(ready && visible())
+    find("commands.files")
+    key("Return")
+    key("Return")
+    run("wtype", "-s", "100", "open")
+    click(840, 188)
+    val literal = "  " + "项目 目录" * 400 + "  "
+    copy(literal)
+    ctrl("v")
+    snap("command")
+    pause(180)
+    click(821, 774)
+    eventually("long literal argument saved") {
+      value(read(saved)("settings"), "commands.files").contains(Arr("open", literal))
+    }
+    ctrl("z")
+    eventually("command restored")(read(saved)("settings") == Obj())
+    click(848, 132)
+    eventually("close button dismisses settings")(!visible())
+    assert(os.read(profile) == text)
+    println("PASS  settings search, drag and drop, locks, undo, auto-save, export and reset")
+  }
+
+  private def checkOsd(): Unit = {
+    val osd = root / "osd.toml"
+    os.write(
+      osd,
+      ephemeral.replace(
+        "[services]",
+        s"""[osd]
+output = "$secondary"
+width = 420
+margin = 47
+position = "top"
+percentage = false
+duration_ms = 2500
+[services]""",
+      ),
+    )
+    shell("settings-osd", osd) {
+      eventually("OSD test rails")(ready)
+      showSettings()
+      find("osd.enabled")
+      click(435, 190)
+      def meter(y: Int) = {
+        val image = frame(secondary)
+        image.near(452, y, accent) && image.near(628, y, accent)
+      }
+      eventually("wide OSD at top margin")(meter(88))
+      click(708, 532)
+      eventually("live OSD repositioning")(meter(360))
+      assert(!meter(88))
+      eventually("OSD preview expiry", 4)(!meter(360))
+      assert(visible())
+      key("Escape")
+    }
+    println("PASS  OSD preview and live position on fractional display")
+  }
+
+  private def checkMixed(): Unit = {
+    val mixed = root / "mixed.toml"
+    os.write(mixed, ephemeral)
+    val initial = stateFiles
+    shell("mixed-settings", mixed) {
+      eventually("mixed settings rails")(ready)
+      click(34, 261, 3)
+      eventually("right click on blank rail")(visible())
+      click(440, 298)
+      pause(150)
+      snap("gallery")
+      key("Down")
+      key("Return")
+      key("Escape")
+      eventually("temporary wallpaper")((frame().rgb(1200, 286) >> 16) > 220)
+      assert(stateFiles == initial && os.read(mixed) == ephemeral)
+      click(34, 34, 2)
+      eventually("middle click on launcher")(visible())
+      find("gui.remember")
+      key("Return")
+      find("theme.opacity")
+      key("Left")
+      key("Escape")
+      val saved = newFile(initial)
+      eventually("opacity saved after enabling auto-save")(
+        read(saved)("settings").obj.contains("theme.opacity")
+      )
+      val data = read(saved)
+      assert(data("outputs")(primary)("wallpaper.source")("value").str == "dunes")
+      assert(data("settings")("theme.opacity")("value").num == 96)
+      eventually("close after mixed settings")(!visible())
+      assert(os.read(mixed) == ephemeral)
+      move(1120, 500)
+    }
+    println("PASS  rail gestures, wallpaper grid and enabling auto-save mid-session")
+  }
+
+  private def retry(): Unit = {
+    val dir = root / "retry"
+    val blocker = dir / "waike"
+    os.write(blocker, "not a directory", createFolders = true)
+    Using.resource(
+      startWith(
+        env.updated("XDG_STATE_HOME", dir.toString),
+        "settings-retry",
+        bin,
+        "-c",
+        profile.toString,
+      )
+    ) { _ =>
+      eventually("retry test rails")(ready)
+      showSettings()
+      find("osd.enabled")
+      key("Return")
+      eventually("settings write failure")(
+        os.read(root / "settings-retry.log").contains("could not save settings")
+      )
+      assert(visible())
+      snap("retry")
+      os.move(blocker, dir / "blocker")
+      click(825, 775)
+      val saved = newFile(Set.empty, blocker)
+      assert(!read(saved)("settings")("osd.enabled")("value").bool)
+      assert(os.read(profile) == text && visible())
+      key("Escape")
+      eventually("close after retry")(!visible())
+    }
+    println("PASS  failed preference write, retry and read-only TOML")
+  }
+
+  private def services(): Unit = shell("settings-services", profile) {
+    def notifications = run(
+      "dbus-send",
+      "--session",
+      "--print-reply",
+      "--dest=org.freedesktop.DBus",
+      "/org/freedesktop/DBus",
+      "org.freedesktop.DBus.NameHasOwner",
+      "string:org.freedesktop.Notifications",
+    ).contains("boolean true")
+    eventually("services test rails")(ready)
+    eventually("notification name acquired")(notifications)
+    service("notifications.enabled")
+    eventually("notification name released")(!notifications)
+    service("notifications.enabled")
+    eventually("notification name restored")(notifications)
+    val id = run("notify-send", "-p", "-t", "0", "Live change")
+    service("services.media")
+    assert(run("notify-send", "-p", "-r", id, "-t", "0", "Updated") == id)
+    service("services.media")
+    assert(os.read(profile) == text)
+    println("PASS  D-Bus ownership and notification IDs across service changes")
+  }
+
+  private def hotplug(): Unit = {
+    val plugged = root / "displays.toml"
+    os.write(plugged, config)
+    val initial = stateFiles
+    shell("settings-unplug", plugged) {
+      eventually("dual settings rails")(ready)
+      showSettings(secondary)
+      find("bar.width")
+      key("Right")
+      sway(s"output $secondary disable")
+      eventually("editor migrated to primary")(visible())
+      snap("unplugged")
+      key("Escape")
+      val saved = newFile(initial)
+      def outputs = read(saved)("outputs")
+      assert(
+        outputs.obj.keySet == Set(secondary) && outputs(secondary)("bar.width")("value").num == 49
+      )
+      sway(s"output $secondary enable")
+      eventually("right rail restored")(ready)
+      showSettings()
+      find("bar.enabled")
+      key("Return")
+      eventually("primary hidden")(!frame().near(34, 21, accent))
+      eventually("settings followed other rail")(visible(secondary))
+      key("Escape")
+      eventually("primary visibility recorded") {
+        outputs.obj.get(primary).flatMap(value(_, "bar.enabled")).exists(!_.bool)
+      }
+      sway(s"output $secondary disable")
+      eventually("rail remains hidden")(!frame().near(34, 21, accent))
+      toggle("settings", primary)
+      eventually("recover without a visible rail")(frame().near(51, 136, accent, 25))
+      find("bar.enabled")
+      key("Return")
+      key("Escape")
+      eventually("primary re-enabled")(!outputs.obj.contains(primary))
+      sway(s"output $secondary enable")
+      eventually("both displays ready")(ready)
+      assert(os.read(plugged) == config)
+    }
+    println("PASS  offline connector edits and recovery with all rails hidden")
+  }
+
+  private def temporary(): Unit = {
+    val file = root / "session.toml"
+    os.write(file, ephemeral)
+    val initial = stateFiles
+    def unchanged(): Unit = assert(
+      stateFiles == initial && os.read(file) == ephemeral && os.read(profile) == text
+    )
+    shell("session-settings", file) {
+      eventually("session-only rails")(ready)
+      showSettings()
+      find("bar.side")
+      key("Right")
+      key("Return")
+      eventually("rail moved")(frame().near(1406, 21, accent))
+      ctrl("z")
+      eventually("undo move")(frame().near(34, 21, accent))
+      ctrl("y")
+      eventually("redo move")(frame().near(1406, 21, accent))
+      key("Escape")
+      toggle("appearance")
+      key("Right")
+      key("Return")
+      pause(300)
+      unchanged()
+    }
+    shell("session-restart", file) {
+      eventually("session defaults on restart")(ready)
+      unchanged()
+    }
+    println("PASS  session-only settings and restart")
+  }
+
+  private def switchProfile(): Unit = {
+    val link = root / "Home Manager profile.toml"
+    val first = root / "generation-1.toml"
+    val second = root / "generation-2.toml"
+    val switched = config.replace("width = 48", "width = 66") + """
+[outputs.HEADLESS-2.wallpaper]
+source = "aurora"
+[gui.outputs]
+HEADLESS-2 = ["bar.margin"]
+"""
+    for ((file, data) <- List(first -> config, second -> switched)) {
+      os.write(file, data)
+      os.perms.set(file, "r--r--r--")
+    }
+    os.symlink(link, first)
+    val existing = stateFiles
+    def dunes = (frame(secondary).rgb(335, 236) >> 16) > 220
+    shell("settings-generations", link) {
+      eventually("initial generation")(frame().near(34, 21, accent))
+      toggle("appearance", secondary)
+      key("Left")
+      key("Escape")
+      eventually("first wallpaper override")(frame().near(34, 21, accent) && dunes)
+      showSettings(secondary)
+      for (
+        (name, step) <- List(
+          "theme.opacity" -> "Left",
+          "bar.width" -> "Right",
+          "bar.margin" -> "Right",
+        )
+      ) {
+        find(name)
+        key(step)
+      }
+      key("Escape")
+      val saved = newFile(existing)
+      eventually("margin saved on close") {
+        read(saved)("outputs").obj.get(secondary).exists(_.obj.contains("bar.margin"))
+      }
+      val data = read(saved)
+      val screen = data("outputs")(secondary)
+      assert(data("config").str == link.toString)
+      assert(screen("wallpaper.source")("value").str == "dunes")
+      assert(data("settings")("theme.opacity")("value").num == 96)
+      assert(screen("bar.width")("value").num == 49 && screen("bar.margin")("value").num == 1)
+      eventually("local wallpaper and rail") {
+        val image = frame(secondary)
+        image.near(1114, 21, accent) && !image.near(331, 88, accent, 25) && dunes
+      }
+      val next = root / "new-link"
+      os.symlink(next, second)
+      java.nio.file.Files.move(next.toNIO, link.toNIO, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+      run(bin, "--reload")
+      eventually("new generation") {
+        val image = frame(secondary)
+        val red = image.rgb(335, 236) >> 16
+        image.near(1107, 21, accent) && red > 15 && red < 200
+      }
+      showSettings()
+      find("general.refresh_seconds")
+      key("Right")
+      key("Escape")
+      eventually("settings updated in same file")(
+        read(saved)("settings").obj.contains("general.refresh_seconds")
+      )
+      val result = read(saved)
+      eventually("close after switch")(!visible())
+      assert(result("config").str == link.toString && result("outputs") == Obj())
+      assert(result("settings")("theme.opacity")("value").num == 96)
+      assert(result("settings")("general.refresh_seconds")("value").num == 31)
+      assert(stateFiles == existing + saved)
+      assert(os.isLink(link) && os.read(first) == config && os.read(second) == switched)
+    }
+    println("PASS  read-only symlink switch, connector lock and TOML precedence")
+  }
+
+  private def largeCopy(): Unit = {
+    val ids = Vector.tabulate(900)(i => s"local.应用-$i-" + "x" * 70 + ".desktop")
+    val file = root / "clipboard.toml"
+    val contents = config + "\n[launcher]\nfavorites = " + ujson.write(Arr.from(ids))
+    os.write(file, contents)
+    val initial = stateFiles
+    shell("settings-clipboard", file) {
+      eventually("large profile")(frame().near(34, 21, accent))
+      showSettings()
+      click(140, 382)
+      eventually("favorites page")((frame().rgb(98, 382) >> 8 & 255) >= 64)
+      run("wtype", "-s", "90", "Probe", "-s", "80", "-k", "Return")
+      eventually("favorite changed")((frame().rgb(247, 382) >> 16) > 180)
+      click(140, 757)
+      eventually("review page")((frame().rgb(98, 747) >> 8 & 255) >= 64)
+      click(666, 134)
+      val snippet = copied("TOML selection", "[launcher]")
+      val payload = snippet.getBytes
+      assert(payload.length > 65536)
+      assert(
+        toml(snippet) == Obj("launcher" -> Obj("favorites" -> Arr.from(ids :+ "probe.desktop")))
+      )
+      VirtualInput.pausedSelection(session)(_ => ())
+      // A reader that started before Ctrl+C must finish with its original snapshot.
+      VirtualInput.pausedSelection(session) { slow =>
+        assert(clipboard() == snippet)
+        ctrl("c")
+        assert(slow.read().sameElements(payload))
+      }
+      VirtualInput.pausedSelection(session) { stalled =>
+        ctrl("z")
+        eventually("undo with stalled paste")((frame().rgb(247, 382) >> 16) < 180)
+        stalled.awaitHangup()
+        val prefix = stalled.read()
+        assert(prefix.nonEmpty && prefix.length < payload.length && payload.startsWith(prefix))
+      }
+      val saved = newFile(initial)
+      eventually("undo persisted after stalled paste")(read(saved)("settings") == Obj())
+      assert(os.read(file) == contents)
+      key("Escape")
+      eventually("undo after copy")(!visible())
+    }
+    println("PASS  Unicode clipboard over 64 KiB, slow and stalled readers")
+  }
+}

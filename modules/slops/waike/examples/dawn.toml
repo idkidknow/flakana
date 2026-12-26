@@ -1,0 +1,29 @@
+# Flush bar with dot workspaces. The laptop panel uses numbers on the right.
+[general]
+language = "zh"
+
+[theme]
+preset = "dawn"
+opacity = 98
+radius = 24
+
+[bar]
+margin = 0
+
+[modules]
+workspace_style = "dots"
+
+[wallpaper]
+source = "landscape"
+
+[outputs.eDP-1.bar]
+side = "right"
+width = 48
+
+[outputs.eDP-1.bar.modules]
+start = ["launcher", "workspaces", "windows"]
+center = ["clock"]
+end = ["notifications", "status", "session"]
+
+[outputs.eDP-1.modules]
+workspace_style = "numbers"

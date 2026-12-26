@@ -1,0 +1,1082 @@
+package waike.shell
+
+import munit.FunSuite
+import waike.config.*
+import waike.graphics.*
+import waike.desktop.bus.{BusEvent, Notice}
+import waike.shell.preferences.{Edit, Editor, Page, SettingsPanel}
+import waike.ui.{Key, PointerButton}
+
+class SettingsUISuite extends FunSuite {
+  private val left = "DP-1"
+  private val right = "eDP-1"
+  private val base = Settings(outputs = Map(right -> Bar(side = Side.Right, width = 47)))
+  private val full = Size(1440, 900)
+  private object Fixed extends Metrics {
+    def width(text: String, font: Font): Float =
+      text.codePointCount(0, text.length) * font.size * .6f
+  }
+
+  private class Harness(size: Size = full, cfg: Settings = base) {
+    val screen = new Screen(left, cfg.display(left), cfg.theme, Fixed)
+    val sheet = screen.sheet
+    var time = 0L
+    var state = Preview.sample(cfg, left, None)
+    var effects = List.empty[Effect]
+    def editor: Editor = state.editor.get
+    def layout(): Unit = screen.update(state, size, size, Size(376, 100), time)
+    def emit(action: Message): Unit = {
+      time += 16000000L
+      val result = Controller.update(state, left, action, time)
+      effects = result.effects
+      state = result.model
+      layout()
+    }
+    def edit(action: Edit): Unit = emit(Message.Configure(action))
+    def bounds(id: String) = sheet.bounds(id).getOrElse(fail("missing control " + id))
+    def click(id: String, button: PointerButton = PointerButton.Primary): Unit = {
+      val r = bounds(id)
+      assert(r.w > 0 && r.h > 0, s"empty $id at $r")
+      sheet.move(Point(r.cx, r.cy))
+      sheet.press(button).foreach(emit)
+      sheet.release(button).foreach(emit)
+    }
+    def key(k: Key): Unit =
+      SettingsPanel
+        .key(editor, k, sheet.editing)
+        .map(Message.Configure.apply)
+        .orElse(sheet.key(k))
+        .foreach(emit)
+    def find(text: String): Unit = {
+      key(Key.Find)
+      assertEquals(sheet.focused, Some("settings-filter"))
+      key(Key.Text(text))
+      assertEquals(editor.filter, text)
+      key(Key.Enter)
+    }
+    emit(Message.Toggle(Panel.Settings))
+  }
+
+  test("each page fits the keyboard-grabbing sheet on compact, wide and fractional outputs") {
+    for (
+      size <- Vector(Size(320, 360), Size(420, 480), Size(680, 940), Size(780, 620), full);
+      page <- Page.values
+    ) {
+      val h = new Harness(size)
+      h.edit(Edit.Navigate(page))
+      val frame = h.screen.panelBounds
+      assert(frame.x >= 0 && frame.right <= size.w && frame.y >= 0 && frame.bottom <= size.h)
+      val close = h.bounds("settings-close")
+      val undo = h.bounds("undo")
+      val redo = h.bounds("redo")
+      val reset = h.bounds("reset-page")
+      for (r <- List(close, undo, redo, reset))
+        assert(
+          r.x >= 0 && r.y >= 0 && r.right <= frame.w && r.bottom <= frame.h && r.w >= 28 && r.h >= 28,
+          s"$size $page: $r",
+        )
+      assert(undo.right <= redo.x && redo.right <= reset.x)
+      assert(close.bottom <= reset.y || reset.right <= close.x)
+      if (page.scoped) {
+        val tabs = h.sheet.bounds("output-" + left).orElse(h.sheet.bounds("next-output"))
+        assert(
+          tabs.exists(r => r.h >= 24 && r.y > reset.bottom && r.bottom < frame.h),
+          s"$size $page: $tabs",
+        )
+      }
+    }
+  }
+
+  test(
+    "compact menu selects a page, search reveals its field and keyboard edits are immediately live"
+  ) {
+    val h = new Harness(Size(420, 560))
+    h.click("menu")
+    assert(h.editor.menu)
+    h.click("page-bar")
+    assert(h.editor.isPage(Page.Bar))
+    h.find("modules.dock_limit")
+    assertEquals(h.sheet.focused, Some("edit-modules.dock_limit"))
+    assert(h.bounds("edit-modules.dock_limit").bottom <= h.screen.panelBounds.h)
+    val tabs = h.bounds("output-" + left)
+    h.key(Key.Right)
+    assertEquals(h.editor.values.bar(left).dockLimit, 6)
+    assertEquals(h.state.bar(left).dockLimit, 6)
+    h.key(Key.PageUp)
+    assertEquals(h.bounds("output-" + left), tabs)
+    h.key(Key.Undo)
+    assert(h.editor.overrides.isEmpty)
+    h.key(Key.Redo)
+    assertEquals(h.state.preferences, h.editor.values)
+    assert(h.state.popup.nonEmpty)
+  }
+
+  test("heading controls undo, redo and close on small and large screens") {
+    for (size <- Vector(Size(320, 360), Size(520, 620), full)) {
+      val h = new Harness(size)
+      h.edit(Edit.Change(Fields.motion, !base.theme.motion))
+      h.click("undo")
+      assertEquals(h.state.theme.motion, base.theme.motion)
+      h.click("redo")
+      assertEquals(h.state.theme.motion, !base.theme.motion)
+      h.click("settings-close")
+      assertEquals(h.state.popup, None)
+    }
+  }
+
+  test("appearance is global but the wallpaper selector and bar are per display") {
+    val h = new Harness()
+    h.click("output-" + right)
+    h.click("wallpaper-next")
+    h.click("color-dawn")
+    assertEquals(h.state.theme.colors, Scheme.Dawn.colors)
+    assertEquals(h.state.wallpaper(left), Background.External)
+    assertEquals(h.state.wallpaper(right), Background.Landscape)
+    h.click("page-bar")
+    h.click("more-bar.width")
+    assertEquals(h.editor.values.bar(right).width, 48)
+    assertEquals(h.state.bar(right).width, 48)
+    h.click("output-" + left)
+    assertEquals(h.editor.values.bar(left), base.bar)
+    h.key(Key.Escape)
+    assert(h.state.popup.isEmpty)
+    assertEquals(h.state.theme.colors, Scheme.Dawn.colors)
+    assertEquals(h.state.wallpaper(right), Background.Landscape)
+    assert(h.effects.isEmpty)
+  }
+
+  test("custom palette previews locally, applies once, and is reusable in quick appearance") {
+    val h = new Harness()
+    h.click("color-lagoon")
+    h.click("customize-palette")
+    assertEquals(h.sheet.focused, Some("palette-hex"))
+    h.key(Key.Text("bad"))
+    h.click("save-palette")
+    assert(h.editor.paletteDraft.nonEmpty)
+    assertEquals(h.state.theme.colors, Scheme.Lagoon.colors)
+    h.key(Key.SelectAll)
+    h.key(Key.Text("8AeCdE"))
+    h.click("tone-text")
+    h.key(Key.Text("#fffbee"))
+    h.click("palette-name")
+    h.key(Key.SelectAll)
+    h.key(Key.Text("midnight"))
+    h.key(Key.Enter)
+    assert(h.editor.paletteDraft.nonEmpty)
+    h.key(Key.SelectAll)
+    h.key(Key.Text("海风"))
+    val colors = Scheme.Lagoon.colors.copy(accent = Color.rgb(0x8aecde), text = Color.rgb(0xfffbee))
+    assertEquals(h.editor.paletteDraft.get.colors, colors)
+    assertEquals(h.state.theme.colors, Scheme.Lagoon.colors)
+    h.click("save-palette")
+    assertEquals(h.state.theme.colors, colors)
+    assertEquals(h.sheet.focused, Some("color-海风"))
+    assertEquals(h.state.theme.palettes, Vector(Scheme("海风", colors)))
+    h.key(Key.Undo)
+    assertEquals(h.state.theme.colors, Scheme.Lagoon.colors)
+    assert(h.state.theme.palettes.isEmpty)
+    h.key(Key.Redo)
+    h.emit(Message.Show(Panel.Appearance))
+    h.click("color-ember")
+    assertEquals(h.state.theme.colors, Scheme.Ember.colors)
+    h.click("color-海风")
+    assertEquals(h.state.theme.colors, colors)
+    h.click("reset")
+    assertEquals(h.state.theme.colors, base.theme.colors)
+    h.click("color-海风")
+    assertEquals(h.state.theme.colors, colors)
+  }
+
+  test("RGB adjustment, cancel, editing, saving a copy and deleting work on compact screens") {
+    for (area <- Vector(full, Size(360, 480))) {
+      val h = new Harness(area)
+      def customize(): Unit = {
+        h.sheet.requestFocus("customize-palette")
+        h.key(Key.Enter)
+        assert(h.editor.paletteDraft.nonEmpty)
+        val save = h.bounds("save-palette")
+        assert(save.right <= h.screen.panelBounds.w && save.bottom <= h.screen.panelBounds.h)
+      }
+      customize()
+      h.sheet.requestFocus("palette-R")
+      h.key(Key.End)
+      assertEquals(h.editor.paletteDraft.get.hex, "#FFE1DC")
+      h.key(Key.Escape)
+      assertEquals(h.state.theme, base.theme)
+      customize()
+      h.key(Key.Text("89ABCD"))
+      h.click("save-palette")
+      val first = h.state.theme.selected
+      assertEquals(first.colors.accent, Color.rgb(0x89abcd))
+      customize()
+      h.sheet.requestFocus("palette-G")
+      h.key(Key.Home)
+      h.click("save-palette")
+      assertEquals(
+        h.state.theme.palettes,
+        Vector(first.copy(colors = first.colors.copy(accent = Color.rgb(0x8900cd)))),
+      )
+      customize()
+      h.sheet.requestFocus("palette-name")
+      h.key(Key.SelectAll)
+      h.key(Key.Text("Copy"))
+      h.key(Key.Enter)
+      val copied = h.state.theme
+      assertEquals(copied.palettes.size, 2)
+      customize()
+      h.click("remove-palette")
+      h.click("delete-palette")
+      assertEquals(h.state.theme.custom, None)
+      assertEquals(h.state.theme.palettes, copied.palettes.filterNot(_.id == "Copy"))
+      h.key(Key.Undo)
+      assertEquals(h.state.theme, copied)
+    }
+  }
+
+  test("TOML palettes are editable in place, and locks cover custom edits") {
+    val settings = Settings.parse("[theme.palettes.reef]\npreset='lagoon'\naccent='#abcdef'")
+    val h = new Harness(full, settings)
+    h.click("color-reef")
+    assertEquals(h.state.theme.colors.accent, Color.rgb(0xabcdef))
+    h.click("customize-palette")
+    assert(h.sheet.bounds("remove-palette").nonEmpty)
+    h.key(Key.Text("ABC999"))
+    h.key(Key.Enter)
+    assertEquals(h.state.theme.palettes.head.colors.accent, Color.rgb(0xabc999))
+    assertEquals(h.state.preferences.base.theme.palettes.head.colors.accent, Color.rgb(0xabcdef))
+    val locked = new Harness(full, settings.copy(gui = GuiSettings(fixed = Set("theme.preset"))))
+    assert(locked.sheet.bounds("customize-palette").isEmpty)
+    locked.edit(Edit.EditPalette)
+    locked.edit(Edit.SavePalette)
+    assert(locked.editor.paletteDraft.isEmpty)
+    assertEquals(locked.state.theme, settings.theme)
+  }
+
+  test("focus and input capture survive continuous numeric changes, undo is one step") {
+    val h = new Harness()
+    val r = h.bounds("edit-theme.radius")
+    val previous = h.screen.panelBounds
+    h.sheet.move(Point(r.x + 19, r.cy))
+    h.sheet.press(PointerButton.Primary).foreach(h.emit)
+    for (i <- List(1, 4, 7, 10)) {
+      h.sheet.move(Point(r.x + r.w * i / 10, r.cy)).foreach(h.emit)
+      assertEquals(h.screen.panelBounds, previous)
+      assertEquals(h.bounds("edit-theme.radius"), r)
+      assert(h.sheet.capturing)
+    }
+    h.sheet.release(PointerButton.Primary).foreach(h.emit)
+    assertEquals(h.state.theme.radius, 32)
+    assertEquals(h.editor.undo.size, 1)
+    h.click("undo")
+    assertEquals(h.state.theme.radius, base.theme.radius)
+    assert(h.editor.overrides.isEmpty)
+  }
+
+  test("instant edits survive outside dismissal, toggles and stale events on other outputs") {
+    for (m <- Vector(Message.Toggle(Panel.Settings), Message.Show(Panel.Controls), Message.Close)) {
+      val h = new Harness()
+      h.click("color-plum")
+      val cross = Controller.update(h.state, right, Message.Configure(Edit.ResetAll), h.time)
+      assertEquals(cross, Update(h.state))
+      h.emit(m)
+      assert(h.state.editor.isEmpty)
+      assertEquals(h.state.theme.colors, Scheme.Plum.colors)
+    }
+  }
+
+  test("review can restore one override and navigate to the right output") {
+    val h = new Harness()
+    h.click("color-plum")
+    h.click("output-" + right)
+    h.click("wallpaper-next")
+    h.click("output-" + left)
+    h.click("page-review")
+    h.click("reset-theme.preset")
+    assertEquals(h.state.theme.colors, base.theme.colors)
+    assertEquals(h.editor.overrides.map(_.key), Vector("wallpaper.source"))
+    h.click("review-wallpaper.source/" + right)
+    assert(h.editor.isPage(Page.Appearance))
+    assertEquals(h.editor.output, right)
+    assertEquals(h.sheet.focused, Some("wallpaper-next"))
+  }
+
+  test("locked settings reject pointer, keyboard and stale quick-appearance messages") {
+    val cfg = base.copy(gui = GuiSettings(fixed = Set("theme", "wallpaper.source")))
+    val h = new Harness(full, cfg)
+    h.click("wallpaper-next")
+    h.click("color-plum")
+    h.find("theme.radius")
+    h.key(Key.Right)
+    assert(h.editor.overrides.isEmpty)
+    h.emit(Message.Show(Panel.Appearance))
+    h.emit(Message.ChangePalette("plum"))
+    h.emit(Message.ChangeWallpaper(1))
+    assertEquals(h.state.theme, base.theme)
+  }
+
+  test("module gears edit one display even with the order locked") {
+    val h = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("bar.modules"))))
+    h.click("page-modules")
+    h.click("customize-Tray")
+    h.click("more-modules.tray_limit")
+    assertEquals(h.state.bar(left).trayLimit, 5)
+    assertEquals(h.state.bar(right).trayLimit, 4)
+    h.key(Key.Escape)
+    assert(h.editor.isPage(Page.Modules))
+    h.find("modules.clock_12h")
+    h.key(Key.Enter)
+    assert(h.state.bar(left).clock12H)
+    h.key(Key.Undo)
+    assert(!h.state.bar(left).clock12H)
+    h.click("page-notifications")
+    h.click("edit-notifications.toast_countdown")
+    assert(!h.state.settings.services.toastCountdown)
+  }
+
+  test("group actions are distinct from child actions and the rule shortcut opens a draft") {
+    val h = new Harness()
+    val n = Notice(42, "Chat", "Hello", "Body", Vector("default" -> "Open"))
+    h.state = h.state.copy(inbox = Inbox())
+    for (id <- 41 to 42)
+      h.state =
+        Controller.receive(h.state, Some(left), BusEvent.Post(n.copy(id = id)), h.time).model
+    h.emit(Message.Show(Panel.Notifications))
+    assertEquals(h.sheet.bounds("notice-41"), None)
+    h.click("toggle-group-chat")
+    assert(h.sheet.bounds("notice-41").isDefined)
+    h.click("notice-42", PointerButton.Secondary)
+    h.click("mute-app-42")
+    assert(h.state.settings.services.muted("Chat"))
+    h.click("notice-41", PointerButton.Secondary)
+    h.click("notice-rule-41")
+    assert(h.editor.isPage(Page.Notifications))
+    assert(h.state.settings.services.notificationRules.isEmpty)
+    assertEquals(h.editor.draftRule, Some(NotificationRule("Chat")))
+    h.click("rule-sound")
+    assertEquals(
+      h.state.settings.services.notificationRules,
+      Vector(NotificationRule("Chat", sound = false)),
+    )
+    assertEquals(h.editor.draftRule, None)
+    h.emit(Message.Show(Panel.Notifications))
+    h.click("notice-42", PointerButton.Secondary)
+    h.click("notice-rule-42")
+    assertEquals(h.editor.selectedRule, Some(0))
+    h.sheet.reveal("unmute-Chat")
+    h.click("unmute-Chat")
+    assert(!h.state.settings.services.muted("Chat"))
+    h.emit(Message.Show(Panel.Notifications))
+    h.click("clear-group-chat")
+    assert(h.state.inbox.entries.isEmpty)
+    assertEquals(h.effects.size, 2)
+  }
+
+  test("typing into a new notification rule keeps the text cursor after the first change") {
+    val h = new Harness()
+    val n = Notice(44, "Files", "Move", "Done")
+    h.state = Controller.receive(h.state, Some(left), BusEvent.Post(n), h.time).model
+    h.emit(Message.NoticeRule(44))
+    h.click("rule-category")
+    h.key(Key.Text("im"))
+    h.key(Key.Text(".received"))
+    assertEquals(h.editor.values.settings.services.notificationRules.head.category, "im.received")
+  }
+
+  test("right clicking a popup selects the matching category and edits neither it nor a wildcard") {
+    val rules = Vector(
+      NotificationRule("Chat", category = "request"),
+      NotificationRule("org.example.chat", category = "message"),
+      NotificationRule("*"),
+    )
+    val h = new Harness(cfg = base.copy(services = Services(notificationRules = rules)))
+    h.emit(Message.Close)
+    val n =
+      Notice(49, "Chat", "Hello", "Body", desktopEntry = "org.example.chat", category = "message")
+    h.state = Controller.receive(h.state, Some(left), BusEvent.Post(n), h.time).model
+    h.layout()
+    def clickToast(id: String, b: PointerButton): Unit = {
+      val toast = h.screen.toast
+      val r = toast.bounds(id).getOrElse(fail("missing popup control " + id))
+      toast.move(Point(r.cx, r.cy))
+      toast.press(b).foreach(h.emit)
+      toast.release(b).foreach(h.emit)
+    }
+    clickToast("toast", PointerButton.Secondary)
+    clickToast("notice-rule-49", PointerButton.Primary)
+    assertEquals(h.editor.selectedRule, Some(1))
+    assertEquals(h.editor.values.settings.services.notificationRules, rules)
+  }
+
+  test("notification rule picker supports recent apps, direct input, reset and undo") {
+    val h = new Harness()
+    h.find("notifications.rules")
+    assertEquals(h.sheet.focused, Some("rule-search"))
+    h.click("add-rule-Calendar")
+    assertEquals(h.editor.selectedRule, Some(0))
+    h.click("next-delivery")
+    val rules = h.state.settings.services.notificationRules
+    assertEquals(rules, Vector(NotificationRule("Calendar", Delivery.Quiet)))
+    h.click("next-delivery")
+    h.click("rule-preview")
+    assertEquals(h.state.settings.services.notificationRules.head.preview, false)
+    h.click("remove-rule")
+    assert(h.state.settings.services.notificationRules.isEmpty)
+    h.edit(Edit.Undo)
+    assertEquals(h.state.settings.services.notificationRules.head.delivery, Delivery.Priority)
+    h.sheet.reveal("rule-search")
+    h.click("rule-search")
+    h.key(Key.Text("org.example.MyApp"))
+    h.key(Key.Enter)
+    assertEquals(h.state.settings.services.notificationRules.head.app, "org.example.MyApp")
+    h.click("open-rule-0")
+    assertEquals(h.editor.selectedRule, None)
+    h.click("open-rule-0")
+    h.click("rule-category")
+    h.key(Key.Text("im.received"))
+    h.click("rule-down")
+    assertEquals(h.editor.selectedRule, Some(1))
+    assertEquals(h.state.settings.services.notificationRules.last.category, "im.received")
+    h.edit(Edit.Restore(Fields.notificationRules))
+    assertEquals(h.state.settings.services.notificationRules, Vector.empty)
+  }
+
+  test("top and bottom stacks keep action targets, gaps and countdown independent") {
+    for (position <- Vector(ToastPosition.TopRight, ToastPosition.BottomLeft)) {
+      val h = new Harness(Size(940, 580), base.copy(services = Services(toastPosition = position)))
+      h.emit(Message.Close)
+      for (i <- 1 to 4) {
+        val n =
+          waike.desktop.bus.Notice(i + 10, "Chat", "Photo", "Hello", Vector("reply" -> "Reply"))
+        h.state =
+          Controller.receive(h.state, Some(left), waike.desktop.bus.BusEvent.Post(n), h.time).model
+      }
+      h.layout()
+      val screen = h.screen
+      val rects = screen.toastRegions
+      assertEquals(rects.size, 3)
+      assert(rects.last.bottom <= 580)
+      assertEquals(screen.toastAt(Point(rects.head.cx, rects.head.bottom + 3)), None)
+      val ids = rects.map(r => screen.toastAt(Point(r.cx, r.cy)).get)
+      val expect = Vector(11, 12, 13)
+      assertEquals(ids, if (position == ToastPosition.TopRight) expect else expect.reverse)
+      rects.zip(ids).foreach { (r, i) =>
+        val toast = screen.toast
+        toast.move(Point(r.cx, r.bottom - 38))
+        toast.press(PointerButton.Primary)
+        assertEquals(toast.release(PointerButton.Primary), Some(Message.Invoke(i, "reply")))
+      }
+      assert(screen.toast.bounds("queued").nonEmpty)
+    }
+  }
+
+  test("long toast actions remain reachable, invoke the chosen key and can expand") {
+    val h = new Harness()
+    h.emit(Message.Close)
+    val actions = Vector.tabulate(8)(i => s"key$i" -> s"Action $i")
+    val n = waike.desktop.bus.Notice(99, "App", "Test", "line " * 120, actions)
+    h.state =
+      Controller.receive(h.state, Some(left), waike.desktop.bus.BusEvent.Post(n), h.time).model
+    h.layout()
+    val toast = h.screen.toast
+    val height = h.screen.bannerHeight.toFloat
+    assert(height > 240)
+    h.screen.update(h.state, full, full, Size(376, height), h.time)
+    def click(name: String): Option[Message] = {
+      val r = toast.bounds(name).get
+      toast.move(Point(r.cx, r.cy))
+      toast.press(PointerButton.Primary)
+      toast.release(PointerButton.Primary)
+    }
+    assertEquals(click("action-key7"), Some(Message.Invoke(99, "key7")))
+    assertEquals(click("expand"), Some(Message.ExpandToast(99)))
+    h.emit(Message.ExpandToast(99))
+    assert(h.screen.bannerHeight > height)
+    assert(h.screen.bannerHeight < full.h)
+  }
+
+  test("module movement, favorite search and service controls do not run desktop actions") {
+    val h = new Harness()
+    h.click("page-modules")
+    h.click("module-Launcher-Center")
+    assertEquals(h.editor.values.bar(left).center, Vector(Module.Clock, Module.Launcher))
+    h.click("up-module-Launcher")
+    assertEquals(h.editor.values.bar(left).center, Vector(Module.Launcher, Module.Clock))
+    h.click("page-favorites")
+    h.click("app-filter")
+    h.key(Key.Text("firefox"))
+    h.key(Key.Enter)
+    assertEquals(h.editor.values.settings.favorites, Vector("firefox.desktop"))
+    assert(h.effects.isEmpty)
+    h.click("page-services")
+    h.click("osd-settings")
+    h.click("edit-osd.enabled")
+    assert(!h.editor.values.settings.services.osd)
+    assert(h.effects.isEmpty)
+    assertEquals(h.state.preferences, h.editor.values)
+  }
+
+  test("OSD previews use the selected display and never adjust devices or enter undo history") {
+    val h = new Harness()
+    val info = h.state.info
+    h.click("page-osd")
+    h.click("next-osd-output")
+    h.click("next-osd-output")
+    assertEquals(h.state.settings.services.indicators.output, right)
+    h.click("osd.position-Top")
+    assertEquals(h.state.settings.services.indicators.position, OsdPosition.Top)
+    h.click("more-osd.duration_ms")
+    assertEquals(h.state.settings.services.indicators.durationMs, 1500)
+    val history = h.editor.undo
+    for (g <- Gauge.values) {
+      h.click("preview-" + g)
+      assertEquals(h.state.indicator, Some(Indicator(right, g, 65, false, h.time + 1500000000L)))
+      assertEquals(h.state.info, info)
+      assertEquals(h.editor.undo, history)
+      assert(h.effects.isEmpty)
+    }
+    h.click("edit-osd.brightness")
+    assertEquals(h.state.indicator, None)
+    h.click("preview-Light")
+    assertEquals(h.state.indicator, None)
+    h.key(Key.Undo)
+    assert(h.state.settings.services.indicators.brightness)
+    h.click("reset-page")
+    assert(h.editor.overrides.isEmpty)
+  }
+
+  test("compact OSD settings reveal sliders, respect locks and share the services switch") {
+    val cfg = base.copy(gui = GuiSettings(fixed = Set("osd.width")))
+    val h = new Harness(Size(420, 480), cfg)
+    h.find("osd.duration_ms")
+    assertEquals(h.sheet.focused, Some("edit-osd.duration_ms"))
+    h.key(Key.Left)
+    assertEquals(h.state.settings.services.indicators.durationMs, 1400)
+    h.find("osd.output")
+    assertEquals(h.sheet.focused, Some("next-osd-output"))
+    h.find("osd.width")
+    h.click("more-osd.width")
+    assertEquals(h.state.settings.services.indicators.width, 304)
+    h.find("osd.enabled")
+    assert(h.editor.isPage(Page.Osd))
+    h.key(Key.Enter)
+    assert(!h.state.settings.services.osd)
+    h.edit(Edit.Navigate(Page.Services))
+    h.click("osd-settings")
+    h.click("edit-osd.enabled")
+    assert(h.state.settings.services.osd)
+  }
+
+  test("dragging a module across groups is atomic and reordering favorites never launches an app") {
+    val pins = Vector("termi.desktop", "firefox.desktop", "org.gnome.Nautilus.desktop")
+    val h = new Harness(full, base.copy(favorites = pins))
+    def drag(from: String, to: String): Unit = {
+      val src = h.bounds(from)
+      val dst = h.bounds(to)
+      h.sheet.move(Point(src.cx, src.cy))
+      h.sheet.press(PointerButton.Primary).foreach(h.emit)
+      h.sheet.move(Point(dst.cx, dst.bottom - 6)).foreach(h.emit)
+      assert(h.sheet.reordering)
+      h.sheet.release(PointerButton.Primary).foreach(h.emit)
+    }
+    h.click("page-modules")
+    drag("drag-module-Launcher", "module-Clock")
+    assertEquals(h.editor.values.bar(left).center, Vector(Module.Clock, Module.Launcher))
+    assertEquals(h.editor.undo.size, 1)
+    h.click("page-favorites")
+    drag("drag-app-termi.desktop", "favorite-org.gnome.Nautilus.desktop")
+    assertEquals(h.editor.values.settings.favorites, pins.tail :+ pins.head)
+    assertEquals(h.editor.undo.size, 2)
+    assert(h.effects.isEmpty)
+    h.key(Key.Undo)
+    assertEquals(h.editor.values.settings.favorites, pins)
+  }
+
+  test(
+    "GUI commits preserve a running timer and active notices until their specific option changes"
+  ) {
+    val h = new Harness()
+    val playing = h.state.copy(timer = Timer(90).toggle(1L, 90))
+    val favorites = Vector("termi.desktop")
+    val changed = Fields.favorites.set(Fields.osd.set(playing.preferences, false), favorites)
+    val next = playing.committed(changed, server = true)
+    assertEquals(next.inbox, playing.inbox)
+    assertEquals(next.timer, playing.timer)
+    assertEquals(next.launcher.head.id, "termi.desktop")
+    assertEquals(next.desktop, playing.desktop)
+    assertEquals(next.info, playing.info)
+    assert(next.popup.isEmpty)
+    val off = Fields.notifications.set(Fields.focus.set(changed, 35), false)
+    val stopped = next.committed(off, server = false)
+    assert(stopped.inbox.entries.isEmpty)
+    assertEquals(stopped.timer, Timer(35 * 60))
+  }
+
+  test("the rail still opens settings if launcher and status are both absent") {
+    val cfg =
+      base.copy(bar = Bar(start = Vector.empty, center = Vector(Module.Clock), end = Vector.empty))
+    val h = new Harness(full, cfg)
+    h.key(Key.Escape)
+    h.screen.rail.move(Point(32, 96))
+    val b = PointerButton.Secondary
+    h.screen.rail.press(b)
+    assertEquals(h.screen.rail.release(b), Some(Message.Toggle(Panel.Settings)))
+  }
+
+  test("wallpaper grid follows the chosen display, Esc steps back and a selection is undoable") {
+    val h = new Harness()
+    h.click("browse-wallpapers")
+    assert(h.editor.browsing)
+    assertEquals(h.sheet.focused, Some("background-0"))
+    h.key(Key.Escape)
+    assert(!h.editor.browsing)
+    assertEquals(h.sheet.focused, Some("browse-wallpapers"))
+    h.key(Key.Enter)
+    h.click("output-" + right)
+    h.click("background-2")
+    assertEquals(h.state.wallpaper(right), Background.Aurora)
+    assertEquals(h.state.wallpaper(left), Background.External)
+    assertEquals(h.editor.overrides.map(_.output), Vector(Some(right)))
+    assert(!h.editor.browsing)
+    h.key(Key.Undo)
+    assert(h.editor.overrides.isEmpty)
+    val locked = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("wallpaper.source"))))
+    locked.click("browse-wallpapers")
+    locked.edit(Edit.BrowseWallpapers)
+    assert(!locked.editor.browsing)
+  }
+
+  test("search arrows keep the input caret and reveal the selected control on a compact layout") {
+    val h = new Harness(Size(430, 535))
+    h.key(Key.Find)
+    h.key(Key.Text("services."))
+    h.key(Key.Down)
+    assertEquals(h.editor.highlighted, Some("match-services.audio"))
+    h.key(Key.PageDown)
+    val row = h.editor.highlighted.get
+    assert(h.bounds(row).bottom <= h.screen.panelBounds.h)
+    assertEquals(h.sheet.focused, Some("settings-filter"))
+    h.key(Key.Enter)
+    assert(h.editor.isPage(Page.Services))
+    assertEquals(h.sheet.focused, Some("edit-" + row.stripPrefix("match-")))
+    h.find("bar.modules")
+    assertEquals(h.sheet.focused, Some("module-Launcher-Start"))
+    assert(h.bounds("module-Launcher-Start").bottom <= h.screen.panelBounds.h)
+    h.find("theme.preset")
+    assertEquals(h.sheet.focused, Some("color-midnight"))
+  }
+
+  test(
+    "a preset search selects the configured swatch and keyboard navigation can pin search results"
+  ) {
+    val cfg = base.copy(theme = Theme(preset = "fjord"))
+    val h = new Harness(full, cfg)
+    h.find("theme.preset")
+    assertEquals(h.sheet.focused, Some("color-fjord"))
+    h.click("page-favorites")
+    assertEquals(h.sheet.focused, Some("app-filter"))
+    h.key(Key.Text("fi"))
+    h.key(Key.Down)
+    val selected = h.editor.highlighted.get.stripPrefix("favorite-")
+    h.key(Key.Enter)
+    assertEquals(h.editor.values.settings.favorites, Vector(selected))
+    assert(h.effects.isEmpty)
+  }
+
+  test("switch labels activate the entire row and the nested reset button takes priority") {
+    val h = new Harness()
+    h.click("theme.motion")
+    assert(!h.editor.values.settings.theme.motion)
+    h.click("reset-theme.motion")
+    assert(h.editor.overrides.isEmpty)
+    h.find("services.network")
+    assertEquals(h.sheet.focused, Some("edit-services.network"))
+    h.key(Key.Enter)
+    assert(!h.editor.values.settings.services.network)
+  }
+
+  test(
+    "a pause during a slider drag stays in the same undo step, a second immediate drag is separate"
+  ) {
+    val h = new Harness()
+    val track = h.bounds("edit-theme.radius")
+    def move(x: Float) = h.sheet.move(Point(x, track.cy)).foreach(h.emit)
+    def press() = h.sheet.press(PointerButton.Primary).foreach(h.emit)
+    def release() = h.sheet.release(PointerButton.Primary).foreach(h.emit)
+    move(track.x + 25)
+    press()
+    h.time += 2000000000L
+    move(track.x + 54)
+    release()
+    val first = h.editor.values
+    assertEquals(h.editor.undo.size, 1)
+    move(track.right - 18)
+    press()
+    release()
+    assertEquals(h.editor.undo.size, 2)
+    h.key(Key.Undo)
+    assertEquals(h.editor.values, first)
+    h.key(Key.Undo)
+    assert(h.editor.overrides.isEmpty)
+  }
+
+  test("clearing either settings search restores the caret without a second click") {
+    val h = new Harness()
+    h.key(Key.Find)
+    h.key(Key.Text("theme"))
+    h.click("clear-settings-filter")
+    assertEquals(h.sheet.focused, Some("settings-filter"))
+    h.key(Key.Text("favorites"))
+    h.key(Key.Enter)
+    assertEquals(h.sheet.focused, Some("app-filter"))
+    h.key(Key.Text("term"))
+    h.click("clear-app-filter")
+    assertEquals(h.sheet.focused, Some("app-filter"))
+    assertEquals(h.editor.appFilter, "")
+  }
+
+  test("playlist controls edit and play independently of the other screen") {
+    val h = new Harness()
+    h.click("page-wallpaper")
+    h.click("add-color")
+    h.key(Key.SelectAll)
+    h.key(Key.Text("#185F94"))
+    h.key(Key.Enter)
+    assertEquals(h.state.wallpaper(left), Background.Solid(0x185f94))
+    assertEquals(h.state.wallpaper(right), Background.External)
+    h.click("edit-wallpaper.playing")
+    assert(h.state.bar(left).wallpaperPlaying)
+    h.click("wallpaper-next")
+    assertEquals(h.state.wallpaper(left), Background.Landscape)
+    h.click("wallpaper.order-Shuffle")
+    assertEquals(h.state.bar(left).wallpaperOrder, PlayOrder.Shuffle)
+    h.click("edit-wallpaper.transitions")
+    h.click("transition-Silver")
+    assertEquals(
+      h.state.bar(left).wallpaperTransitions,
+      Transitions(Set(Transition.Ink, Transition.Silver)),
+    )
+    assertEquals(h.state.bar(right).wallpaperTransitions, Transitions.default)
+    assertEquals(h.editor.previewStyle, Some(Transition.Silver))
+    h.click("replay-transition")
+    assertEquals(h.editor.previewStyle, Some(Transition.Ink))
+    h.click("transition-Ink")
+    h.click("replay-transition")
+    assertEquals(h.editor.previewStyle, Some(Transition.Silver))
+    h.click("transitions-none")
+    assertEquals(h.editor.previewStyle, None)
+    h.key(Key.Undo)
+    assertEquals(h.editor.previewStyle, Some(Transition.Silver))
+    h.key(Key.Escape)
+    h.click("edit-wallpaper.playing")
+    assert(!h.state.bar(left).wallpaperPlaying)
+    assertEquals(h.state.wallpaper(left), Background.Landscape)
+  }
+
+  test("starting playback preserves a static source outside the list and supports an empty list") {
+    val h = new Harness()
+    h.click("page-wallpaper")
+    h.click("edit-wallpaper.playing")
+    assertEquals(h.state.wallpaper(left), Background.Landscape)
+    assertEquals(h.state.bar(left).wallpaper, Background.External)
+    assertEquals(h.editor.overrides.map(_.key), Vector("wallpaper.playing"))
+    h.click("edit-wallpaper.playing")
+    assertEquals(h.state.bar(left).wallpaper, Background.Landscape)
+    val empty = new Harness(full, base.copy(bar = Bar(wallpaperPlaylist = Playlist(Vector.empty))))
+    empty.click("page-wallpaper")
+    empty.click("edit-wallpaper.playing")
+    assert(empty.state.bar(left).wallpaperPlaying)
+    assertEquals(empty.state.wallpaper(left), Background.External)
+    empty.click("add-path")
+    empty.key(Key.Text("/offline/风景.png"))
+    empty.key(Key.Enter)
+    assertEquals(empty.state.bar(left).wallpaperPlaylist.sources, Vector("/offline/风景.png"))
+  }
+
+  test("search opens duration in the effect picker and random replays pick another shader") {
+    val h = new Harness()
+    h.find("wallpaper.duration_ms")
+    assertEquals(h.sheet.focused, Some("edit-wallpaper.duration_ms"))
+    h.key(Key.Right)
+    assertEquals(h.state.bar(left).wallpaperDuration, 1500)
+    h.click("transitions-all")
+    val first = h.editor.previewStyle
+    assert(first.nonEmpty)
+    assertEquals(h.state.bar(left).wallpaperTransitions, Transitions.all)
+    h.click("replay-transition")
+    assertNotEquals(h.editor.previewStyle, first)
+    h.key(Key.Escape)
+    assert(h.editor.isPage(Page.Wallpaper))
+  }
+
+  test("a delayed photo starts the full transition preview without changing the chosen pattern") {
+    val a = Background.Image(java.nio.file.Paths.get("/a"))
+    val b = Background.Image(java.nio.file.Paths.get("/b"))
+    val list = Playlist(Vector(a, b, Background.Landscape))
+    val h = new Harness(full, base.copy(bar = base.bar.copy(wallpaperPlaylist = list)))
+    h.click("page-wallpaper")
+    assertEquals(h.editor.resumePreview(a, b.source, 1L), None)
+    h.click("edit-wallpaper.transitions")
+    val editor = h.editor
+    val loadedAt = editor.transitionEnd + 1000000000L
+    assertEquals(editor.previewPair(a), Vector(a, b))
+    assertEquals(editor.resumePreview(a, "/unrelated", loadedAt), None)
+    val resumed = editor.resumePreview(a, b.source, loadedAt).get
+    assertEquals(resumed.transitionEnd, loadedAt + 1400000000L)
+    assertEquals(resumed.previewSeed, editor.previewSeed)
+    assertEquals(resumed.previewStyle, editor.previewStyle)
+  }
+
+  test("each preview keeps its pattern through redraws and respects reduced motion") {
+    val h = new Harness()
+    h.click("page-wallpaper")
+    h.click("edit-wallpaper.transitions")
+    h.click("transitions-none")
+    assertEquals(h.editor.transitionEnd, 0L)
+    for (style <- Transition.values) {
+      h.click("transition-" + style)
+      assertEquals(h.editor.previewStyle, Some(style))
+      val seed = h.editor.previewSeed
+      val start = h.editor.previewAt
+      h.layout()
+      assertEquals(h.editor.previewSeed, seed)
+      assertEquals(h.editor.transitionEnd, start + 1400000000L)
+    }
+    h.key(Key.Escape)
+    h.click("page-appearance")
+    h.click("edit-theme.motion")
+    h.find("wallpaper.transitions")
+    h.key(Key.Enter)
+    assert(h.editor.previewStyle.nonEmpty)
+    assertEquals(h.editor.transitionEnd, 0L)
+  }
+
+  test("quick appearance follows a paused custom playlist") {
+    val list = Playlist(Vector(Background.Dunes, Background.Solid(0x751948)))
+    val h = new Harness(full, base.copy(bar = base.bar.copy(wallpaperPlaylist = list)))
+    h.click("wallpaper-next")
+    assertEquals(h.state.wallpaper(left), Background.Dunes)
+    h.emit(Message.Toggle(Panel.Appearance))
+    h.emit(Message.ChangeWallpaper(1))
+    assertEquals(h.state.wallpaper(left), list.items.last)
+    h.emit(Message.ChangeWallpaper(1))
+    assertEquals(h.state.wallpaper(left), Background.Dunes)
+  }
+
+  test("a wallpaper lock follows the connector in both settings and quick appearance") {
+    val cfg = base.copy(gui = GuiSettings(outputs = Map(right -> Set("wallpaper.source"))))
+    val h = new Harness(full, cfg)
+    h.click("output-" + right)
+    h.click("browse-wallpapers")
+    assert(!h.editor.browsing)
+    h.click("wallpaper-next")
+    assert(h.editor.overrides.isEmpty)
+    h.click("output-" + left)
+    h.click("wallpaper-next")
+    assert(h.editor.overrides.nonEmpty)
+    h.key(Key.Undo)
+    h.key(Key.Escape)
+    val opened = Controller.update(h.state, right, Message.Toggle(Panel.Appearance), h.time).model
+    assertEquals(
+      Controller.update(opened, right, Message.ChangeWallpaper(1), h.time).model.settings,
+      opened.settings,
+    )
+  }
+
+  test("review copies a TOML snapshot by click or Ctrl+C without changing live settings") {
+    import waike.shell.preferences.CopyTarget
+    for (size <- Vector(Size(340, 460), Size(750, 700), full)) {
+      val h = new Harness(size)
+      h.edit(Edit.Navigate(Page.Review))
+      assertEquals(h.sheet.bounds("copy-toml"), None)
+      h.key(Key.Copy)
+      assert(h.effects.isEmpty)
+      h.edit(Edit.Change(Fields.opacity, 83))
+      h.edit(Edit.Change(Fields.output(right).width, 59))
+      val editor = h.editor
+      h.click("copy-toml")
+      val expected = List(Effect.CopyText(CopyTarget.Overrides, Overrides.toml(editor.values)))
+      assertEquals(h.effects, expected)
+      assertEquals(h.editor, editor)
+      h.key(Key.Copy)
+      assertEquals(h.effects, expected)
+      assertEquals(h.editor, editor)
+      h.edit(Edit.Navigate(Page.General))
+      h.edit(Edit.Copy(CopyTarget.Overrides))
+      assert(h.effects.isEmpty)
+    }
+  }
+
+  test("copying a path gives temporary feedback and never offers a session-only state path") {
+    import waike.shell.preferences.{CopyFeedback, CopyTarget}
+    val h = new Harness(cfg = base.copy(gui = GuiSettings(remember = false)))
+    h.state = h.state.copy(configPath = Some("/read only/配置.toml"), statePath = Some("/ignored"))
+    h.edit(Edit.Navigate(Page.General))
+    assertEquals(h.sheet.bounds("copy-StatePath"), None)
+    h.click("copy-ConfigPath")
+    assertEquals(h.effects, List(Effect.CopyText(CopyTarget.ConfigPath, "/read only/配置.toml")))
+    val done = CopyFeedback(CopyTarget.ConfigPath, true, h.time + 1000L)
+    val state = h.state.withEditor(h.editor.copy(feedback = Some(done)))
+    assertEquals(Controller.deadline(state), done.until)
+    assertEquals(Controller.tick(state, None, done.until).model.editor, Some(h.editor))
+    h.edit(Edit.Copy(CopyTarget.StatePath))
+    assert(h.effects.isEmpty)
+  }
+
+  test("favorites share the index while typing and refresh when installed apps or pins change") {
+    val missing = "old.desktop"
+    val h = new Harness(cfg = base.copy(favorites = Vector(missing)))
+    h.click("page-favorites")
+    val initial = h.editor.index
+    assertEquals(h.editor.matchingApps.head.id, missing)
+    assert(!initial.installed.contains(missing))
+    h.key(Key.Text("old"))
+    assert(h.editor.index eq initial)
+    val installed = waike.desktop.Application(missing, "Reinstalled", "old", None)
+    h.state = h.state.withResults(installed +: h.state.apps, h.state.desktop)
+    h.layout()
+    assert(h.editor.index ne initial)
+    assertEquals(h.editor.index.installed(missing), installed)
+    assert(h.editor.matchingApps.contains(installed))
+    h.key(Key.Enter)
+    assert(!h.editor.index.positions.contains(missing))
+    h.key(Key.Undo)
+    assertEquals(h.editor.index.positions.get(missing), Some(0))
+  }
+
+  test("command drafts preserve literal arguments, cancel, clear and undo without execution") {
+    val h = new Harness()
+    h.find("commands.terminal")
+    h.key(Key.Enter)
+    h.click("argument-0")
+    h.key(Key.SelectAll)
+    h.key(Key.Text("my terminal"))
+    h.click("add-argument")
+    h.key(Key.Text("a b"))
+    h.click("add-argument")
+    assertEquals(h.state.settings.commands.terminal, List("termi"))
+    h.click("save-draft")
+    assertEquals(h.state.settings.commands.terminal, List("my terminal", "a b", ""))
+    assert(h.effects.isEmpty)
+    h.key(Key.Undo)
+    assertEquals(h.state.settings.commands.terminal, List("termi"))
+    h.click("edit-commands.files")
+    h.click("remove-argument-1")
+    h.click("remove-argument-0")
+    h.click("save-draft")
+    assert(h.state.settings.commands.files.isEmpty)
+    h.click("edit-commands.lock")
+    h.click("remove-argument-0")
+    h.key(Key.Escape)
+    assertEquals(h.state.settings.commands.lock, base.commands.lock)
+  }
+
+  test("create, reorder, edit and delete shortcuts with keywords") {
+    val h = new Harness()
+    h.click("page-actions")
+    for (name <- List("One", "Two")) {
+      h.click("edit-launcher.shortcuts")
+      h.key(Key.Text(name))
+      h.click("save-draft")
+      assert(h.editor.pane.isInstanceOf[waike.shell.preferences.Pane.Command])
+      h.click("argument-0")
+      h.key(Key.Text("open"))
+      h.click("add-keyword")
+      h.key(Key.Text("a, b"))
+      h.click("save-draft")
+    }
+    h.click("up-shortcut-1")
+    assertEquals(h.state.settings.shortcuts.map(_.name), Vector("Two", "One"))
+    h.click("shortcut-0")
+    h.click("shortcut-icon")
+    h.key(Key.Text("files"))
+    h.click("save-draft")
+    assertEquals(
+      h.state.settings.shortcuts.head,
+      Shortcut("Two", List("open"), icon = "files", keywords = Vector("a, b")),
+    )
+    h.click("delete-shortcut-0")
+    assertEquals(h.state.settings.shortcuts.map(_.name), Vector("One"))
+    assert(h.effects.isEmpty)
+  }
+
+  test("type a custom font, precise duration, offline target and desktop ID on compact screens") {
+    val h = new Harness(Size(420, 550))
+    def typeValue(s: String): Unit = {
+      assertEquals(h.sheet.focused, Some("draft-value"))
+      h.key(Key.Text(s))
+      h.key(Key.Enter)
+    }
+    h.find("theme.font")
+    h.key(Key.Enter)
+    typeValue("Source Han Sans")
+    assertEquals(h.state.theme.font, "Source Han Sans")
+    h.find("osd.duration_ms")
+    h.click("value-osd.duration_ms")
+    typeValue("1423")
+    assertEquals(h.state.settings.services.indicators.durationMs, 1423)
+    h.find("osd.output")
+    h.click("name-osd-output")
+    typeValue("Desk.2")
+    assertEquals(h.state.settings.services.indicators.output, "Desk.2")
+    h.find("launcher.favorites")
+    h.click("pin-id")
+    typeValue("future.desktop")
+    assertEquals(h.state.settings.favorites, Vector("future.desktop"))
+    h.find("notifications.muted_apps")
+    h.key(Key.Enter)
+    typeValue("未来应用")
+    assert(h.state.settings.services.muted("未来应用"))
+  }
+
+  test("offline display, inherited defaults, locks and full export are available in the panel") {
+    val h = new Harness()
+    h.click("page-bar")
+    h.click("display-profiles")
+    h.click("add-display")
+    h.key(Key.Text("future.1"))
+    h.key(Key.Enter)
+    h.click("more-bar.width")
+    assertEquals(h.state.bar("future.1").width, 53)
+    h.click("display-profiles")
+    h.click("choose-display-")
+    h.click("more-bar.width")
+    h.click("more-bar.width")
+    assertEquals(h.state.bar(left).width, 54)
+    assertEquals(h.state.bar("future.1").width, 53)
+    h.find("gui.fixed")
+    h.click("lock-bar.width")
+    assertEquals(h.state.bar(left).width, 52)
+    assert(Fields.defaults.width.locked(h.state.preferences))
+    h.key(Key.Escape)
+    h.click("copy-full")
+    val text = h.effects.collectFirst { case Effect.CopyText(_, text) => text }.get
+    assertEquals(Settings.parse(text).gui, h.state.settings.gui)
+    h.key(Key.Undo)
+    assertEquals(h.state.bar(left).width, 54)
+  }
+
+  test("review restores the matching display when two overrides use the same key") {
+    val h = new Harness()
+    h.click("page-bar")
+    h.click("more-bar.width")
+    h.click("output-" + right)
+    h.click("more-bar.width")
+    h.click("page-review")
+    h.click("reset-bar.width/" + left)
+    assertEquals(h.state.bar(left).width, base.display(left).width)
+    assertEquals(h.state.bar(right).width, base.display(right).width + 1)
+    h.click("reset-bar.width/" + right)
+    assert(h.editor.overrides.isEmpty)
+  }
+
+  test("display lock search picks a named output even when editing defaults") {
+    val h = new Harness()
+    h.click("page-bar")
+    h.click("display-profiles")
+    h.click("choose-display-")
+    h.find("gui.outputs")
+    h.click("lock-bar.width")
+    assertEquals(h.state.settings.gui.outputs, Map(left -> Set("bar.width")))
+    assert(!Fields.defaults.width.locked(h.state.preferences))
+  }
+}

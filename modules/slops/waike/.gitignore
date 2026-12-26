@@ -1,0 +1,7 @@
+.idea/
+.vscode/
+.metals/
+.bsp/
+out/
+.mtf/
+.scala-build/

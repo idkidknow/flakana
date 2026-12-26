@@ -1,0 +1,534 @@
+package waike.shell
+
+import waike.config.{Preferences, Fields, Overrides}
+import waike.shell.preferences.{CopyTarget, Edit, Editor, Page}
+import waike.desktop.{Action, AudioDevice, Control, Desktop, SystemInfo, WifiCommand}
+import waike.desktop.bus.{BusAction, BusEvent, CloseReason}
+
+private[waike] enum Effect {
+  case Niri(action: Action)
+  case Activate(id: String)
+  case Change(control: Control)
+  case Wireless(token: Long, command: WifiCommand)
+  case Send(action: BusAction)
+  case PlaySound(sound: waike.desktop.NotificationSound)
+  case RetrySave
+  case CopyText(target: CopyTarget, text: String)
+  case ScanFolder(path: String, token: Long)
+  case RefreshApps
+}
+
+private[waike] final case class Update(model: Model, effects: List[Effect] = Nil)
+
+private[waike] object Controller {
+  import Message.*
+  import Effect.*
+
+  def output(
+      outputs: Vector[String],
+      desktop: Desktop,
+      pointer: Option[String],
+      requested: String,
+  ): Option[String] =
+    if (requested.nonEmpty) outputs.find(_ == requested)
+    else
+      desktop.focusedOutput
+        .filter(outputs.contains)
+        .orElse(pointer.filter(outputs.contains))
+        .orElse(outputs.headOption)
+
+  def notificationOutput(
+      outputs: Vector[String],
+      state: Model,
+      pointer: Option[String],
+  ): Option[String] = {
+    val requested = state.settings.services.notificationOutput
+    outputs
+      .find(name => requested != "focused" && name == requested)
+      .orElse(output(outputs, state.desktop, pointer, ""))
+  }
+
+  private def indicator(
+      state: Model,
+      name: String,
+      gauge: Gauge,
+      level: Int,
+      muted: Boolean,
+      now: Long,
+  ): Indicator =
+    Indicator(
+      name,
+      gauge,
+      level,
+      muted,
+      now + state.settings.services.indicators.durationMs * 1000000L,
+    )
+
+  def readings(state: Model, info: SystemInfo, output: Option[String], now: Long): Model = {
+    val services = state.settings.services
+    def diff(g: Gauge, before: Option[AudioDevice], after: Option[AudioDevice]) =
+      for {
+        a <- before if g.enabled(services)
+        b <- after
+        if a.name == b.name && (a.muted != b.muted || a.level != b.level)
+      } yield (g, b.level, b.muted)
+
+    val old = state.info
+    val changed = for {
+      origin <- output if services.osd
+      name = state.osdOutput(origin)
+      if !state.popup.exists(p =>
+        (p.output == origin || p.output == name) && (p.panel == Panel.Controls || p.panel == Panel.Audio)
+      )
+      (g, level, muted) <- diff(Gauge.Speaker, old.sound, info.sound)
+        .orElse(diff(Gauge.Microphone, old.microphone, info.microphone))
+        .orElse(for {
+          a <- old.machine.light if Gauge.Light.enabled(services)
+          b <- info.machine.light if a != b && state.bar(name).showLight
+        } yield (Gauge.Light, b, false))
+    } yield indicator(state, name, g, level, muted, now)
+    val popup =
+      if (info.network == old.network) state.popup
+      else
+        state.popup.map { p =>
+          if (p.panel == Panel.Network) p.copy(wifi = p.wifi.reconcile(info.network)) else p
+        }
+    state.copy(info = info, indicator = changed.orElse(state.indicator), popup = popup)
+  }
+
+  private def open(state: Model, output: String, panel: Panel): Update = {
+    val inbox = if (panel == Panel.Notifications) state.inbox.read else state.inbox
+    val popup = Popup(
+      output,
+      panel,
+      editor = Option.when(panel == Panel.Settings)(Editor.start(state.preferences, output)),
+    )
+    Update(
+      state.copy(
+        popup = Some(popup),
+        inbox = inbox,
+        toasts = if (panel == Panel.Notifications) ToastQueue() else state.toasts,
+        indicator = None,
+      ),
+      Option.when(panel.inHub || panel == Panel.Settings)(RefreshApps).toList,
+    )
+  }
+
+  def update(state: Model, output: String, message: Message, now: Long): Update = {
+    val closed = state.copy(popup = None)
+    def change(f: Popup => Popup): Update =
+      Update(state.copy(popup = state.popup.map(f)))
+    def customize(f: Preferences => Preferences): Update =
+      if (state.popup.exists(p => p.panel == Panel.Appearance && p.output == output)) {
+        val next = f(state.preferences)
+        Update(state.copy(settings = next.settings, baseConfig = Some(next.base)))
+      } else Update(state)
+    def send(action: BusAction): Update = Update(closed, List(Send(action)))
+    def act(action: Action): Update = Update(closed, List(Niri(action)))
+    def clear(ids: Set[Int]): Update = {
+      val (removed, kept) = state.inbox.entries.partition(e => ids(e.notice.id))
+      val signals =
+        removed.filter(_.active).map(e => Send(BusAction.Close(e.notice.id, CloseReason.Dismissed)))
+      val popup = state.popup.map(p =>
+        p.copy(
+          noticeMenu = p.noticeMenu.filterNot(ids),
+          expanded = p.expanded.filterNot(ids),
+          expandedGroups = p.expandedGroups.intersect(kept.iterator.map(_.notice.groupId).toSet),
+        )
+      )
+      Update(
+        state.copy(
+          popup = popup,
+          inbox = state.inbox.copy(entries = kept),
+          toasts = state.toasts.filter(t => !ids(t.id)),
+        ),
+        signals.toList,
+      )
+    }
+    def forNotice(id: Int)(f: waike.desktop.bus.Notice => Update): Update =
+      state.inbox.entries.find(_.notice.id == id).fold(Update(state))(e => f(e.notice))
+    def configure(editor: Editor, edit: Edit): Update = {
+      edit match {
+        case Edit.PreviewOsd(gauge)
+            if editor.isPage(Page.Osd) && gauge.enabled(state.settings.services) =>
+          val sample = indicator(state, state.osdOutput(output), gauge, 65, false, now)
+          Update(state.copy(indicator = Some(sample)))
+        case Edit.Copy(target) =>
+          val text = target match {
+            case CopyTarget.Overrides if editor.isPage(Page.Review) && editor.overrides.nonEmpty =>
+              Some(Overrides.toml(editor.values))
+            case CopyTarget.Full if editor.isPage(Page.General) =>
+              Some(Overrides.toml(editor.values, full = true))
+            case CopyTarget.ConfigPath if editor.isPage(Page.General) => state.configPath
+            case CopyTarget.StatePath
+                if editor.isPage(Page.General) && state.settings.gui.remember =>
+              state.statePath
+            case _ => None
+          }
+          Update(state, text.filter(_.nonEmpty).map(CopyText(target, _)).toList)
+        case Edit.Retry if state.saveError.nonEmpty => Update(state, List(RetrySave))
+        case Edit.Close => Update(closed)
+        case Edit.Back if !editor.canGoBack => Update(closed)
+        case _ =>
+          val current = if (editor.feedback.isDefined) editor.copy(feedback = None) else editor
+          val name = editor.output
+          val step = edit match {
+            case Edit.Step(delta)
+                if (current.isPage(Page.Wallpaper) || current.isPage(Page.Appearance)) && state
+                  .bar(name)
+                  .wallpaperPlaylist
+                  .items
+                  .nonEmpty && !Fields.output(name).wallpaper.locked(current.values) =>
+              Some(state.player(name, now).step(delta, now))
+            case _ => None
+          }
+          val action = step.fold(edit)(s => Edit.Change(Fields.output(name).wallpaper, s.image))
+          val next = current.update(action, state.connected, now, Some(state.wallpaper(name)))
+          val live =
+            if (next.values == editor.values) state
+            else state.committed(next.values, state.notificationServer).copy(popup = state.popup)
+          val scan = next.folderPending
+            .filterNot(current.folderPending.contains)
+            .map(ScanFolder(next.folderText, _))
+          val changed = edit match {
+            case Edit.Change(field, _) if field.key == "wallpaper.source" => true
+            case Edit.PickWallpaper(_) => true
+            case _ => false
+          }
+          val model = step match {
+            case Some(s) => live.copy(slides = live.slides.updated(name, s.copy(initial = s.image)))
+            case None if changed => live.copy(slides = live.slides - name)
+            case None => live
+          }
+          Update(model.withEditor(next), scan.toList)
+      }
+    }
+    message match {
+      case Configure(edit) =>
+        state.editor
+          .filter(_ => state.popup.exists(_.output == output))
+          .fold(Update(state))(configure(_, edit))
+      case Close => Update(closed)
+      case Show(panel) if state.popup.exists(p => p.output == output && p.panel == panel) =>
+        Update(state)
+      case Show(panel)
+          if panel.inHub && state.popup.exists(p => p.output == output && p.panel.inHub) =>
+        change { p =>
+          val query = if (panel == Panel.Launcher || panel == Panel.Windows) p.query else ""
+          p.copy(panel = panel, query = query, selected = 0)
+        }
+      case Toggle(panel) if state.popup.exists(p => p.output == output && p.toggledBy(panel)) =>
+        Update(closed)
+      case Show(panel) => open(state, output, panel)
+      case Toggle(panel) => open(state, output, panel)
+      case Overview => act(Action.Overview)
+      case Workspace(id) => act(Action.FocusWorkspace(id))
+      case Window(id) => act(Action.FocusWindow(id))
+      case StepWorkspace(delta) =>
+        val spaces = state.workspaces(output)
+        val i = spaces.indexWhere(_.active)
+        spaces
+          .lift(i + delta.sign.toInt)
+          .filter(_ => i >= 0 && delta != 0)
+          .fold(Update(state))(s => act(Action.FocusWorkspace(s.id)))
+      case FindWindows(app) =>
+        Update(
+          state.copy(
+            popup = Some(Popup(output, Panel.Windows, query = app)),
+            indicator = None,
+          )
+        )
+      case Query(s) =>
+        change { p =>
+          val panel =
+            if ((p.panel == Panel.Home || p.panel == Panel.Tools) && s.nonEmpty) Panel.Launcher
+            else p.panel
+          p.copy(panel = panel, query = s, selected = 0)
+        }
+      case Select(i) =>
+        change { p =>
+          val count = p.results(state).size
+          p.copy(selected = if (count == 0) 0 else Math.floorMod(i, count))
+        }
+      case Launch(id) => Update(closed, List(Activate(id)))
+      case Run(Nil) => Update(state)
+      case Run(args) =>
+        val home = sys.env.getOrElse("HOME", ".")
+        act(Action.Spawn(args.map {
+          case "~" => home
+          case s if s.startsWith("~/") => home + s.tail
+          case s => s
+        }))
+      case Confirm(value) => change(_.copy(confirm = value))
+      case ChangeWallpaper(step) =>
+        val field = Fields.output(output).wallpaper
+        if (
+          !state.popup.exists(p => p.panel == Panel.Appearance && p.output == output) ||
+          field.locked(state.preferences) || state.bar(output).wallpaperPlaylist.items.isEmpty
+        ) Update(state)
+        else {
+          val s = state.player(output, now).step(step, now)
+          val next = field.set(state.preferences, s.image)
+          Update(
+            state.copy(
+              settings = next.settings,
+              baseConfig = Some(next.base),
+              slides = state.slides.updated(output, s.copy(initial = s.image)),
+            )
+          )
+        }
+      case ChangePalette(scheme) =>
+        customize(p => Fields.scheme.set(p, scheme))
+      case ResetLook =>
+        customize(_.restore(List(Fields.scheme, Fields.output(output).wallpaper)))
+      case Month(n) =>
+        change(p => p.copy(month = if (n == 0) 0 else (p.month + n).max(-1200).min(1200)))
+      case Timer => Update(state.copy(timer = state.timer.toggle(now, state.duration)))
+      case ResetTimer => Update(state.copy(timer = waike.shell.Timer(state.duration)))
+      case Playback(transport) =>
+        Update(
+          state,
+          state.info.track
+            .filter(_.supports(transport))
+            .map(track => Send(BusAction.Playback(track, transport)))
+            .toList,
+        )
+      case Wifi(edit) =>
+        val action = for {
+          p <- state.popup if p.panel == Panel.Network && p.output == output
+          n <- state.info.network if n.radio && !n.blocked
+          networks <- n.details
+        } yield {
+          val (picker, effects) = p.wifi.update(edit, networks, now)
+          Update(state.copy(popup = Some(p.copy(wifi = picker))), effects)
+        }
+        action.getOrElse(Update(state))
+      case Adjust(Control.Wifi(enabled))
+          if !state.popup.exists(p =>
+            p.panel == Panel.Network && p.output == output
+          ) || !state.info.network.exists(n => !n.blocked && n.radio != enabled) =>
+        Update(state)
+      case Adjust(control) =>
+        val updated = state.info.preview(control)
+        Update(readings(state, updated, Some(output), now), List(Change(control)))
+      case DoNotDisturb =>
+        val quiet = !state.inbox.quiet
+        Update(
+          state.copy(
+            inbox = state.inbox.copy(quiet = quiet),
+            toasts = state.toasts.filter(t => !quiet || t.notice.isEmpty || t.priority),
+          )
+        )
+      case Clear => clear(state.inbox.entries.map(_.notice.id).toSet)
+      case ClearGroup(group) =>
+        clear(state.inbox.entries.iterator.filter(_.notice.groupId == group).map(_.notice.id).toSet)
+      case Dismiss(id) => clear(Set(id))
+      case ToggleGroup(group) =>
+        change { p =>
+          val expanded = p.expandedGroups
+          p.copy(
+            expandedGroups = if (expanded(group)) expanded - group else expanded + group,
+            noticeMenu = None,
+          )
+        }
+      case NoticeMenu(id)
+          if state.popup.exists(p => p.output == output && p.panel == Panel.Notifications) =>
+        change(p => p.copy(noticeMenu = Option.unless(p.noticeMenu.contains(id))(id)))
+      case NoticeMenu(id) =>
+        val show = state.toasts.on(output).exists(t => t.notice.contains(id) && !t.menu)
+        Update(state.copy(toasts = state.toasts.menu(Option.when(show)(id))))
+      case MuteApp(id) =>
+        forNotice(id) { n =>
+          val options = state.settings.services
+          val current = options.mutedApps
+          val apps =
+            if (options.muted(n.source))
+              current.filterNot(app => waike.config.NotificationRule.appKey(app) == n.groupId)
+            else current :+ n.source
+          val field = Fields.mutedApps
+          if (!n.configurable || field.locked(state.preferences)) Update(state)
+          else
+            state.editor match {
+              case Some(editor) => configure(editor, Edit.Change(field, apps))
+              case None =>
+                val next =
+                  state.committed(field.set(state.preferences, apps), state.notificationServer)
+                Update(next.copy(popup = state.popup.map(_.copy(noticeMenu = None))))
+            }
+        }
+      case NoticeRule(id) =>
+        forNotice(id) { n =>
+          val opened = open(state, output, Panel.Settings)
+          val model = opened.model.copy(toasts = state.toasts.remove(id).menu(None))
+          val editor = Editor.start(state.preferences, output, Page.Notifications)
+          val rules = state.settings.services.notificationRules
+          val i = rules.indexWhere(r =>
+            r.app != "*" && r.matches(n.app, n.desktopEntry, n.category, n.urgency)
+          )
+          val next =
+            if (i >= 0) editor.copy(selectedRule = Some(i), reveal = Some("rule-" + i))
+            else if (n.configurable && !Fields.notificationRules.locked(state.preferences)) {
+              val draft = Notifications.rule(n, state.settings.services).copy(app = n.source)
+              editor.copy(draftRule = Some(draft), reveal = Some("rule-0"))
+            } else editor.copy(reveal = Some(Fields.notificationRules.key))
+          opened.copy(model = model.withEditor(next))
+        }
+      case ExpandToast(id) =>
+        Update(
+          state.copy(toasts =
+            state.toasts.copy(visible =
+              state.toasts.visible.map(t =>
+                if (t.notice.contains(id)) t.copy(expanded = !t.expanded) else t
+              )
+            )
+          )
+        )
+      case Expand(id) => change(p => p.copy(expanded = Option.unless(p.expanded.contains(id))(id)))
+      case Invoke(id, key) =>
+        state.inbox.entries.find(e =>
+          e.active && e.notice.id == id && e.notice.actions.exists(_._1 == key)
+        ) match {
+          case Some(entry) =>
+            val result =
+              if (entry.notice.resident) Update(state) else clear(Set(id))
+            Update(
+              result.model.copy(popup = None),
+              Send(BusAction.Invoke(id, key)) :: result.effects,
+            )
+          case None => update(state, output, Toggle(Panel.Notifications), now)
+        }
+      case TrayList => open(state, output, Panel.Tray)
+      case TrayClick(item, other) => send(BusAction.Activate(item, other))
+      case TrayMenu(item, parent) =>
+        val next =
+          if (item.menu.isDefined)
+            Some(Popup(output, Panel.Tray, tray = Some(item), parent = parent))
+          else None
+        Update(state.copy(popup = next), List(Send(BusAction.Menu(item, parent))))
+      case TrayChoose(item, id) => send(BusAction.Choose(item, id))
+    }
+  }
+
+  def receive(state: Model, output: Option[String], event: BusEvent, now: Long): Update =
+    event match {
+      case BusEvent.NotificationServer => Update(state.copy(notificationServer = true))
+      case BusEvent.Post(n) => Notifications.post(state, output, n, now)
+      case BusEvent.Withdraw(id) =>
+        Update(
+          state.copy(
+            inbox = state.inbox.remove(id),
+            toasts = state.toasts.remove(id),
+          )
+        )
+      case BusEvent.Playing(track) => Update(state.copy(info = state.info.copy(track = track)))
+      case BusEvent.Items(items) =>
+        val popup = state.popup.filter(_.tray.forall(t => items.exists(_.id == t.id)))
+        Update(state.copy(items = items, popup = popup))
+      case BusEvent.Menu(id, parent, rows) =>
+        val popup = state.popup.map { p =>
+          if (p.tray.exists(_.id == id) && p.parent == parent) p.copy(entries = rows) else p
+        }
+        Update(state.copy(popup = popup))
+      case BusEvent.Command("close", _) => update(state, output.getOrElse(""), Close, now)
+      case BusEvent.Command(command, _) =>
+        (for {
+          name <- output
+          panel <- Panel.parse(command)
+        } yield update(state, name, Toggle(panel), now)).getOrElse(Update(state))
+    }
+
+  def hoverToast(state: Model, over: Option[Int], now: Long): Model = {
+    val visible = state.toasts.visible
+    if (visible.isEmpty || visible.forall(t => t.pausedAt.isDefined == over.contains(t.id))) state
+    else {
+      var inbox = state.inbox
+      val updated = visible.map { t =>
+        t.pausedAt match {
+          case None if over.contains(t.id) && now < t.until => t.copy(pausedAt = Some(now))
+          case Some(start) if !over.contains(t.id) =>
+            val elapsed = now - start
+            inbox = inbox.copy(entries = inbox.entries.map { e =>
+              if (t.notice.contains(e.notice.id) && e.expires != Long.MaxValue)
+                e.copy(expires = e.expires + elapsed)
+              else e
+            })
+            t.copy(until = if (t.sticky) Long.MaxValue else t.until + elapsed, pausedAt = None)
+          case _ => t
+        }
+      }
+      state.copy(inbox = inbox, toasts = state.toasts.copy(visible = updated))
+    }
+  }
+
+  def tick(state: Model, output: Option[String], now: Long): Update = {
+    val held = state.heldNotice
+    val expired =
+      state.inbox.entries.filter(e => e.active && e.expires <= now && !held.contains(e.notice.id))
+    val inbox =
+      if (expired.isEmpty) state.inbox
+      else state.inbox.expire(expired.map(_.notice.id).toSet, state.settings.services.historyLimit)
+    val timer = state.timer.tick(now)
+    val current = state.toasts
+    val live =
+      if (expired.isEmpty) current
+      else {
+        val ids = expired.map(_.notice.id).toSet
+        current.filter(t => !ids(t.id))
+      }
+    val remaining =
+      if (live.visible.exists(_.deadline <= now))
+        live.copy(visible = live.visible.filter(_.deadline > now))
+      else live
+    val queued = if (state.timer.running && !timer.running) output.fold(remaining) { name =>
+      remaining.enqueue(
+        Toast(
+          name,
+          state.labels("Focus complete", "专注结束"),
+          state.labels("Time for a break", "休息一下吧"),
+          now + 6000000000L,
+        )
+      )
+    }
+    else remaining
+    val toasts = Notifications.fill(state, queued, now)
+    val presented = inbox.presented(toasts, now)
+    val playhead = state.player.fold(0L)(_.elapsed(now))
+    val indicator = state.indicator.filter(_.until > now)
+    val next =
+      if (
+        (presented eq state.inbox) && timer == state.timer && toasts == state.toasts &&
+        playhead == state.playhead && indicator == state.indicator
+      ) state
+      else
+        state.copy(
+          timer = timer,
+          toasts = toasts,
+          inbox = presented,
+          playhead = playhead,
+          indicator = indicator,
+        )
+    val refreshed = next.editor.filter(_.feedback.exists(_.until <= now)).fold(next) { e =>
+      next.withEditor(e.copy(feedback = None))
+    }
+    Update(
+      refreshed.rotate(now),
+      expired.map(e => Send(BusAction.Close(e.notice.id, CloseReason.Expired))).toList,
+    )
+  }
+
+  def deadline(state: Model): Long = {
+    val timer =
+      state.timer.until.fold(Long.MaxValue)(_ - (state.timer.remaining - 1L) * 1000000000L)
+    val toast =
+      state.toasts.visible
+        .foldLeft(Long.MaxValue)((d, t) => d.min(t.deadline))
+        .min(state.indicator.fold(Long.MaxValue)(_.until))
+    val slide = state.slides.valuesIterator.foldLeft(Long.MaxValue)((t, s) => t.min(s.next))
+    val position = state.player.fold(Long.MaxValue)(_.deadline(state.playhead))
+    val feedback = state.editor.flatMap(_.feedback).fold(Long.MaxValue)(_.until)
+    val held = state.heldNotice
+    state.inbox.entries.iterator
+      .filter(e => e.active && !held.contains(e.notice.id))
+      .foldLeft(slide.min(timer).min(toast).min(position).min(feedback))((n, e) => n.min(e.expires))
+  }
+}

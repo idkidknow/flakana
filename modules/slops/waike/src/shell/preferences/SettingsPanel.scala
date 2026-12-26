@@ -1,0 +1,420 @@
+package waike.shell.preferences
+
+import waike.config.{Background, Fields}
+import waike.graphics.*
+import waike.shell.{Icons, Message, Model}
+import waike.ui.{Key, Scene, View}
+import waike.ui.View.*
+import waike.shell.preferences.Edit.*
+
+private[waike] object SettingsPanel {
+  def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
+    case Key.Enter if editing && editor.pane.isInstanceOf[Pane.Input] => Some(Submit)
+    case Key.Undo | Key.Redo
+        if editor.pane.isInstanceOf[Pane.Input] || editor.pane.isInstanceOf[Pane.Command] =>
+      None
+    case Key.Enter
+        if editing && editor.isPage(
+          Page.Notifications
+        ) && editor.selectedRule.isEmpty && editor.ruleQuery.trim.nonEmpty =>
+      Some(AddRule(editor.ruleQuery))
+    case Key.Enter if editing && editor.pane == Pane.Colors =>
+      waike.config.Background.solid(editor.colorText).map(c => Append(Vector(c)))
+    case Key.Enter if editing && editor.pane == Pane.Folders =>
+      Some(BrowseFolder(editor.folderText))
+    case Key.Enter if editing && editor.paletteDraft.nonEmpty => Some(SavePalette)
+    case Key.Undo | Key.Redo if editor.paletteDraft.nonEmpty => None
+    case Key.Escape => Some(Back)
+    case Key.Copy if !editing && editor.isPage(Page.Review) && editor.overrides.nonEmpty =>
+      Some(Copy(CopyTarget.Overrides))
+    case Key.Undo => Some(Undo)
+    case Key.Redo => Some(Redo)
+    case Key.Find => Some(Search)
+    case Key.SwitchTab => Some(Navigate(editor.tab))
+    case Key.Enter | Key.Up | Key.Down | Key.PageUp | Key.PageDown if editing && editor.searching =>
+      results(editor, key, Catalog.search(editor))(_.id, _.open)
+    case Key.Enter | Key.Up | Key.Down | Key.PageUp | Key.PageDown
+        if editing && editor.isPage(Page.Favorites) && editor.appFilter.nonEmpty =>
+      results(editor, key, editor.matchingApps)(
+        ListPages.rowKey,
+        a => ListPages.pin(a.id, editor),
+      )
+    case _ => None
+  }
+
+  private def results[A](editor: Editor, key: Key, items: Vector[A])(
+      id: A => String,
+      choose: A => Edit,
+  ): Option[Edit] = {
+    val i = editor.highlightedIndex(items)(id)
+    def move(by: Int) = items.lift((i + by).max(0).min(items.size - 1)).map(x => Highlight(id(x)))
+    key match {
+      case Key.Enter => items.lift(i).map(choose)
+      case Key.Up => move(-1)
+      case Key.Down => move(1)
+      case Key.PageUp => move(-6)
+      case Key.PageDown => move(6)
+      case _ => None
+    }
+  }
+
+  def focus(
+      sheet: Scene[Message],
+      editor: Editor,
+      previous: Option[Editor],
+      wallpaper: Background,
+  ): Unit = {
+    val prefs = editor.values
+    if (
+      editor.isPage(Page.Wallpaper) && sheet.bounds("playlist-" + editor.output).nonEmpty &&
+      previous.forall(p =>
+        !p.isPage(Page.Wallpaper) || p.output != editor.output || p.values
+          .bar(editor.output)
+          .wallpaper != prefs.bar(editor.output).wallpaper
+      )
+    ) {
+      val index = prefs.bar(editor.output).wallpaperPlaylist.items.indexOf(wallpaper)
+      if (index >= 0) sheet.reveal("track-" + index)
+    }
+    if (editor.isPage(Page.Notifications)) editor.selectedRule.foreach { i =>
+      def mode(e: Editor) = e.values.settings.services.notificationRules.lift(i).map(_.delivery)
+      if (previous.forall(p => p.selectedRule != editor.selectedRule || mode(p) != mode(editor)))
+        sheet.reveal("rule-" + i)
+    }
+    if (editor.pane.isInstanceOf[Pane.Input]) {
+      if (previous.forall(!_.pane.isInstanceOf[Pane.Input])) {
+        sheet.requestFocus("draft-value")
+        sheet.key(Key.SelectAll)
+      }
+    } else if (editor.pane.isInstanceOf[Pane.Command]) {
+      val d = editor.pane.asInstanceOf[Pane.Command].draft
+      val old = previous.map(_.pane).collect { case Pane.Command(v) => v.item }
+      if (old.isEmpty)
+        sheet.requestFocus(
+          if (d.launcher) "shortcut-name"
+          else if (d.item.command.isEmpty) "add-argument"
+          else "argument-0"
+        )
+      else if (old.exists(_.command.size < d.item.command.size))
+        sheet.requestFocus("argument-" + (d.item.command.size - 1))
+      else if (old.exists(_.keywords.size < d.item.keywords.size))
+        sheet.requestFocus("keyword-" + (d.item.keywords.size - 1))
+    } else if (editor.paletteDraft.nonEmpty) {
+      if (previous.flatMap(_.paletteDraft).map(_.tone) != editor.paletteDraft.map(_.tone)) {
+        sheet.requestFocus("palette-hex")
+        sheet.key(Key.SelectAll)
+      }
+    } else if (editor.pane == Pane.Colors) {
+      if (previous.forall(_.pane != Pane.Colors)) sheet.requestFocus("solid-hex")
+    } else if (editor.pane == Pane.Folders) {
+      if (previous.forall(_.pane != Pane.Folders)) sheet.requestFocus("folder-path")
+    } else if (editor.searching) {
+      if (previous.forall(p => !p.searching || p.filter != editor.filter))
+        sheet.requestFocus("settings-filter")
+      if (previous.forall(_.filter != editor.filter))
+        Catalog.search(editor).headOption.foreach(m => sheet.reveal(m.id))
+      editor.highlighted.foreach(sheet.reveal)
+    } else if (editor.browsing) {
+      val index = prefs.settings.backgrounds(editor.output).indexOf(wallpaper)
+      if (
+        previous.forall(p => !p.browsing || p.output != editor.output || p.values != editor.values)
+      )
+        sheet.requestFocus("background-" + index, showRing = true)
+    } else if (editor.isPage(Page.Favorites)) {
+      if (previous.forall(p => !p.isPage(Page.Favorites) || p.appFilter != editor.appFilter))
+        sheet.requestFocus("app-filter")
+      editor.highlighted.foreach(sheet.reveal)
+    } else if (
+      previous.exists(_.paletteDraft.nonEmpty) && editor.isPage(Page.Appearance) &&
+      editor.reveal.isEmpty
+    ) {
+      sheet.requestFocus("customize-palette", showRing = true)
+    } else if (previous.exists(p => p.browsing) && editor.isPage(Page.Appearance)) {
+      sheet.requestFocus("browse-wallpapers", showRing = true)
+    } else if (editor.reveal != previous.flatMap(_.reveal)) editor.reveal.foreach { name =>
+      val focus = name match {
+        case "wallpaper.source" => "wallpaper-next"
+        case "theme.palettes" => "customize-palette"
+        case "theme.preset" =>
+          "color-" + prefs.settings.theme.preset
+        case "notifications.output" => "next-notify"
+        case "osd.output" => "next-osd-output"
+        case "notifications.rules" => "rule-search"
+        case key if key.startsWith("rule-") => "open-" + key
+        case "bar.modules" =>
+          val groups = Fields.output(editor.output).groups.get(prefs)
+          val first = groups.all.headOption.getOrElse(waike.config.Module.Launcher)
+          "module-" + first + "-" + groups.section(first).fold("off")(_.toString)
+        case _ => "edit-" + name
+      }
+      sheet.reveal(if (name == "bar.modules") focus else name)
+      sheet.requestFocus(focus, showRing = true)
+    }
+  }
+}
+
+private[waike] final class SettingsPanel(state: Model, width: Float, height: Float) {
+  private val editor = state.editor.get
+  private val split = width >= 662 && height >= 436
+  private val edge = if (width < 450) 13f else 19f
+  private val vertical = if (height < 520) 12f else 20f
+  private val sidebarWidth = if (width >= 750) 195f else 168f
+  private val separation = if (split) 23f else 0f
+  private val contentWidth = width - edge * 2 - separation - (if (split) sidebarWidth else 0f)
+  private val gapY = if (height < 520) 8f else 14f
+  private val titleHeight = if (contentWidth < 437 || height < 480) 37f else 49f
+  private val wrapActions =
+    (editor.pane == Pane.Details || editor.pane
+      .isInstanceOf[Pane.Customize]) && contentWidth < (if (editor.page == Page.Review) 349
+                                                        else 302)
+  private val headerHeight = titleHeight + (if (wrapActions) 39 else 0)
+  private val errorHeight = if (state.saveError.isDefined) 34 + gapY else 0f
+  private val form = new Form(
+    state,
+    editor,
+    contentWidth - 9,
+    height - 2 * vertical - headerHeight - gapY - errorHeight,
+  )
+  import form.{height as _, state as _, *}
+
+  private val review = editor.page == Page.Review
+
+  private def searchLink: View[Edit] = {
+    val tone = if (editor.searching) p.accent else p.muted
+    val chip = label("Ctrl+F", Font(11, 600), tone, Align.Center)
+      .pad(5, 0)
+      .height(22)
+      .surface(p.text.opacity(.065f), 6)
+    widgets
+      .button("settings-search", Search, p.base.opacity(.72f), 11)(
+        row(8)(
+          icon(Icons.search, 16, tone),
+          label(words("Search", "搜索设置"), Font(13, 500), tone).grow(),
+          chip,
+        ).pad(10, 0)
+      )
+      .height(39)
+  }
+
+  private def link(page: Page): View[Edit] = {
+    val current = !editor.searching && editor.page == page
+    val meta = Catalog.page(page)
+    val changed = editor.changedPages.contains(page)
+    val badge =
+      if (page == Page.Review)
+        label(
+          (editor.overrides.size).toString,
+          small,
+          if (current) p.accent else p.muted,
+          Align.Center,
+        )
+          .width(24)
+          .height(22)
+          .surface(p.base.opacity(.5f), 8)
+      else if (changed) paint(7, 7)((c, r, _) => c.circle(r.cx, r.cy, 3.3f, p.warm))
+      else box(0, 0)
+    widgets
+      .button(
+        "page-" + page.id,
+        Navigate(page),
+        if (current) p.accent.opacity(.16f) else Color.Transparent,
+        12,
+      )(
+        row(11)(
+          icon(meta.icon, 18, if (current) p.accent else p.muted),
+          label(
+            if (page == Page.Review) words("Changes", "本地更改") else meta(words),
+            body,
+            if (current) p.accent else p.text,
+          ).grow(),
+          badge,
+        ).pad(12, 0)
+      )
+      .height(if (height < 590) 36 else if (height < 737) 40 else 44)
+  }
+
+  private def links = {
+    val pages = Page.values.toVector.filterNot(_ == Page.Review)
+    column(4)(pages.map(link)*)
+  }
+  private def outline: View[Edit] = {
+    val brand = row(11)(
+      stack(icon(Icons.mark, 20, p.ink, 0)).size(33, 33).surface(p.accent, 12),
+      label("Waike", Font(18, 700), p.text).grow(),
+    ).pad(8, 0).height(44)
+    val nav =
+      if (height >= 680)
+        column(13)(
+          brand,
+          searchLink,
+          links,
+          space,
+          box(0, 1).height(1).surface(p.line, 0),
+          link(Page.Review),
+        )
+      else
+        column(9)(brand, searchLink, column(4)(links, link(Page.Review)).scroll("outline").grow())
+    nav.pad(11, 13).surface(p.surface.opacity(.64f), 18).width(sidebarWidth)
+  }
+
+  private def shortTitle = editor.page match {
+    case Page.Appearance => words("Style", "外观")
+    case Page.Bar => words("Bar", "侧栏")
+    case Page.Modules => words("Layout", "布局")
+    case Page.Actions => words("Commands", "命令")
+    case Page.Favorites => words("Pins", "常用")
+    case Page.Services => words("Services", "服务")
+    case Page.General => words("General", "通用")
+    case Page.Wallpaper => words("Wallpaper", "壁纸")
+    case Page.Notifications => words("Alerts", "通知")
+    case Page.Osd => "OSD"
+    case Page.Review => words("Changes", "更改")
+  }
+
+  private def history: View[Edit] = row(2)(
+    symbol("undo", Icons.undo, Undo, words("Undo  ·  Ctrl+Z", "撤销  ·  Ctrl+Z"), titleButton, p.text)
+      .enabled(editor.undo.nonEmpty),
+    symbol(
+      "redo",
+      Icons.redo,
+      Redo,
+      words("Redo  ·  Ctrl+Shift+Z", "重做  ·  Ctrl+Shift+Z"),
+      titleButton,
+      p.text,
+    )
+      .enabled(editor.redo.nonEmpty),
+  ).height(titleButton).surface(p.surface, 12)
+
+  private def actions: Vector[View[Edit]] = {
+    val exportChanges = Option.when(review && editor.overrides.nonEmpty) {
+      val caption = if (form.width >= 536) words("Copy TOML", "复制 TOML") else ""
+      copyControl(
+        "copy-toml",
+        CopyTarget.Overrides,
+        words("Copy TOML  ·  Ctrl+C", "复制 TOML  ·  Ctrl+C"),
+        caption,
+      )
+    }
+    val changed =
+      if (review) editor.overrides.nonEmpty
+      else editor.resetFields.exists(_.changed(prefs))
+    val name = if (review) words("Reset all", "全部还原") else words("Reset page", "还原本页")
+    val reset =
+      if (review && !narrow) action("reset-page", name, ResetAll).height(34)
+      else
+        symbol(
+          "reset-page",
+          Icons.reset,
+          if (review) ResetAll else PageReset,
+          name,
+          titleButton,
+          p.muted,
+          p.surface,
+        )
+    Vector(history) ++ Option.when(wrapActions)(space) ++ exportChanges :+ reset.enabled(changed)
+  }
+
+  private def heading: View[Edit] = {
+    val name = editor.pane match {
+      case Pane.Profiles => words("Display profiles", "屏幕配置")
+      case Pane.Locks(_) => words("Setting locks", "设置锁定")
+      case Pane.Input(t, _, _) => new ProfilePage(form).caption(t)
+      case Pane.Command(d) =>
+        d.target match {
+          case Destination.Action(f) => form.title(f)
+          case Destination.Launcher(_) => words("Shortcut", "快捷方式")
+        }
+      case Pane.Folders => words("Add images", "添加图片")
+      case Pane.Palette(_) => words("Custom palette", "自定义配色")
+      case Pane.Colors => words("Solid color", "纯色")
+      case Pane.Scenes => words("Built-in scenes", "内置壁纸")
+      case Pane.Effects => words("Transitions", "转场效果")
+      case Pane.Customize(m) => Catalog.name(m)(words)
+      case Pane.Wallpapers => words("Wallpaper", "壁纸")
+      case Pane.Search => words("Search", "搜索设置")
+      case Pane.Outline => words("Settings", "设置")
+      case Pane.Details =>
+        if (compactTitle || (review && narrow)) shortTitle else Catalog.page(editor.page)(words)
+    }
+    val leading =
+      if (editor.pane != Pane.Details)
+        Vector(
+          symbol("back", Icons.left, Back, words("Back", "返回"), titleButton, p.text, p.surface)
+        )
+      else if (!split)
+        Vector(
+          symbol("menu", Icons.menu, Menu, words("Sections", "分类"), titleButton, p.text, p.surface)
+        )
+      else Vector.empty
+    val size = if (compactTitle) 16 else if (narrow) 19 else 22
+    val pageName = label(name, Font(size.toFloat, 680), p.text)
+    val title =
+      if (!prefs.settings.gui.remember && !narrow && !review)
+        row(10)(pageName, label(words("Session only", "仅本次会话"), small, p.muted).grow()).grow()
+      else pageName.grow()
+    val close =
+      symbol("settings-close", Icons.close, Close, words.close, titleButton, p.text, p.surface)
+    val controls = editor.pane match {
+      case Pane.Details | Pane.Customize(_) => actions
+      case _ => Vector.empty
+    }
+    val inline = if (wrapActions) Vector.empty else controls
+    val top =
+      row(if (narrow) 5 else 9)((leading ++ Vector(title) ++ inline :+ close)*).height(titleHeight)
+    if (wrapActions) column(5)(top, row(6)(controls*).height(34)) else top
+  }
+
+  private def alert: Option[View[Edit]] = state.saveError.map { detail =>
+    val message =
+      if (tiny) words("Not saved", "未能保存")
+      else words("Couldn’t save settings", "无法保存设置")
+    row(8)(
+      icon(Icons.info, 17, p.danger),
+      label(message, small, p.danger).grow(),
+      action("retry", words("Retry", "重试"), Retry).width(68),
+    ).height(34).tip(detail)
+  }
+
+  private def pageContent: View[Edit] =
+    editor.pane match {
+      case Pane.Profiles => new ProfilePage(form).profiles
+      case Pane.Input(t, text, _) => new ProfilePage(form).input(t, text)
+      case Pane.Command(d) => new ActionPage(form).command(d)
+      case Pane.Locks(n) => new ProfilePage(form).locks(n)
+      case _ => pageBody
+    }
+
+  private def pageBody: View[Edit] =
+    if (editor.searching) new SystemPages(form).search
+    else if (editor.browsing) new DisplayPages(form).wallpapers
+    else if (editor.pane == Pane.Folders) new PlaylistPage(form).files
+    else if (editor.pane == Pane.Scenes) new PlaylistPage(form).scenes
+    else if (editor.pane == Pane.Colors) new PlaylistPage(form).colors
+    else if (editor.paletteDraft.nonEmpty) new PaletteEditor(form, editor.paletteDraft.get).view
+    else if (editor.pane == Pane.Effects) new PlaylistPage(form).effects
+    else if (editor.menu) scroll(column(9)(searchLink, links, link(Page.Review)))
+    else
+      editor.page match {
+        case Page.Appearance => new DisplayPages(form).appearance
+        case Page.Bar => new DisplayPages(form).layout
+        case Page.Modules =>
+          editor.pane match {
+            case Pane.Customize(m) => new ListPages(form).customize(m)
+            case _ => new ListPages(form).modules
+          }
+        case Page.Wallpaper => new PlaylistPage(form).view
+        case Page.Notifications => new SystemPages(form).notifications
+        case Page.Osd => new SystemPages(form).osd
+        case Page.Favorites => new ListPages(form).favorites
+        case Page.Services => new SystemPages(form).services
+        case Page.Actions => new ActionPage(form).view
+        case Page.General => new SystemPages(form).general
+        case Page.Review => new SystemPages(form).review
+      }
+
+  def view: View[Message] = {
+    val page = column(gapY)((Vector(heading, pageContent) ++ alert)*).grow()
+    val panes = if (split) row(separation)(outline, page) else row()(page)
+    panes.pad(edge, vertical).map(Message.Configure.apply)
+  }
+}

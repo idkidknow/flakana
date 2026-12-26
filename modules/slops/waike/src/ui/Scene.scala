@@ -1,0 +1,406 @@
+package waike.ui
+
+import waike.graphics.*
+
+enum PointerButton { case Primary, Secondary, Middle }
+
+/** Update and dispatch on the UI thread. Input handlers return messages to the host. */
+final class Scene[A](
+    metrics: Metrics,
+    motion: => Boolean = true,
+    scrollColor: => Color = Color.White.opacity(.25f),
+) {
+  private var root = new Node[A](View.stack(), metrics)
+  private var hot = Option.empty[Node[A]]
+  private var held = Option.empty[(Node[A], PointerButton)]
+  private var drag = Option.empty[(Node[A], Float)]
+  private var gesture = new SliderGesture
+  private var focus = Option.empty[Node[A]]
+  private var reorder = Option.empty[Reorder[A]]
+  private var point = Option.empty[Point]
+  private var keyboard = false
+  private var preedit = Preedit.empty
+  private var lastFrame = 0L
+  private var scroller = Option.empty[Node[A]]
+  private var wheelTravel = 0f
+  private var lastWheel = 0L
+  private var dirty = true
+
+  /** Drop retained state when a window is reopened with the same root key. */
+  def reset(): Unit = {
+    leave()
+    root = new Node(View.stack(), metrics)
+    focus = None
+    keyboard = false
+    preedit = Preedit.empty
+    lastFrame = 0
+    dirty = false
+  }
+
+  def needsFrame: Boolean = dirty
+  def invalidate(): Unit = dirty = true
+  def overEditor: Boolean = hot.exists(_.events.editor.nonEmpty)
+  def focused: Option[String] = focus.map(_.id)
+  def hovered: Option[String] = hot.map(_.id)
+  def overButton: Boolean = hot.exists(n => n.events.click.nonEmpty || n.events.range.nonEmpty)
+  def overHandle: Boolean = hot.exists(_.events.source.nonEmpty)
+  def reordering: Boolean = reorder.exists(_.active)
+  def capturing: Boolean = held.isDefined || drag.isDefined || reordering
+  def cancelReorder(): Unit = if (reorder.isDefined) {
+    held = None
+    reorder = None
+    refreshHover()
+    dirty = true
+  }
+  def editing: Boolean = focus.exists(_.events.editor.nonEmpty)
+  def compose(text: String): Unit = compose(Preedit.atEnd(text))
+
+  def compose(next: Preedit): Unit = if (
+    next != preedit && !focus.exists(_.events.editor.exists(_.secret))
+  ) {
+    preedit = next
+    dirty = true
+  }
+  def selectedText: Option[String] = focus.flatMap { n =>
+    n.events.editor
+      .filter(e => !e.secret && !n.selection.empty)
+      .map(e => e.value.substring(n.selection.start, n.selection.end))
+  }
+
+  def editor: Option[TextInput] = focus.flatMap { n =>
+    n.events.editor.filterNot(_.secret).map { field =>
+      val r = n.bounds.inset(4)
+      val s = n.selection
+      def bytes(end: Int) =
+        field.value.take(end).getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+      val prefix = field.value.take(if (preedit.nonEmpty) s.start else s.caret)
+      val caret = metrics.width(prefix + preedit.prefix, field.font)
+      val x = r.x + caret.min((r.w - 2).max(0))
+      TextInput(field.value, bytes(s.caret), bytes(s.anchor), Rect(x, r.y, 2, r.h))
+    }
+  }
+  def tooltip: Option[(String, Rect)] =
+    hot.filter(n => n.events.tip.nonEmpty && held.isEmpty).map(n => (n.events.tip, n.bounds))
+  def bounds(id: String): Option[Rect] = root.all.find(_.id == id).map(_.bounds)
+
+  def update(view: View[A], size: Size): Unit = update(view)(_ => size)
+
+  /** Measure before choosing a popup edge or allocating its render target. */
+  def update(view: View[A])(constrain: Size => Size): Unit = {
+    if (view.key != root.id) root = new Node(view, metrics)
+    root.reconcile(view)
+    root.arrange(constrain(root.preferred).bounds)
+    if (reorder.exists(r => r.handle.events.source.isEmpty || !root.all.contains(r.handle)))
+      cancelReorder()
+    refreshTree()
+  }
+
+  def reveal(id: String): Unit = root.locate(id).foreach { n =>
+    root.reveal(n)
+    refreshTree()
+  }
+
+  def requestFocus(id: String, showRing: Boolean = false): Unit =
+    root.locate(id).filter(_.events.focusable).foreach(takeFocus(_, showRing))
+
+  private def takeFocus(node: Node[A], showRing: Boolean): Unit = {
+    if (!focus.contains(node)) preedit = Preedit.empty
+    focus = Some(node)
+    keyboard = showRing
+    root.reveal(node)
+    refreshHover()
+    dirty = true
+  }
+
+  private def refreshTree(): Unit = {
+    focus = focus.filter(n => n.events.focusable && root.visible(n))
+    held = held.filter((n, _) => n.events.interactive && root.all.contains(n))
+    drag = drag.filter((n, _) => n.scrollable && root.all.contains(n))
+    if (!editing) preedit = Preedit.empty
+    refreshHover()
+    dirty = true
+  }
+
+  private def refreshHover(): Unit = {
+    val next =
+      if (reordering) None
+      else
+        drag
+          .map(_._1)
+          .orElse(point.flatMap { p =>
+            root.hit(p, _.onScrollBar(p)).orElse(root.hit(p, _.events.interactive))
+          })
+    if (next != hot) {
+      dirty = true
+      hot = next
+    }
+  }
+
+  private def slide(n: Node[A], p: Point): Option[A] = n.events.range.flatMap { range =>
+    val span = (n.bounds.w - 2 * range.inset).max(1)
+    val value = ((p.x - n.bounds.x - range.inset) / span).max(0).min(1)
+    n.value = value
+    dirty = true
+    Option.when(range.continuous)(range.change(value, Some(gesture)))
+  }
+
+  private def select(n: Node[A], p: Point, extend: Boolean): Unit =
+    n.events.editor.foreach { editor =>
+      val area = n.view.geometry.padding.inside(n.bounds)
+      val at = Editing.boundary(
+        editor.value,
+        Editing.locate(metrics, editor.display, editor.font, area, n.selection.caret, p),
+      )
+      n.selection = Selection(at, if (extend) n.selection.anchor else at)
+      dirty = true
+    }
+
+  def move(p: Point): Option[A] = {
+    point = Some(p)
+    if (reorder.exists(_.move(p))) {
+      held = None
+      dirty = true
+    }
+    refreshHover()
+    drag.foreach { (node, offset) =>
+      if (node.drag(p.y, offset)) refreshTree()
+    }
+    held.filter(_._2 == PointerButton.Primary).flatMap { (n, _) =>
+      select(n, p, extend = true)
+      slide(n, p)
+    }
+  }
+
+  def leave(): Unit = {
+    point = None
+    scroller = None
+    drag = None
+    reorder = None
+    hot = None
+    held = None
+    dirty = true
+  }
+
+  def press(button: PointerButton): Option[A] = {
+    keyboard = false
+    val target = button match {
+      case PointerButton.Primary => hot
+      case PointerButton.Secondary => point.flatMap(p => root.hit(p, _.events.secondary.nonEmpty))
+      case PointerButton.Middle => point.flatMap(p => root.hit(p, _.events.middle.nonEmpty))
+    }
+    if (button == PointerButton.Primary)
+      drag = for {
+        node <- target
+        p <- point if node.onScrollBar(p)
+      } yield (node, node.grab(p.y))
+    held = target.filter(_ => drag.isEmpty).map(_ -> button)
+    reorder = for {
+      (node, btn) <- held if btn == PointerButton.Primary
+      if node.events.source.isDefined
+      at <- point
+    } yield new Reorder(node, at)
+    dirty = true
+    drag.foreach { (node, offset) =>
+      if (point.exists(p => node.drag(p.y, offset))) refreshTree()
+    }
+    held.map(_._1).flatMap { node =>
+      if (node.events.focusable) {
+        if (!focus.contains(node)) preedit = Preedit.empty
+        focus = Some(node)
+      }
+      if (button != PointerButton.Primary) None
+      else
+        point.flatMap { p =>
+          if (node.events.range.isDefined) gesture = new SliderGesture
+          select(node, p, extend = false)
+          slide(node, p)
+        }
+    }
+  }
+
+  def release(button: PointerButton): Option[A] = {
+    if (button == PointerButton.Primary && reordering) {
+      val result = reorder.flatMap(_.drop(root))
+      cancelReorder()
+      return result
+    }
+    if (button == PointerButton.Primary) reorder = None
+    if (button == PointerButton.Primary && drag.nonEmpty) {
+      drag = None
+      refreshHover()
+    }
+    val commit = held.filter(_._2 == button && button == PointerButton.Primary).flatMap { (n, _) =>
+      n.events.range.filterNot(_.continuous).map(_.change(n.value, Some(gesture)))
+    }
+    val clicked = held.collect {
+      case (n, `button`)
+          if (if (button == PointerButton.Primary) hot.contains(n)
+              else point.exists(n.bounds.contains)) =>
+        n
+    }
+    if (held.exists(_._2 == button)) held = None
+    dirty = true
+    commit.orElse(clicked.flatMap { n =>
+      button match {
+        case PointerButton.Primary => n.events.click
+        case PointerButton.Secondary => n.events.secondary
+        case PointerButton.Middle => n.events.middle
+      }
+    })
+  }
+
+  def wheel(delta: Float, now: Long = System.nanoTime()): Option[A] = point.flatMap { p =>
+    // Inside an overflowing panel, a trackpad gesture should move the
+    // viewport, never change the volume or month as the rows pass under it.
+    root
+      .hit(p, _.scrollable)
+      .orElse {
+        root.hit(
+          p,
+          n => n.events.wheel.nonEmpty || n.events.steps.nonEmpty || n.events.range.nonEmpty,
+        )
+      }
+      .flatMap { n =>
+        val e = n.events
+        if (e.steps.nonEmpty || e.range.nonEmpty) {
+          if (!scroller.contains(n) || now - lastWheel > 250000000L || wheelTravel * delta < 0)
+            wheelTravel = 0
+          lastWheel = now
+          scroller = Some(n)
+          wheelTravel += delta
+          if (math.abs(wheelTravel) < 8) None
+          else {
+            val direction = wheelTravel.sign.toInt
+            wheelTravel = 0
+            e.steps
+              .map(_(direction))
+              .orElse(e.range.map { r =>
+                r.change((n.view.target - direction * r.step).max(0).min(1), None)
+              })
+          }
+        } else
+          e.wheel.map(_(delta)).orElse {
+            if (n.scrollBy(delta * 3.5f)) refreshTree()
+            None
+          }
+      }
+  }
+
+  private def cycle(back: Boolean): Unit = {
+    val order = root.all.filter(_.events.focusable).toVector
+    if (order.nonEmpty) {
+      val i = focus.fold(if (back) 0 else -1)(order.indexOf(_))
+      val next = order((i + (if (back) -1 else 1) + order.size) % order.size)
+      takeFocus(next, showRing = true)
+    }
+  }
+
+  /** Prefer adjacent controls in the same row or column. A full-width button can be directly below
+   *  either of two narrower controls.
+   */
+  private def navigate(key: Key): Unit = {
+    val vertical = key == Key.Up || key == Key.Down
+    val forward = key == Key.Right || key == Key.Down
+    val controls = root.all.filter(_.events.focusable)
+    val target = focus match {
+      case None =>
+        val visible = controls.filter(root.visible)
+        if (forward) visible.nextOption() else visible.toVector.lastOption
+      case Some(origin) =>
+        def axis(r: Rect) = if (vertical) r.cy else r.cx
+        def cross(r: Rect) = if (vertical) r.cx else r.cy
+        def breadth(r: Rect) = if (vertical) r.w else r.h
+        val from = origin.bounds
+        def depth(r: Rect) = if (vertical) r.h else r.w
+        controls
+          .flatMap { n =>
+            val to = n.bounds
+            val advance = (axis(to) - axis(from)) * (if (forward) 1 else -1)
+            Option.when(advance > 0 && advance + .01f >= (depth(from) + depth(to)) / 2) {
+              val offset = (cross(to) - cross(from)).abs
+              val gap = (offset - (breadth(from) + breadth(to)) / 2).max(0)
+              (n, advance + offset * .1f + gap * 2)
+            }
+          }
+          .minByOption(_._2)
+          .map(_._1)
+    }
+    target.foreach(takeFocus(_, showRing = true))
+  }
+
+  def key(key: Key): Option[A] = key match {
+    case Key.Escape if reorder.nonEmpty =>
+      cancelReorder()
+      None
+    case Key.PageUp | Key.PageDown =>
+      val regions = root.all.filter(_.scrollable).toVector
+      val region = focus
+        .flatMap(n => regions.reverseIterator.find(_.all.contains(n)))
+        .orElse(regions.headOption)
+      region.foreach { n =>
+        val direction = if (key == Key.PageDown) 1 else -1
+        if (n.scrollBy(n.bounds.h * .9f * direction)) refreshTree()
+      }
+      None
+    case Key.Tab(back) =>
+      cycle(back)
+      None
+    case Key.Up | Key.Down | Key.Left | Key.Right
+        if !editing && focus.forall(_.events.range.isEmpty) =>
+      navigate(key)
+      None
+    case _ =>
+      focus.flatMap { n =>
+        val e = n.events
+        key match {
+          case Key.Enter => e.click
+          case Key.Text(" ") if e.editor.isEmpty => e.click
+          case _ if e.editor.nonEmpty =>
+            e.editor.flatMap { editor =>
+              val (text, selection) = Editing.edit(editor.value, n.selection, key, editor.maxLength)
+              n.selection = selection
+              dirty = true
+              Option.when(text != editor.value)(editor.change(text))
+            }
+          case _ =>
+            e.range.flatMap { r =>
+              val change = key match {
+                case Key.Left | Key.Down => Some(n.view.target - r.step)
+                case Key.Right | Key.Up => Some(n.view.target + r.step)
+                case Key.Home => Some(0f)
+                case Key.End => Some(1f)
+                case _ => None
+              }
+              change.map(v => r.change(v.max(0).min(1), None))
+            }
+        }
+      }
+  }
+
+  /** Pass monotonic nanoseconds. Stop scheduling frames when needsFrame becomes false. */
+  def advance(now: Long): Unit = {
+    val elapsed = if (lastFrame == 0) 16f else ((now - lastFrame) / 1000000f).max(0).min(32)
+    val rate = if (motion) (1 - math.exp(-elapsed / 48)).toFloat else 1f
+    dirty = false
+    if (reorder.exists(_.scroll(root, elapsed))) refreshTree()
+    def tween(from: Float, to: Float): Float = {
+      val next = from + (to - from) * rate
+      if (math.abs(next - to) < .002f) to
+      else {
+        dirty = true
+        next
+      }
+    }
+    root.all.foreach { n =>
+      n.hover = tween(n.hover, if (hot.contains(n)) 1f else 0f)
+      if (!held.exists(_._1 == n) || n.events.range.isEmpty)
+        n.value = if (n.view.animated) tween(n.value, n.view.target) else n.view.target
+    }
+    lastFrame = if (dirty) now else 0
+  }
+
+  def paint(c: Canvas): Unit = {
+    root.paint(c, preedit, held.map(_._1), focus, keyboard, scrollColor)
+    reorder.foreach(_.paint(c, root))
+  }
+}

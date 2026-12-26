@@ -1,0 +1,383 @@
+package waike.shell
+
+import java.util.Locale
+import waike.config.{Background, Bar, Playlist, PlayOrder, Preferences, Services, Settings, Theme}
+import waike.desktop.*
+import waike.shell.preferences.{Edit, Editor}
+import waike.desktop.bus.*
+
+enum Panel {
+  case Home, Launcher, Windows, Tools, Controls, Audio, Network, Calendar, Notifications, Session,
+    Media,
+    Performance, Appearance, Settings, Tray
+  def inHub: Boolean = Panel.tabs.contains(this)
+  def nextTab: Panel = Panel.tabs((Panel.tabs.indexOf(this) + 1) % Panel.tabs.size)
+}
+object Panel {
+  val tabs = Vector(Home, Launcher, Windows, Tools)
+  def parse(s: String): Option[Panel] =
+    values.find(p => p.toString.equalsIgnoreCase(s))
+  def names = values.map(_.toString.toLowerCase(Locale.ROOT)).mkString(", ")
+}
+
+enum Message {
+  case Toggle(panel: Panel)
+  case Show(panel: Panel)
+  case Close, Overview
+  case Workspace(id: Long)
+  case StepWorkspace(delta: Float)
+  case Window(id: Long)
+  case FindWindows(app: String)
+  case Query(text: String)
+  case Select(index: Int)
+  case Launch(id: String)
+  case Run(args: List[String])
+  case Confirm(action: Option[Power])
+  case ChangeWallpaper(step: Int)
+  case ChangePalette(scheme: String)
+  case ResetLook
+  case Configure(action: Edit)
+  case Month(delta: Int)
+  case Timer, ResetTimer
+  case Adjust(control: Control)
+  case Wifi(edit: WifiEdit)
+  case Playback(transport: Transport)
+  case DoNotDisturb, Clear
+  case ToggleGroup(group: String)
+  case ClearGroup(group: String)
+  case NoticeMenu(id: Int)
+  case MuteApp(id: Int)
+  case NoticeRule(id: Int)
+  case Dismiss(id: Int)
+  case ExpandToast(id: Int)
+  case Expand(id: Int)
+  case Invoke(id: Int, key: String)
+  case TrayList
+  case TrayClick(item: TrayItem, secondary: Boolean)
+  case TrayMenu(item: TrayItem, parent: Int)
+  case TrayChoose(item: TrayItem, id: Int)
+}
+
+enum Power(val label: String) {
+  case Lock extends Power("Lock screen")
+  case Suspend extends Power("Suspend")
+  case Logout extends Power("Sign out")
+  case Restart extends Power("Restart")
+  case Shutdown extends Power("Power off")
+
+  def command(s: Settings): List[String] = this match {
+    case Lock => s.commands.lock
+    case Suspend => s.commands.suspend
+    case Logout => s.commands.logout
+    case Restart => s.commands.reboot
+    case Shutdown => s.commands.poweroff
+  }
+}
+
+final case class Result(
+    id: String,
+    name: String,
+    detail: String,
+    icon: Option[String],
+    action: Message,
+    symbol: String = "",
+)
+
+final case class Popup(
+    output: String,
+    panel: Panel,
+    query: String = "",
+    selected: Int = 0,
+    month: Int = 0,
+    confirm: Option[Power] = None,
+    tray: Option[TrayItem] = None,
+    entries: Vector[MenuEntry] = Vector.empty,
+    parent: Int = 0,
+    expanded: Option[Int] = None,
+    expandedGroups: Set[String] = Set.empty,
+    noticeMenu: Option[Int] = None,
+    editor: Option[Editor] = None,
+    wifi: WifiPicker = WifiPicker(),
+) {
+  def searchable: Boolean = panel == Panel.Home || panel == Panel.Launcher || panel == Panel.Windows
+  def toggledBy(entry: Panel): Boolean =
+    panel == entry || (entry == Panel.Home && panel.inHub) ||
+      (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Appearance))
+
+  def results(state: Model): Vector[Result] = panel match {
+    case Panel.Launcher =>
+      val onlyCommands = query.startsWith(">") && state.shortcuts.nonEmpty
+      val choices = if (onlyCommands) state.shortcuts else state.launcher
+      Applications.filter(choices, if (onlyCommands) query.tail else query).map { a =>
+        val detail = if (a.generic.nonEmpty && a.generic != a.name) a.generic else a.command
+        val action = a.shortcut.fold[Message](Message.Launch(a.id))(s => Message.Run(s.command))
+        val symbol = a.shortcut
+          .fold(a.id.stripSuffix(".desktop"))(s => if (s.icon.nonEmpty) s.icon else a.command)
+        Result(a.id, a.name, detail, a.icon, action, symbol)
+      }
+    case Panel.Windows =>
+      val search = query.trim.toLowerCase(Locale.ROOT)
+      state.desktop.windows
+        .filter { w =>
+          (w.title + " " + w.app).toLowerCase(Locale.ROOT).contains(search)
+        }
+        .sortBy { w =>
+          val space = state.desktop.workspace(w)
+          (
+            if (w.focused) 0 else if (space.exists(_.output == output)) 1 else 2,
+            space.fold(0)(_.index),
+          )
+        }
+        .map { w =>
+          val space = state.desktop.workspace(w)
+          val detail =
+            space.fold(w.app)(s => s"${w.app}  ·  ${state.labels.workspace(s)}  ·  ${s.output}")
+          val icon = state.appIcon(w.app)
+          Result(
+            w.id.toString,
+            if (w.title.nonEmpty) w.title else w.app,
+            detail,
+            icon,
+            Message.Window(w.id),
+            w.app,
+          )
+        }
+    case _ => Vector.empty
+  }
+}
+
+final case class Timer(remaining: Int, until: Option[Long] = None) {
+  def running = until.nonEmpty
+  def show: String = f"${remaining / 60}%02d:${remaining % 60}%02d"
+  def tick(now: Long): Timer = until match {
+    case None => this
+    case Some(deadline) if deadline <= now => Timer(0)
+    case Some(deadline) => copy(remaining = ((deadline - now + 999999999L) / 1000000000L).toInt)
+  }
+  def toggle(now: Long, length: Int): Timer =
+    if (running) tick(now).copy(until = None)
+    else {
+      val left = if (remaining == 0) length else remaining
+      Timer(left, Some(now + left * 1000000000L))
+    }
+}
+
+enum Gauge {
+  case Speaker, Microphone, Light
+
+  def enabled(services: Services): Boolean = services.osd && (this match {
+    case Speaker => services.indicators.speaker
+    case Microphone => services.indicators.microphone
+    case Light => services.indicators.brightness
+  })
+}
+final case class Indicator(output: String, gauge: Gauge, level: Int, muted: Boolean, until: Long)
+
+/** History and the unplayed part of a shuffle stay on the output and never enter preferences. */
+final case class Slide(
+    initial: Background,
+    playlist: Playlist,
+    order: PlayOrder,
+    minutes: Int,
+    image: Background,
+    next: Long,
+    direction: Int = 1,
+    past: List[Background] = Nil,
+    ahead: List[Background] = Nil,
+) {
+  def matches(b: Bar, selected: Background): Boolean =
+    b.wallpaperPlaylist == playlist && selected == initial &&
+      (if (b.wallpaperPlaying && playlist.items.nonEmpty) playlist.items.contains(image)
+       else image == selected)
+
+  def step(delta: Int, now: Long): Slide = {
+    val items = playlist.items
+    if (items.isEmpty) return this
+    val index = items.indexOf(image)
+    val backward = delta < 0
+    val sign = if (backward) -1 else 1
+    val armed = copy(next = Slide.deadline(now, minutes))
+    order match {
+      case PlayOrder.Shuffle =>
+        val history = if (index < 0) past else (image :: past).take(128)
+        if (backward && past.nonEmpty)
+          armed.copy(image = past.head, past = past.tail, ahead = image :: ahead)
+        else {
+          val bag =
+            if (ahead.nonEmpty) ahead
+            else if (past.isEmpty) scala.util.Random.shuffle(items.filterNot(_ == image)).toList
+            else {
+              val shuffled = scala.util.Random.shuffle(items).toList
+              if (shuffled.head == image) shuffled.tail :+ image else shuffled
+            }
+          bag match {
+            case head :: tail => armed.copy(image = head, past = history, ahead = tail)
+            case Nil => armed
+          }
+        }
+      case PlayOrder.PingPong if items.size > 1 && index >= 0 =>
+        val dir = if (items.indices.contains(index + sign * direction)) direction else -direction
+        armed.copy(image = items(index + sign * dir), direction = dir)
+      case _ =>
+        val i = if (index < 0 && backward) 0 else index
+        armed.copy(image = items(Math.floorMod(i + sign, items.size)))
+    }
+  }
+}
+object Slide {
+  def deadline(now: Long, minutes: Int): Long =
+    if (minutes == 0) Long.MaxValue else now + minutes * 60000000000L
+
+  def start(b: Bar, selected: Background, now: Long): Slide = {
+    val items = b.wallpaperPlaylist.items
+    val minutes = if (b.wallpaperPlaying && items.size > 1) b.wallpaperMinutes else 0
+    val first =
+      if (b.wallpaperPlaying && !items.contains(selected)) items.headOption.getOrElse(selected)
+      else selected
+    Slide(selected, b.wallpaperPlaylist, b.wallpaperOrder, minutes, first, deadline(now, minutes))
+  }
+}
+
+final case class Model(
+    settings: Settings,
+    clock: LocalClock,
+    timer: Timer,
+    desktop: Desktop = Desktop(),
+    info: SystemInfo = SystemInfo(),
+    history: Vector[Machine] = Vector.empty,
+    apps: Vector[Application] = Vector.empty,
+    inbox: Inbox = Inbox(),
+    items: Vector[TrayItem] = Vector.empty,
+    popup: Option[Popup] = None,
+    toasts: ToastQueue = ToastQueue(),
+    lastSound: Option[Long] = None,
+    toastCapacity: Map[String, Int] = Map.empty,
+    indicator: Option[Indicator] = None,
+    notificationServer: Boolean = false,
+    playhead: Long = 0,
+    saveError: Option[String] = None,
+    baseConfig: Option[Settings] = None,
+    connected: Vector[String] = Vector.empty,
+    configPath: Option[String] = None,
+    statePath: Option[String] = None,
+    slides: Map[String, Slide] = Map.empty,
+) {
+  lazy val preferences: Preferences =
+    Preferences(baseConfig.getOrElse(settings), settings)
+  lazy val editor: Option[Editor] = popup.filter(_.panel == Panel.Settings).map { p =>
+    p.editor.getOrElse(Editor.start(preferences, p.output)).withApps(apps)
+  }
+  private[shell] def withEditor(next: Editor): Model =
+    copy(popup = popup.map(_.copy(editor = Some(next.withApps(apps)))))
+  lazy val theme: Theme =
+    settings.theme
+  def wallpaper(output: String): Background = {
+    val selected = bar(output).wallpaper
+    slides
+      .get(output)
+      .filter(_.matches(bar(output), selected))
+      .getOrElse(Slide.start(bar(output), selected, 0L))
+      .image
+  }
+
+  private[shell] def player(output: String, now: Long): Slide = {
+    val b = bar(output)
+    val selected = bar(output).wallpaper
+    val fresh = Slide.start(b, selected, now)
+    slides.get(output).filter(_.matches(b, selected)) match {
+      case Some(s) if s.order != fresh.order => fresh.copy(image = s.image)
+      case Some(s) if s.minutes != fresh.minutes =>
+        s.copy(minutes = fresh.minutes, next = fresh.next)
+      case Some(s) => s
+      case None => fresh
+    }
+  }
+
+  private[shell] def rotate(now: Long): Model = {
+    val next = connected.foldLeft(slides.filter((n, _) => connected.contains(n))) { (acc, n) =>
+      val b = bar(n)
+      if (
+        b.wallpaperPlaylist.items.isEmpty ||
+        (!b.wallpaperPlaying && !acc.contains(n))
+      ) acc - n
+      else {
+        val s = player(n, now)
+        acc.updated(n, if (now >= s.next) s.step(1, now) else s)
+      }
+    }
+    if (next == slides) this else copy(slides = next)
+  }
+  private[waike] lazy val labels = new Labels(settings.language)
+  private[shell] lazy val shortcuts = Applications.shortcuts(settings.shortcuts)
+  private[shell] lazy val launcher = {
+    if (shortcuts.isEmpty) apps
+    else {
+      val (pins, remaining) = apps.span(a => settings.favorites.contains(a.id))
+      pins ++ shortcuts ++ remaining
+    }
+  }
+  def appFor(app: String): Option[Application] = apps.find(_.matchesWindow(app))
+  def appIcon(app: String): Option[String] = appFor(app).flatMap(_.icon)
+
+  // The list may reorder between selection and Enter.
+  private[waike] def withResults(nextApps: Vector[Application], nextDesktop: Desktop): Model = {
+    val next = copy(apps = nextApps, desktop = nextDesktop)
+    popup.filter(_.searchable).fold(next) { p =>
+      val selected = p.results(this).lift(p.selected)
+      val results = p.results(next)
+      val index = selected.fold(-1)(old => results.indexWhere(_.id == old.id))
+      val cursor = if (index >= 0) index else p.selected.min(results.size - 1).max(0)
+      next.copy(popup = Some(p.copy(selected = cursor)))
+    }
+  }
+
+  private[waike] def committed(prefs: Preferences, server: Boolean): Model = {
+    val options = prefs.settings.services
+    val muted =
+      if (options.mutedApps == settings.services.mutedApps) Set.empty[Int]
+      else inbox.entries.iterator.filter(e => options.muted(e.notice.source)).map(_.notice.id).toSet
+    val nextTimer =
+      if (options.focusMinutes == settings.services.focusMinutes) timer
+      else Timer(options.focusMinutes * 60)
+    val nextApps =
+      if (prefs.settings.favorites == settings.favorites) apps
+      else Applications.ordered(apps, prefs.settings.favorites)
+    copy(
+      settings = prefs.settings,
+      baseConfig = Some(prefs.base),
+      popup = None,
+      apps = nextApps,
+      timer = nextTimer,
+      notificationServer = server,
+      inbox =
+        if (options.notifications) inbox.trim(options.historyLimit)
+        else Inbox(quiet = inbox.quiet),
+      items = if (options.tray) items else Vector.empty,
+      info = info.enabled(options),
+      toasts = toasts.filter(t =>
+        t.notice.isEmpty || (options.notifications && options.toastEnabled && !muted(t.id))
+      ),
+      indicator = indicator.filter(i =>
+        i.gauge.enabled(options) && options.indicators.output == settings.services.indicators.output
+      ),
+    )
+  }
+
+  def bar(output: String): Bar = settings.display(output)
+  private[shell] def osdOutput(fallback: String): String = {
+    val requested = settings.services.indicators.output
+    if (requested != "focused" && connected.contains(requested) && bar(requested).enabled)
+      requested
+    else fallback
+  }
+  def workspaces(output: String): Vector[Workspace] =
+    desktop
+      .on(output)
+      .filter(s =>
+        bar(output).showEmpty || s.active || s.urgent ||
+          s.name.nonEmpty || s.window.isDefined || desktop.occupied(s.id)
+      )
+  def heldNotice: Option[Int] = toasts.held
+  def player: Option[Track] = info.track.filter(_ => popup.exists(_.panel == Panel.Media))
+  def duration: Int = settings.services.focusMinutes * 60
+}
