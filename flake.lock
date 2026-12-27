@@ -849,26 +849,6 @@
         "type": "gitlab"
       }
     },
-    "noctalia": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798072407,
-        "narHash": "sha256-DGA/a9jHyTB1qAedgil4eMT6clkTAQgRlUFwGGxNM2g=",
-        "owner": "noctalia-dev",
-        "repo": "noctalia",
-        "rev": "4990542c2812b4edc6da6148cc95446eeb444096",
-        "type": "github"
-      },
-      "original": {
-        "owner": "noctalia-dev",
-        "repo": "noctalia",
-        "type": "github"
-      }
-    },
     "numen": {
       "inputs": {
         "nixpkgs": [
@@ -984,7 +964,6 @@
         "nixpkgs": "nixpkgs_4",
         "nixpkgs-23bf3288": "nixpkgs-23bf3288",
         "nixpkgs-master": "nixpkgs-master",
-        "noctalia": "noctalia",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",
         "rust-overlay": "rust-overlay_2",
