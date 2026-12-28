@@ -54,6 +54,23 @@ private final class Keyboard {
   private def active(name: CString): Boolean =
     state != null && xkb_state_mod_name_is_active(state, name, 8) > 0
 
+  // The locker consumes code points directly, without allocating Key.Text or enabling paste.
+  def secret(key: Int): Int =
+    if (state == null || active(c"Mod4") || active(c"Mod1")) 0
+    else {
+      val sym = xkb_keysym_to_lower(xkb_state_key_get_one_sym(state, key + 8))
+      if (active(c"Control")) { if (sym == 'u') 27 else 0 }
+      else
+        sym match {
+          case 0xff1b => 27
+          case 0xff08 => 8
+          case 0xff0d | 0xff8d => 13
+          case _ => xkb_state_key_get_utf32(state, key + 8)
+        }
+    }
+
+  def caps: Boolean = active(c"Lock")
+
   def decode(key: Int): Option[Key] = {
     if (state == null || active(c"Mod4") || active(c"Mod1")) None
     else {

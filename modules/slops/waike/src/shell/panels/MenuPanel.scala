@@ -18,7 +18,7 @@ private final class MenuPanel(ctx: PanelView) {
         )
         .grow()
       val yes = widgets
-        .button("confirm", Run(power.command(state.settings)), palette.danger)(
+        .button("confirm", Perform(power), palette.danger)(
           label(words.power(power), body, palette.danger.foreground, Align.Center)
         )
         .grow()
@@ -29,28 +29,31 @@ private final class MenuPanel(ctx: PanelView) {
         row(12)(back, yes).height(46),
       )
     case None =>
-      val buttons = Power.values.toVector.filter(_.command(state.settings).nonEmpty).map { power =>
-        val (path, tint) = power match {
-          case Power.Lock => (Icons.lock, palette.accent)
-          case Power.Suspend => (Icons.moon, palette.secondary)
-          case Power.Logout => (Icons.logout, palette.warm)
-          case Power.Restart => (Icons.reset, palette.text)
-          case Power.Shutdown => (Icons.power, palette.danger)
+      val buttons = Power.values.toVector
+        .filter(p =>
+          p.command(state.settings).nonEmpty && !(p.viaLogind(state.settings) && state
+            .unavailable(p))
+        )
+        .map { power =>
+          val (path, tint) = power match {
+            case Power.Lock => (Icons.lock, palette.accent)
+            case Power.Suspend => (Icons.moon, palette.secondary)
+            case Power.Hibernate => (Icons.moon, palette.muted)
+            case Power.Logout => (Icons.logout, palette.warm)
+            case Power.Restart => (Icons.reset, palette.text)
+            case Power.Shutdown => (Icons.power, palette.danger)
+          }
+          val effect = if (power.confirm) Confirm(Some(power)) else Perform(power)
+          widgets
+            .button(power.toString, effect, palette.surface, 14)(
+              row(14)(
+                icon(path, 19, tint),
+                label(words.power(power), strong, palette.text).grow(),
+                icon(Icons.right, 14, palette.muted),
+              ).pad(16, 0)
+            )
+            .height(46)
         }
-        val effect = power match {
-          case Power.Lock | Power.Suspend => Run(power.command(state.settings))
-          case _ => Confirm(Some(power))
-        }
-        widgets
-          .button(power.toString, effect, palette.surface, 14)(
-            row(14)(
-              icon(path, 19, tint),
-              label(words.power(power), strong, palette.text).grow(),
-              icon(Icons.right, 14, palette.muted),
-            ).pad(16, 0)
-          )
-          .height(46)
-      }
       column(15)(
         heading(words.session, Icons.power),
         column(8)(buttons*).grow(),

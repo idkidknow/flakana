@@ -105,7 +105,13 @@ private final class Bus(private val ptr: Handle) {
   ): Unit =
     query(destination, path, api, method)(write)(_ => ())
 
-  def query[A](destination: String, path: String, api: String, method: String)(
+  def query[A](
+      destination: String,
+      path: String,
+      api: String,
+      method: String,
+      timeoutMicros: Long = 2000000L,
+  )(
       write: Message => Unit
   )(read: Message => A): A = Zone {
     create(
@@ -126,7 +132,7 @@ private final class Bus(private val ptr: Handle) {
       val reply = stackalloc[Handle]()
       check(sd_bus_message_set_auto_start(m.raw, 0))
       try {
-        val rc = sd_bus_call(ptr, m.raw, 2000000L, e, reply)
+        val rc = sd_bus_call(ptr, m.raw, timeoutMicros, e, reply)
         if (rc < 0)
           throw new java.io.IOException(if (e._2 == null) s"D-Bus error $rc" else fromCString(e._2))
         try read(new Message(!reply))

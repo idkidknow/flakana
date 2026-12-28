@@ -38,6 +38,18 @@ programs.waike = {
 };
 ```
 
+内置锁屏通过 Linux-PAM 验证当前用户。只要系统已有 `/etc/pam.d/waike` 或 `/etc/pam.d/swaylock`，Home Manager 用户就无需添加设置或安装外部锁屏程序。[NixOS 的 niri 模块](https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/programs/wayland/niri.nix) 引入的 [Wayland 会话默认配置](https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/programs/wayland/wayland-session.nix) 会启用 swaylock 的 PAM 服务。只有 waike 服务不存在时才会选择 swaylock，认证失败不会切换策略。两份文件都缺失时，Waike 在申请锁屏前报错。
+
+### NixOS
+
+如需专用 PAM 服务，在 **NixOS 系统配置** 中导入 [Waike 的 NixOS 模块](nixos.nix) 并重建系统。
+
+```nix
+imports = [ flakana.nixosModules.waike ];
+```
+
+单独导入后，NixOS 选项 `programs.waike.enable` 默认为 `true`，只启用使用系统默认认证规则的 `waike` PAM 服务。本仓库的 `common-desktop` 已导入该模块，默认跟随 `flakana.niri.enable`。Home Manager 中的同名选项负责安装 Waike 和管理用户设置。
+
 ## 控制运行中的 Waike
 
 在同一会话的另一个终端执行以下命令，或将它们绑定到 niri 快捷键。
@@ -61,6 +73,28 @@ waike --reload
 | 管理通知 | 右键点击铃铛切换勿扰。右键点击通知可静音应用或编辑规则。鼠标悬停时暂停弹窗倒计时。 |
 | 切换设备 | 在快捷设置中点击设备或网络名称。按 **Backspace** 返回。点击刷新才会扫描附近的 Wi-Fi。 |
 | 更换壁纸 | 用 `waike --toggle appearance` 打开外观面板，按方向键切换本屏壁纸。配色在所有屏幕间同步。 |
+
+## 锁屏、空闲与电源
+
+`waike --lock` 在前台独立运行，无需先启动桌面外壳。它通过 [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1) 锁住整个会话，覆盖隐藏侧栏的屏幕以及新接入的显示器。`waike --lock --wait-ready` 会启动独立进程，收到合成器确认锁定后才成功返回。每一步 PAM 验证都按回车提交。按 Esc 或 Ctrl+U 清空输入，停止输入 30 秒后也会自动清空。
+
+首次使用新的 PAM 策略时，建议先手动测试解锁，再启用睡眠。重载或退出外壳不影响已运行的锁屏进程。锁屏进程异常退出时，niri 仍保持锁定。[示例快捷键](examples/niri.kdl) 允许在锁定状态下按 **Super+Alt+L** 重新启动锁屏。也可以切换到 TTY，以同一用户并使用原会话的 `XDG_RUNTIME_DIR` 和 `WAYLAND_DISPLAY` 运行 `waike --lock`。恢复后仍需认证。
+
+以下默认值可在 **设置 → 服务** 中调整。三个计时器都从最后一次活动开始计时，单位为秒，范围为 0 至 7200，设为 0 可单独关闭。[ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) 会遵守合成器的空闲抑制请求。关屏与唤醒通过 niri IPC 完成。自动睡眠默认关闭。
+
+```toml
+[idle]
+lock_seconds = 300
+off_seconds = 600
+suspend_seconds = 0
+lock_before_sleep = true
+```
+
+会话菜单向 logind 查询系统是否支持睡眠、休眠、重启和关机。注销、重启和关机都要二次确认。默认的 `["logind"]` 表示调用对应的系统 D-Bus 方法。自定义命令按参数数组直接运行，设为 `[]` 可隐藏操作。自动睡眠和启用了睡眠前锁屏的操作会跳过需要交互授权的请求，避免锁屏遮住 polkit 对话框。
+
+外壳运行且已配置锁屏命令时，当前会话的 `loginctl lock-session` 会触发锁屏。解锁始终需要本地认证。启用 `lock_before_sleep` 后，若未收到锁定确认，Waike 会取消自己发起的睡眠或休眠。对于合盖等外部触发的睡眠，Waike 持有 [logind 延迟抑制锁](https://systemd.io/INHIBITOR_LOCKS/)，确认锁定后释放，唤醒后重新申请。**延迟申请被拒绝或超过 logind 的时限时，系统仍可能进入睡眠**。若锁屏失败，Waike 会在唤醒后重试。
+
+使用内置锁屏请保留 `commands.lock = ["waike", "--lock"]`。也可使用前台运行的 `["swaylock"]`，由 Waike 提供 `--ready-fd`。其他外部命令可手动锁屏，但无法向 Waike 确认睡眠前已经锁定。若继续使用其他空闲管理器，请避免重复处理同一事件。要完全交给其他程序，可将三个计时器设为 0，同时设置 `lock_before_sleep = false` 和 `commands.lock = []`，并确认接管程序已配置睡眠前锁屏。
 
 ## 配置
 
@@ -118,7 +152,7 @@ mill test/integration/smoke.scala
 
 [Mill 单文件脚本](https://mill-build.org/mill/scalalib/script.html) 在 JVM 上运行，默认测试 Scala Native 生成的 `out/nativeLink.dest/waike`。用 `WAIKE_BIN` 指定其他构建产物，用 `WAIKE_EXAMPLES` 指定包含 `config.example.toml` 和 `examples/` 的目录。
 
-冒烟测试在临时主目录下启动无头 Sway、嵌套 niri、私有 D-Bus、PipeWire 和虚拟输入设备。命令前加 `WAIKE_ONLY_SETTINGS=1` 或 `WAIKE_ONLY_HARDWARE=1` 可单独验证设置或硬件。用 `WAIKE_CAPTURES=/tmp/waike-frames` 保留截图。`WAIKE_STRESS_CYCLES=100` 会单独测试两种缩放下反复开关面板的行为，记录文件描述符数量、内存和空闲 CPU 时间。
+冒烟测试在临时主目录下启动无头 Sway、嵌套 niri、私有 D-Bus、PipeWire 和虚拟输入设备。命令前加 `WAIKE_ONLY_SETTINGS=1` 或 `WAIKE_ONLY_HARDWARE=1` 可单独验证设置或硬件。用 `WAIKE_ONLY_LOCK=1` 可单独验证多屏锁定、崩溃恢复、PAM 和 logind。测试会编译临时 PAM 模块，并在私有总线上模拟 login1。用 `WAIKE_CAPTURES=/tmp/waike-frames` 保留截图。`WAIKE_STRESS_CYCLES=100` 会单独测试两种缩放下反复开关面板的行为，记录文件描述符数量、内存和空闲 CPU 时间。
 
 修改界面时可参考[组件测试](test/src/ExampleSuite.scala)。`Scene` 通过同级节点的稳定键保留焦点和动画状态。[Session](src/shell/Session.scala) 在显示循环中处理输入和后台事件，Wayland 和 EGL 操作也应留在该循环。添加设置时，可从 `src/config/Fields.scala` 的编解码器查到 `src/shell/preferences` 中的编辑界面，再用 `test/src/SettingsSuite.scala` 验证导出和重新读取。
 

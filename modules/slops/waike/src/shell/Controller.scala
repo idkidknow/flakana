@@ -6,6 +6,7 @@ import waike.desktop.{Action, AudioDevice, Control, Desktop, SystemInfo, WifiCom
 import waike.desktop.bus.{BusAction, BusEvent, CloseReason}
 
 private[waike] enum Effect {
+  case SessionAction(power: Power)
   case Niri(action: Action)
   case Activate(id: String)
   case Change(control: Control)
@@ -259,6 +260,17 @@ private[waike] object Controller {
           case s if s.startsWith("~/") => home + s.tail
           case s => s
         }))
+      case Perform(power) =>
+        val allowed = state.popup.exists(p =>
+          p.panel == Panel.Session && p.output == output &&
+            (if (power.confirm) p.confirm.contains(power) else p.confirm.isEmpty)
+        )
+        if (
+          allowed && power.command(state.settings).nonEmpty &&
+          !(power.viaLogind(state.settings) && state.unavailable(power))
+        )
+          Update(closed, List(SessionAction(power)))
+        else Update(state)
       case Confirm(value) => change(_.copy(confirm = value))
       case ChangeWallpaper(step) =>
         val field = Fields.output(output).wallpaper

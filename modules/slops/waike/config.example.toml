@@ -97,16 +97,25 @@ favorites = [] # Desktop IDs such as ["termi.desktop", "firefox.desktop"]
 # command = ["xdg-open", "~/project"]
 # keywords = ["project", "work"]
 
+[idle]
+# Per-seat inactivity in seconds, 0 disables a timer (0..7200).
+lock_seconds = 300
+off_seconds = 600
+suspend_seconds = 0
+lock_before_sleep = true
+
 # Use one array element per argument. No shell expansion except ~ and ~/.
-# An empty array hides the action.
+# [] hides the action. ["logind"] selects the corresponding login1 power method.
+# To keep swaylock, set lock = ["swaylock"] and let Waike supply its ready fd.
 [commands]
 terminal = ["termi"]
 files = ["xdg-open", "~"]
-lock = ["swaylock"]
-suspend = ["systemctl", "suspend"]
+lock = ["waike", "--lock"]
+suspend = ["logind"]
+hibernate = ["logind"]
 logout = ["niri", "msg", "action", "quit", "--skip-confirmation"]
-reboot = ["systemctl", "reboot"]
-poweroff = ["systemctl", "poweroff"]
+reboot = ["logind"]
+poweroff = ["logind"]
 
 [notifications]
 enabled = true

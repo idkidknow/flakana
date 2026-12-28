@@ -12,7 +12,7 @@ import wayland4s.protocols.cats.client.wp.cursor_shape.v1.*
 import wayland4s.protocols.cats.client.wp.text_input.v3.*
 
 private final class Input private (
-    seat: W[WlSeat],
+    val seat: W[WlSeat],
     xkb: Keyboard,
     cursor: Option[W[WpCursorShapeManagerV1]],
     keys: Slot[W[WlKeyboard]],

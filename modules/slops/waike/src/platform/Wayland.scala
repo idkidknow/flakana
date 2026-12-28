@@ -178,12 +178,16 @@ private[waike] final class Wayland private (
     globals: Globals,
     outputs: Outputs,
     input: Option[Input],
+    idle: Idle,
     session: Session,
     pictures: WallpaperImages,
     platform: Platform,
 ) {
   private val handler =
-    globals.events.orElse(outputs.events).orElse(input.fold(Handler.empty[IO])(_.events))
+    globals.events
+      .orElse(idle.events)
+      .orElse(outputs.events)
+      .orElse(input.fold(Handler.empty[IO])(_.events))
 
   private def waitForEvents(deadline: Long): IO[Unit] = c.defaultQueue.prepareRead.use {
     case None => IO.unit
@@ -207,6 +211,7 @@ private[waike] final class Wayland private (
       _ <- c.defaultQueue.dispatchPending(handler)
       _ <- outputs.sync
       _ <- session.drain
+      _ <- idle.sync
       _ <- input.traverse_(_.tick)
       now <- IO(System.nanoTime())
       visible = outputs.monitors.toList
@@ -255,5 +260,6 @@ private[waike] object Wayland {
       platform = Platform(comp, layers, scales, overlay, device, graphics)
       outputs <- Outputs.open(g, platform, session)
       input <- g.optional(WlSeat, 7).traverse(factory => Input.open(factory, g, outputs, session))
-    } yield new Wayland(c, socket, g, outputs, input, session, pictures, platform)
+      idle <- Idle.open(g, input.map(_.seat), session)
+    } yield new Wayland(c, socket, g, outputs, input, idle, session, pictures, platform)
 }

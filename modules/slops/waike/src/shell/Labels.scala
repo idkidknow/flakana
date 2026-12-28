@@ -46,6 +46,7 @@ private[waike] final class Labels(language: Language) {
     action match {
       case Power.Lock => "锁屏"
       case Power.Suspend => "睡眠"
+      case Power.Hibernate => "休眠"
       case Power.Logout => "注销"
       case Power.Restart => "重启"
       case Power.Shutdown => "关机"

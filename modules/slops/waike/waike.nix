@@ -19,6 +19,7 @@
           plutosvg
           plutovg
           glib
+          pam
           systemdLibs
         ];
       };

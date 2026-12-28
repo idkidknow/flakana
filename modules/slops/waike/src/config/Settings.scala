@@ -129,7 +129,15 @@ final case class OsdSettings(
     percentage: Boolean = true,
 )
 
+final case class IdleSettings(
+    lockSeconds: Int = 300,
+    offSeconds: Int = 600,
+    suspendSeconds: Int = 0,
+    lockBeforeSleep: Boolean = true,
+)
+
 final case class Services(
+    idle: IdleSettings = IdleSettings(),
     notifications: Boolean = true,
     tray: Boolean = true,
     audio: Boolean = true,
@@ -167,11 +175,12 @@ final case class Shortcut(
 final case class Commands(
     terminal: List[String] = List("termi"),
     files: List[String] = List("xdg-open", "~"),
-    lock: List[String] = List("swaylock"),
-    suspend: List[String] = List("systemctl", "suspend"),
+    lock: List[String] = List("waike", "--lock"),
+    suspend: List[String] = List("logind"),
+    hibernate: List[String] = List("logind"),
     logout: List[String] = List("niri", "msg", "action", "quit", "--skip-confirmation"),
-    reboot: List[String] = List("systemctl", "reboot"),
-    poweroff: List[String] = List("systemctl", "poweroff"),
+    reboot: List[String] = List("logind"),
+    poweroff: List[String] = List("logind"),
 )
 
 final case class Settings(
@@ -202,6 +211,7 @@ private[waike] object Limits {
   val margin = 0 to 40
   val limit = 1 to 10
   val refresh = 2 to 120
+  val idleSeconds = 0 to 7200
   val focus = 1 to 180
   val trayLimit = 0 to 8
   val traySize = 14 to 24

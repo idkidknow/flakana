@@ -30,6 +30,11 @@ private[waike] object Catalog {
     "commands.files" -> Title("File manager", "文件管理器", Icons.files),
     "commands.lock" -> Title("Lock screen", "锁屏", Icons.lock),
     "commands.suspend" -> Title("Suspend", "睡眠", Icons.moon),
+    "commands.hibernate" -> Title("Hibernate", "休眠", Icons.moon),
+    "idle.lock_seconds" -> Title("Lock after", "空闲锁屏", Icons.lock),
+    "idle.off_seconds" -> Title("Turn displays off after", "空闲关屏", Icons.monitor),
+    "idle.suspend_seconds" -> Title("Suspend after", "空闲睡眠", Icons.moon),
+    "idle.lock_before_sleep" -> Title("Lock before sleep", "睡眠前锁屏", Icons.lock),
     "commands.logout" -> Title("Sign out", "注销", Icons.power),
     "commands.reboot" -> Title("Restart", "重启", Icons.reset),
     "commands.poweroff" -> Title("Shut down", "关机", Icons.power),
@@ -330,6 +335,10 @@ private[waike] object Catalog {
     case b: Boolean => if (b) words("On", "开启") else words("Off", "关闭")
     case n: Int =>
       field.key match {
+        case key if key.startsWith("idle.") =>
+          if (n == 0) words("Off", "关闭")
+          else if (n % 60 == 0) words(s"${n / 60} min", s"${n / 60} 分钟")
+          else words(s"$n s", s"$n 秒")
         case "theme.opacity" => s"$n%"
         case "osd.duration_ms" => s"$n ms"
         case "general.refresh_seconds" | "notifications.toast_seconds" => words(s"$n s", s"$n 秒")

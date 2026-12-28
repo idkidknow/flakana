@@ -1,6 +1,6 @@
 //| extends: mill.script.ScalaModule.Raw
 //| scalaVersion: 3.10.1
-//| moduleDeps: [Settings.scala, Hardware.scala, Outputs.scala, Desktop.scala]
+//| moduleDeps: [Settings.scala, Hardware.scala, Locking.scala, Outputs.scala, Desktop.scala]
 //| forkArgs: ["--enable-native-access=ALL-UNNAMED"]
 
 import integration.*
@@ -17,11 +17,16 @@ object Smoke {
         val hardware = new Hardware(session)
         val settings = new Settings(session, drag)
         if (cycles > 0) stress(session, cycles)
-        else if (enabled("WAIKE_ONLY_HARDWARE")) hardware.check()
+        else if (enabled("WAIKE_ONLY_LOCK")) {
+          new Locking(session).check()
+          new Outputs(session).idle()
+        } else if (enabled("WAIKE_ONLY_HARDWARE")) hardware.check()
         else if (enabled("WAIKE_ONLY_SETTINGS")) settings.check()
         else {
           val desktop = new Desktop(session)
           val outputs = new Outputs(session)
+          new Locking(session).check()
+          outputs.idle()
           desktop.swayShell()
           desktop.appearance()
           desktop.images()

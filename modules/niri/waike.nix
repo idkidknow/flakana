@@ -1,5 +1,13 @@
 { self, ... }:
 {
+  flake.modules.nixos.common-desktop =
+    { config, lib, ... }:
+    {
+      imports = [ self.nixosModules.waike ];
+
+      programs.waike.enable = lib.mkDefault config.flakana.niri.enable;
+    };
+
   flake.modules.homeManager.common-desktop =
     { config, lib, ... }:
     {

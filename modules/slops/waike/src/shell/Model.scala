@@ -32,6 +32,7 @@ enum Message {
   case Select(index: Int)
   case Launch(id: String)
   case Run(args: List[String])
+  case Perform(power: Power)
   case Confirm(action: Option[Power])
   case ChangeWallpaper(step: Int)
   case ChangePalette(scheme: String)
@@ -61,13 +62,24 @@ enum Message {
 enum Power(val label: String) {
   case Lock extends Power("Lock screen")
   case Suspend extends Power("Suspend")
+  case Hibernate extends Power("Hibernate")
   case Logout extends Power("Sign out")
   case Restart extends Power("Restart")
   case Shutdown extends Power("Power off")
 
+  def sleep: Boolean = this == Suspend || this == Hibernate
+  def confirm: Boolean = this == Logout || this == Restart || this == Shutdown
+  def method: String = this match {
+    case Restart => "Reboot"
+    case Shutdown => "PowerOff"
+    case _ => toString
+  }
+  def viaLogind(s: Settings): Boolean =
+    this != Lock && this != Logout && command(s) == List("logind")
   def command(s: Settings): List[String] = this match {
     case Lock => s.commands.lock
     case Suspend => s.commands.suspend
+    case Hibernate => s.commands.hibernate
     case Logout => s.commands.logout
     case Restart => s.commands.reboot
     case Shutdown => s.commands.poweroff
@@ -260,6 +272,7 @@ final case class Model(
     connected: Vector[String] = Vector.empty,
     configPath: Option[String] = None,
     statePath: Option[String] = None,
+    unavailable: Set[Power] = Set.empty,
     slides: Map[String, Slide] = Map.empty,
 ) {
   lazy val preferences: Preferences =

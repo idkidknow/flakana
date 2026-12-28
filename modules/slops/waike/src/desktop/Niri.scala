@@ -103,12 +103,14 @@ final case class Desktop(
 enum Action {
   case FocusWorkspace(id: Long)
   case FocusWindow(id: Long)
-  case Overview
+  case Overview, PowerOffMonitors, PowerOnMonitors
   case Spawn(argv: List[String])
 
   def request: Value = Obj("Action" -> (this match {
     case FocusWorkspace(id) => Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> id.toDouble)))
     case FocusWindow(id) => Obj("FocusWindow" -> Obj("id" -> id.toDouble))
+    case PowerOffMonitors => Obj("PowerOffMonitors" -> Obj())
+    case PowerOnMonitors => Obj("PowerOnMonitors" -> Obj())
     case Overview => Obj("ToggleOverview" -> Obj())
     case Spawn(argv) => Obj("Spawn" -> Obj("command" -> ujson.Arr.from(argv)))
   }))

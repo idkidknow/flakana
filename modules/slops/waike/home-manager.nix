@@ -16,7 +16,13 @@
     in
     {
       options.programs.waike = {
-        enable = lib.mkEnableOption "Waike";
+        enable = lib.mkEnableOption "Waike" // {
+          description = ''
+            Whether to enable Waike. The locker uses the system's waike PAM
+            service or, when absent, swaylock. Import `flakana.nixosModules.waike`
+            in the NixOS configuration to provide the dedicated service.
+          '';
+        };
 
         package = lib.mkPackageOption self.packages.${system} "waike" {
           pkgsText = "self.packages.${system}";

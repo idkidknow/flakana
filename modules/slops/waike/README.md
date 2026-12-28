@@ -38,6 +38,18 @@ programs.waike = {
 };
 ```
 
+The built-in locker uses Linux-PAM for the current user. If the system provides `/etc/pam.d/waike` or `/etc/pam.d/swaylock`, Home Manager needs no extra settings or locker package. The [NixOS niri module](https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/programs/wayland/niri.nix) imports [the Wayland session defaults](https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/programs/wayland/wayland-session.nix) which provide the swaylock service. Waike selects swaylock only when waike is absent. A failed authentication never switches policies. If both files are absent, Waike reports an error before requesting a lock.
+
+### NixOS
+
+For a dedicated PAM service, import [Waike's NixOS module](nixos.nix) in your **NixOS system configuration** and rebuild.
+
+```nix
+imports = [ flakana.nixosModules.waike ];
+```
+
+When imported directly, the NixOS option `programs.waike.enable` defaults to `true` and enables only the `waike` PAM service with the system's default authentication rules. This repository's `common-desktop` imports the module and defaults the option to `flakana.niri.enable`. The Home Manager option of the same name handles installation and user settings.
+
 ## Control the running shell
 
 Run these from another terminal in the same session, or bind them in niri.
@@ -61,6 +73,28 @@ Without `--output`, Waike follows niri's focused monitor, then the last bar you 
 | Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
 | Change devices | Click the device or network name in Controls. **Backspace** returns to Controls. Scanning for Wi-Fi requires an explicit refresh. |
 | Change the wallpaper | Open `waike --toggle appearance` and use the arrow keys. Wallpaper changes apply to one monitor, palette changes to all. |
+
+## Locking, idle and power
+
+Run `waike --lock` to start a standalone foreground locker, even without the shell. It uses [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1) on all outputs, including hidden bars and new monitors. `waike --lock --wait-ready` starts it in a separate process and exits successfully only after the compositor confirms the lock. Press Enter to submit each PAM response. Esc or Ctrl+U clears your input. Untouched input clears after 30 seconds.
+
+Test unlocking before enabling sleep on a new PAM stack. Reloading or quitting the shell leaves the locker running. A crashed locker leaves niri locked. [The example binding](examples/niri.kdl) lets **Super+Alt+L** start a replacement while locked. You can also run `waike --lock` as the same user from a TTY with the original `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`. The replacement still requires authentication.
+
+The defaults below are editable in **Settings → Services**. Each timeout measures seconds since the last input, from 0 to 7200. Zero disables that timer. [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) respects compositor idle inhibitors. Display-off and wake use niri IPC. Automatic suspend is off by default.
+
+```toml
+[idle]
+lock_seconds = 300
+off_seconds = 600
+suspend_seconds = 0
+lock_before_sleep = true
+```
+
+The session menu checks logind for suspend, hibernate, restart and power-off support. Sign out, restart and power off require confirmation. The default `["logind"]` selects the corresponding system D-Bus method. Custom command arrays run directly. An empty array hides an action. Automatic suspend and guarded sleep skip actions that require interactive authorization so the lock screen cannot hide a polkit prompt.
+
+With the shell running and a lock command configured, `loginctl lock-session` for this session requests a lock. Unlock always requires local authentication. With `lock_before_sleep` enabled, Waike cancels its own suspend or hibernate request if the locker has not confirmed the lock. For external sleep requests it holds a [logind delay inhibitor](https://systemd.io/INHIBITOR_LOCKS/) until confirmation, then renews it on resume. **External sleep can still proceed** when permission to delay is denied or logind's deadline expires. Waike retries a failed lock on resume.
+
+Keep `commands.lock = ["waike", "--lock"]` for the built-in locker. A foreground `["swaylock"]` also supports readiness, with Waike supplying `--ready-fd`. Other launch commands can lock manually but cannot confirm guarded sleep. If you keep an external idle daemon, avoid duplicate handlers. To delegate everything, set all three timers to 0, `lock_before_sleep = false` and `commands.lock = []`. Make sure the other daemon locks before sleep.
 
 ## Configure Waike
 
@@ -118,7 +152,7 @@ mill test/integration/smoke.scala
 
 The [Mill scripts](https://mill-build.org/mill/scalalib/script.html) run on the JVM and exercise the Scala Native executable at `out/nativeLink.dest/waike`. Set `WAIKE_BIN` to test another build and `WAIKE_EXAMPLES` to the directory containing `config.example.toml` and `examples/`.
 
-The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
+The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
 
 For a UI change, start with [the component test](test/src/ExampleSuite.scala). A `Scene` retains focus and animation state by sibling key. [Session](src/shell/Session.scala) sends input to the model and drains worker events on the display loop. Keep Wayland and EGL work on that loop. For a new setting, follow its codec in `src/config/Fields.scala` through the editor in `src/shell/preferences` and the round-trip tests in `test/src/SettingsSuite.scala`.
 

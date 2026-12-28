@@ -1,6 +1,8 @@
 {
   lib,
   runCommandLocal,
+  stdenv,
+  pam,
   makeFontsConf,
   dejavu_fonts,
   dbus,
@@ -18,16 +20,19 @@ let
     root = ./.;
     fileset = lib.fileset.unions [
       ./build.mill
+      ./test/integration/pam-fixture.c
       (lib.fileset.fileFilter (file: file.hasExt "scala") ./test/integration)
     ];
   };
 in
 runCommandLocal "waike-integration"
   {
+    buildInputs = [ pam ];
     nativeBuildInputs =
       integrationTools
       ++ tools
       ++ [
+        stdenv.cc
         mill
         jdk25_headless
         (mkMavenRepository { lockFile = ./mtf.lock.json; })

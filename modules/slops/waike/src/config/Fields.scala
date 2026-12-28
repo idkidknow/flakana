@@ -215,10 +215,11 @@ object Fields {
   val files = command("files")(_.files)((c, v) => c.copy(files = v))
   val lock = command("lock")(_.lock)((c, v) => c.copy(lock = v))
   val suspend = command("suspend")(_.suspend)((c, v) => c.copy(suspend = v))
+  val hibernate = command("hibernate")(_.hibernate)((c, v) => c.copy(hibernate = v))
   val logout = command("logout")(_.logout)((c, v) => c.copy(logout = v))
   val reboot = command("reboot")(_.reboot)((c, v) => c.copy(reboot = v))
   val poweroff = command("poweroff")(_.poweroff)((c, v) => c.copy(poweroff = v))
-  val commands = Vector(terminal, files, lock, suspend, logout, reboot, poweroff)
+  val commands = Vector(terminal, files, lock, suspend, hibernate, logout, reboot, poweroff)
 
   val remember =
     field("gui.remember", boolean)(_.gui.remember)((s, v) => s.copy(gui = s.gui.copy(remember = v)))
@@ -376,7 +377,21 @@ object Fields {
     toastLimit,
     notificationRules,
   )
-  val serviceFields = Vector(tray, audio, media, network, brightness)
+  private def idle[A](key: String, codec: Codec[A])(get: IdleSettings => A)(
+      put: (IdleSettings, A) => IdleSettings
+  ) = service("idle." + key, codec)(s => get(s.idle))((s, v) => s.copy(idle = put(s.idle, v)))
+  val idleLock = idle("lock_seconds", number(Limits.idleSeconds))(_.lockSeconds)((s, v) =>
+    s.copy(lockSeconds = v)
+  )
+  val idleOff =
+    idle("off_seconds", number(Limits.idleSeconds))(_.offSeconds)((s, v) => s.copy(offSeconds = v))
+  val idleSuspend = idle("suspend_seconds", number(Limits.idleSeconds))(_.suspendSeconds)((s, v) =>
+    s.copy(suspendSeconds = v)
+  )
+  val lockBeforeSleep =
+    idle("lock_before_sleep", boolean)(_.lockBeforeSleep)((s, v) => s.copy(lockBeforeSleep = v))
+  val serviceFields =
+    Vector(tray, audio, media, network, brightness, lockBeforeSleep, idleLock, idleOff, idleSuspend)
   val generalFields: Vector[Field[?]] = Vector(language, focus, refresh) ++ policy
   val actionFields: Vector[Field[?]] = shortcuts +: commands
   val global: Vector[Field[?]] = appearanceFields ++ Vector(favorites) ++ actionFields ++

@@ -152,6 +152,15 @@ private[preferences] final class SystemPages(form: Form) {
             toggle(Fields.media),
           ),
         ),
+        column(8)(
+          section(words("Idle and sleep", "空闲与睡眠")),
+          group(
+            toggle(Fields.lockBeforeSleep),
+            number(Fields.idleLock, Limits.idleSeconds, step = 30),
+            number(Fields.idleOff, Limits.idleSeconds, step = 30),
+            number(Fields.idleSuspend, Limits.idleSeconds, step = 30),
+          ),
+        ),
       )
     )
   }

@@ -17,8 +17,8 @@ final class Outputs(session: Session) {
   import session.*
 
   // A controllable niri event stream lets the active workspace differ from the focused one.
-  private class Feed extends AutoCloseable {
-    val socket = root / "outputs.sock"
+  private class Feed(name: String = "outputs.sock") extends AutoCloseable {
+    val socket = root / name
     private val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
     server.bind(UnixDomainSocketAddress.of(socket.toNIO))
     private val commands = new LinkedBlockingQueue[Value]
@@ -96,6 +96,20 @@ final class Outputs(session: Session) {
     }
   }
 
+  def idle(): Unit = {
+    os.write.over(settings, config + "\n[idle]\noff_seconds = 1\n")
+    try {
+      Using.Manager { use =>
+        val feed = use(new Feed("idle.sock"))
+        use(startWith(env.updated("NIRI_SOCKET", feed.socket.toString), "idle", bin))
+        feed.expect(Obj("PowerOffMonitors" -> Obj()))
+        run("wtype", "-k", "Escape")
+        feed.expect(Obj("PowerOnMonitors" -> Obj()))
+      }.get
+    } finally os.write.over(settings, config)
+    println("PASS  display power on idle and activity")
+  }
+
   def dual(): Unit = {
     layout()
     os.write.over(
@@ -109,7 +123,7 @@ end = ["notifications", "clock", "session"]""",
       ),
     )
     Using.Manager { use =>
-      val feed = use(new Feed)
+      val feed = use(new Feed())
       use(startWith(env.updated("NIRI_SOCKET", feed.socket.toString), "dual", bin))
       eventually("workspace on primary")(frame().near(27, 80, accent))
       eventually("active but unfocused workspace")(frame(secondary).near(1121, 103, lavender))

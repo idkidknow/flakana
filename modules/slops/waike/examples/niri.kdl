@@ -7,6 +7,8 @@ layer-rule {
 }
 
 binds {
+    // Also starts a replacement if the locker exits while niri is locked.
+    Super+Alt+L allow-when-locked=true allow-inhibiting=false repeat=false { spawn "waike" "--lock"; }
     Mod+D repeat=false { spawn "waike" "--toggle" "launcher"; }
     Mod+A repeat=false { spawn "waike" "--toggle" "controls"; }
     Mod+Comma repeat=false { spawn "waike" "--toggle" "settings"; }

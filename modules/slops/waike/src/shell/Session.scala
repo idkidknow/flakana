@@ -21,10 +21,11 @@ import waike.desktop.{
   NetworkInfo,
   Niri,
   PipeWire,
+  PowerManager,
   SystemInfo,
   WifiError,
 }
-import waike.desktop.bus.{BusAction, BusEvent, DesktopBus, NetworkManager}
+import waike.desktop.bus.{BusAction, BusEvent, DesktopBus, Logind, NetworkManager}
 import waike.shell.preferences.CopyFeedback
 
 // The display loop owns the model, Wayland objects and session bus. Workers publish events.
@@ -32,6 +33,7 @@ private[waike] final class Session private (
     initial: Model,
     path: Path,
     bus: Option[DesktopBus],
+    power: PowerManager,
     supervisor: Supervisor[IO],
     worker: ExecutionContext,
     mailbox: Session.Mailbox,
@@ -151,17 +153,22 @@ private[waike] final class Session private (
             failure(state.labels("Could not update desktop services", "更新桌面服务失败"), e)
           ) *>
           IO { state = state.copy(notificationServer = bus.exists(_.notifications)) }
-    refreshApps.offer(theme).whenA(reloadIcons) *> update *> (services.set(after) *> IO {
-      observed = observed.enabled(after)
-    })
-      .whenA(before != after) *>
+    power.configure(state.settings).whenA(previous.settings != state.settings) *>
+      refreshApps.offer(theme).whenA(reloadIcons) *> update *> (services.set(after) *> IO {
+        observed = observed.enabled(after)
+      })
+        .whenA(before != after) *>
       flush.whenA(leaving || (previous.settings.gui.remember && !state.settings.gui.remember))
   }
 
   private def applyUpdate(result: Update, select: Selection = unavailable): IO[Unit] = {
     val previous = state
     state = result.model
-    applyPreferences(previous) *> result.effects.traverse_ {
+    val menu = state.popup.exists(_.panel == Panel.Session) && !previous.popup.exists(
+      _.panel == Panel.Session
+    )
+    applyPreferences(previous) *> capabilities.whenA(menu) *> result.effects.traverse_ {
+      case Effect.SessionAction(p) => run(state.labels.power(p), power.perform(p))
       case Effect.Niri(action) => run("niri action failed", Niri.send(action))
       case Effect.Activate(id) => run("Unable to open application", Applications.launch(id))
       case Effect.RetrySave =>
@@ -195,6 +202,26 @@ private[waike] final class Session private (
       case Effect.Send(action) =>
         bus.traverse_(_.send(action)).handleErrorWith(failure("D-Bus action failed", _))
     }
+  }
+
+  private def capabilities =
+    run(
+      "Power",
+      Logind
+        .unavailable(state.settings.services.idle.lockBeforeSleep)
+        .flatMap(u => mailbox.publish(Event.Capabilities(u))),
+    )
+
+  def idle(action: waike.platform.IdleAction, valid: IO[Boolean]): IO[Unit] = {
+    import waike.platform.IdleAction
+    import waike.desktop.Action
+    val effect = action match {
+      case IdleAction.Lock => power.perform(Power.Lock, false)
+      case IdleAction.Off => Niri.send(Action.PowerOffMonitors)
+      case IdleAction.On => Niri.send(Action.PowerOnMonitors)
+      case IdleAction.Suspend => power.perform(Power.Suspend, false, valid)
+    }
+    run(state.labels("Idle action", "空闲操作"), valid.ifM(effect, IO.unit))
   }
 
   def dispatch(
@@ -305,6 +332,7 @@ private[waike] final class Session private (
               )
             }
         }
+      case Event.Capabilities(unavailable) => IO { state = state.copy(unavailable = unavailable) }
       case Event.Failed(title, error) => failure(title, error)
       case Event.Time(clock) => IO { state = state.copy(clock = clock) }
       case Event.Sample(machine) =>
@@ -382,6 +410,7 @@ private[waike] object Session {
 
   private enum Event {
     case Directory(token: Long, result: Option[waike.config.FolderListing])
+    case Capabilities(unavailable: Set[Power])
     case Time(clock: LocalClock)
     case Windows(desktop: Desktop)
     case Sample(machine: Machine)
@@ -479,6 +508,7 @@ private[waike] object Session {
       path: Path,
       bus: Option[DesktopBus],
       worker: ExecutionContext,
+      power: PowerManager,
   ): Resource[IO, Session] =
     for {
       supervisor <- Supervisor[IO]
@@ -493,6 +523,7 @@ private[waike] object Session {
         initial,
         path,
         bus,
+        power,
         supervisor,
         worker,
         mailbox,
@@ -505,6 +536,7 @@ private[waike] object Session {
       tasks = List(
         Niri.events.evalMap(d => mailbox.publish(Event.Windows(d))).compile.drain,
         clock(mailbox),
+        power.failure.flatMap(e => mailbox.publish(Event.Failed("Lock", e))).foreverM,
         applications(settings, mailbox, refresh),
         services.discrete
           .changesBy(s => (s.refresh, s.brightness))

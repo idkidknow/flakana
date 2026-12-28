@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import java.nio.file.Path
 import scala.concurrent.ExecutionContext
 import waike.config.{PreferenceStore, Settings}
-import waike.desktop.{LocalClock, SystemInfo}
+import waike.desktop.{LocalClock, PowerManager, SystemInfo}
 import waike.desktop.bus.DesktopBus
 import waike.graphics.Size
 import waike.platform.Wayland
@@ -17,13 +17,19 @@ object Main extends IOApp {
   private def start(path: Path, initial: Settings, worker: ExecutionContext): IO[Unit] = {
     // Preserve the D-Bus connection (including live notification IDs) when
     // replacing the graphics and polling resources after a config change.
-    DesktopBus.open.use { bus =>
+    val services = for {
+      prefs <- cats.effect.Resource.eval(PreferenceStore.load(path, initial))
+      bus <- DesktopBus.open
+      power <- PowerManager.open(path, prefs.settings, worker)
+    } yield (prefs, bus, power)
+    services.use { (prefs, bus, power) =>
       def serve(model: Model): IO[Unit] = {
         val options = model.settings.services
         val display = for {
+          _ <- power.configure(model.settings)
           _ <- bus.traverse_(_.configure(options))
           live = model.copy(notificationServer = bus.exists(_.notifications))
-          next <- Session.open(live, path, bus, worker).use { session =>
+          next <- Session.open(live, path, bus, worker, power).use { session =>
             Wayland.open(session, worker).use(_.run).map { _ =>
               val state = session.model
               val prefs = session.reloaded.getOrElse(state.preferences)
@@ -41,7 +47,6 @@ object Main extends IOApp {
         display.flatMap(serve)
       }
       for {
-        prefs <- PreferenceStore.load(path, initial)
         clock <- LocalClock.read
         _ <- serve(
           Model(
@@ -61,6 +66,18 @@ object Main extends IOApp {
     case Operation.Help => IO.println(Cli.help)
     case Operation.Version => IO.println("waike 0.1.0")
     case Operation.Command(name) => DesktopBus.command(name, cli.output.getOrElse(""))
+    case Operation.Lock(waitReady, notify) =>
+      if (waitReady) waike.desktop.Launcher.lock(cli.config).void
+      else
+        Settings
+          .load(cli.config, optional = cli.config == Settings.defaultPath)
+          .flatMap(PreferenceStore.load(cli.config, _))
+          .map(_.settings)
+          .handleErrorWith(e =>
+            IO(System.err.println(s"waike: using default lock theme (${e.getMessage})"))
+              .as(Settings())
+          )
+          .flatMap(settings => waike.platform.Locker.run(settings, notify).evalOn(MainThread))
     case Operation.Check =>
       Settings.load(cli.config, optional = false).flatMap(_ => IO.println(s"OK  ${cli.config}"))
     case Operation.Preview(file) =>
@@ -86,10 +103,13 @@ object Main extends IOApp {
   }
 
   def run(args: List[String]): IO[ExitCode] =
-    IO(Cli.parse(args)).flatMap(execute).as(ExitCode.Success).handleErrorWith { e =>
-      IO {
-        System.err.println(s"waike: ${Option(e.getMessage).getOrElse(e.toString)}")
-        if (sys.env.contains("WAIKE_DEBUG")) e.printStackTrace()
-      }.as(ExitCode.Error)
-    }
+    if (args == List("--pam-helper"))
+      IO.blocking(ExitCode(waike.platform.PamHelper.run()))
+    else
+      IO(Cli.parse(args)).flatMap(execute).as(ExitCode.Success).handleErrorWith { e =>
+        IO {
+          System.err.println(s"waike: ${Option(e.getMessage).getOrElse(e.toString)}")
+          if (sys.env.contains("WAIKE_DEBUG")) e.printStackTrace()
+        }.as(ExitCode.Error)
+      }
 }
