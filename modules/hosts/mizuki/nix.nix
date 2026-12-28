@@ -17,9 +17,15 @@
         cernet.enable = true;
       };
 
-      nix.settings.trusted-users = [
-        "root"
-        "idkana"
-      ];
+      nix.settings = {
+        max-jobs = 2;
+        cores = 3;
+        max-substitution-jobs = 4;
+
+        trusted-users = [
+          "root"
+          "idkana"
+        ];
+      };
     };
 }
