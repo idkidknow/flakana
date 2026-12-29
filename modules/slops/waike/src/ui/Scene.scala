@@ -52,6 +52,7 @@ final class Scene[A](
     refreshHover()
     dirty = true
   }
+  def composing: Boolean = preedit.nonEmpty
   def editing: Boolean = focus.exists(_.events.editor.nonEmpty)
   def compose(text: String): Unit = compose(Preedit.atEnd(text))
 

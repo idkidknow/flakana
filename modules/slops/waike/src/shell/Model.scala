@@ -30,6 +30,7 @@ enum Message {
   case FindWindows(app: String)
   case Query(text: String)
   case Select(index: Int)
+  case ToggleWindows(group: String)
   case Launch(id: String)
   case Run(args: List[String])
   case Perform(power: Power)
@@ -86,15 +87,6 @@ enum Power(val label: String) {
   }
 }
 
-final case class Result(
-    id: String,
-    name: String,
-    detail: String,
-    icon: Option[String],
-    action: Message,
-    symbol: String = "",
-)
-
 final case class Popup(
     output: String,
     panel: Panel,
@@ -110,52 +102,16 @@ final case class Popup(
     noticeMenu: Option[Int] = None,
     editor: Option[Editor] = None,
     wifi: WifiPicker = WifiPicker(),
+    focus: Option[WindowFocus] = None,
+    openGroup: Option[String] = None,
 ) {
   def searchable: Boolean = panel == Panel.Home || panel == Panel.Launcher || panel == Panel.Windows
   def toggledBy(entry: Panel): Boolean =
     panel == entry || (entry == Panel.Home && panel.inHub) ||
       (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Appearance))
 
-  def results(state: Model): Vector[Result] = panel match {
-    case Panel.Launcher =>
-      val onlyCommands = query.startsWith(">") && state.shortcuts.nonEmpty
-      val choices = if (onlyCommands) state.shortcuts else state.launcher
-      Applications.filter(choices, if (onlyCommands) query.tail else query).map { a =>
-        val detail = if (a.generic.nonEmpty && a.generic != a.name) a.generic else a.command
-        val action = a.shortcut.fold[Message](Message.Launch(a.id))(s => Message.Run(s.command))
-        val symbol = a.shortcut
-          .fold(a.id.stripSuffix(".desktop"))(s => if (s.icon.nonEmpty) s.icon else a.command)
-        Result(a.id, a.name, detail, a.icon, action, symbol)
-      }
-    case Panel.Windows =>
-      val search = query.trim.toLowerCase(Locale.ROOT)
-      state.desktop.windows
-        .filter { w =>
-          (w.title + " " + w.app).toLowerCase(Locale.ROOT).contains(search)
-        }
-        .sortBy { w =>
-          val space = state.desktop.workspace(w)
-          (
-            if (w.focused) 0 else if (space.exists(_.output == output)) 1 else 2,
-            space.fold(0)(_.index),
-          )
-        }
-        .map { w =>
-          val space = state.desktop.workspace(w)
-          val detail =
-            space.fold(w.app)(s => s"${w.app}  ·  ${state.labels.workspace(s)}  ·  ${s.output}")
-          val icon = state.appIcon(w.app)
-          Result(
-            w.id.toString,
-            if (w.title.nonEmpty) w.title else w.app,
-            detail,
-            icon,
-            Message.Window(w.id),
-            w.app,
-          )
-        }
-    case _ => Vector.empty
-  }
+  def homeCards: Boolean = panel == Panel.Home && query.isBlank
+  def results(state: Model): Vector[Result] = Search.results(state, this)
 }
 
 final case class Timer(remaining: Int, until: Option[Long] = None) {
@@ -329,18 +285,38 @@ final case class Model(
       pins ++ shortcuts ++ remaining
     }
   }
-  def appFor(app: String): Option[Application] = apps.find(_.matchesWindow(app))
+  // A shared executable (e.g. electron) is not enough to choose a desktop entry.
+  def appFor(app: String): Option[Application] = {
+    var best = 0
+    var result = Option.empty[Application]
+    apps.foreach { a =>
+      val rank = a.windowRank(app)
+      if (rank > best) {
+        best = rank
+        result = Some(a)
+      } else if (rank == best && rank > 0) result = None
+    }
+    result
+  }
   def appIcon(app: String): Option[String] = appFor(app).flatMap(_.icon)
 
   // The list may reorder between selection and Enter.
   private[waike] def withResults(nextApps: Vector[Application], nextDesktop: Desktop): Model = {
     val next = copy(apps = nextApps, desktop = nextDesktop)
-    popup.filter(_.searchable).fold(next) { p =>
-      val selected = p.results(this).lift(p.selected)
-      val results = p.results(next)
-      val index = selected.fold(-1)(old => results.indexWhere(_.id == old.id))
-      val cursor = if (index >= 0) index else p.selected.min(results.size - 1).max(0)
-      next.copy(popup = Some(p.copy(selected = cursor)))
+    popup.filter(_.panel.inHub).fold(next) { before =>
+      val p =
+        if (nextDesktop.windows eq desktop.windows) before
+        else before.copy(focus = before.focus.map(_.observe(nextDesktop)))
+      if (!p.searchable || p.homeCards || (p.panel == Panel.Launcher && nextApps == apps))
+        next.copy(popup = Some(p))
+      else {
+        val selected = before.results(this).lift(before.selected)
+        val results = p.results(next)
+        // Losing a window must never turn Enter into a launch or a switch to a neighbor.
+        val cursor = selected.fold(p.selected)(old => results.indexWhere(_.key == old.key))
+        val group = p.openGroup.filter(id => results.exists(r => r.id == id && r.expandable))
+        next.copy(popup = Some(p.copy(selected = cursor, openGroup = group)))
+      }
     }
   }
 

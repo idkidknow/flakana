@@ -51,6 +51,24 @@ class DesktopSuite extends FunSuite {
     assert(closed.occupied(10))
   }
 
+  test("focus timestamps survive title changes and update with nanosecond precision") {
+    val snapshot = initial.update(ujson.read("""{"WindowsChanged":{"windows":[
+      {"id":7,"focus_timestamp":{"secs":12,"nanos":913}},
+      {"id":8,"focus_timestamp":null}]}}"""))
+    assertEquals(snapshot.windows.map(_.lastFocus), Vector(12000000913L, 0L))
+    val title = snapshot.update(
+      ujson.read(
+        """{"WindowOpenedOrChanged":{"window":{"id":7,"title":"Notes"}}}"""
+      )
+    )
+    val changed = title.update(
+      ujson.read(
+        """{"WindowFocusTimestampChanged":{"id":8,"focus_timestamp":{"secs":12,"nanos":914}}}"""
+      )
+    )
+    assertEquals(changed.windows.map(_.lastFocus), Vector(12000000913L, 12000000914L))
+  }
+
   test("niri commands encode stable IDs and literal argument vectors") {
     assertEquals(
       Action.FocusWorkspace(17L).request,

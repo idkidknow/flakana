@@ -371,14 +371,14 @@ class ControllerSuite extends FunSuite {
     assertEquals(Dock.items(state, other)(1).windows.map(_.id), Vector(102L))
   }
 
-  test("an application refresh follows the selected desktop ID and clamps a vanished row") {
+  test("an application refresh follows the selected desktop ID and clears a vanished selection") {
     val popup = Popup(output, Panel.Launcher, selected = initial.apps.size - 1)
     val a = initial.copy(popup = Some(popup))
     val b = a.withResults(initial.apps.reverse, initial.desktop)
     assertEquals(b.popup.map(_.selected), Some(0))
     val c = a.withResults(initial.apps.take(2), initial.desktop)
-    assertEquals(c.popup.map(_.selected), Some(1))
-    assertEquals(c.withResults(Vector.empty, initial.desktop).popup.map(_.selected), Some(0))
+    assertEquals(c.popup.map(_.selected), Some(-1))
+    assertEquals(c.withResults(Vector.empty, initial.desktop).popup.map(_.selected), Some(-1))
   }
 
   test("shortcuts rank after favorites and never run arbitrary search text") {
@@ -534,11 +534,11 @@ class ControllerSuite extends FunSuite {
     assertEquals(restored.theme, initial.theme)
   }
 
-  test("hub tabs change in place and typing at the logo enters app search") {
+  test("hub tabs change in place and typing at the logo keeps Home active") {
     val hub = act(initial, toggle(Panel.Home)).model
-    val launcher = act(hub, Message.Query("term")).model
-    assertEquals(launcher.popup.map(p => (p.panel, p.query)), Some((Panel.Launcher, "term")))
-    val windows = act(launcher, Message.Show(Panel.Windows)).model
+    val search = act(hub, Message.Query("term")).model
+    assertEquals(search.popup.map(p => (p.panel, p.query)), Some((Panel.Home, "term")))
+    val windows = act(search, Message.Show(Panel.Windows)).model
     assertEquals(windows.popup.map(_.query), Some("term"))
     val tools = act(windows, Message.Show(Panel.Tools)).model
     assertEquals(tools.popup.map(_.query), Some(""))

@@ -45,18 +45,21 @@ private[waike] final class PanelView(
   private[panels] val available = (screen.h - 2 * limit).max(1)
   private val settingsHeight = available.min(724)
   private[panels] val results = popup.results(state)
-  def selectedKey: Option[String] = results.lift(popup.selected).map(r => "result-" + r.id)
+  def selectedKey: Option[String] = results.lift(popup.selected).map(_.key)
 
   private[panels] val stackSearch = width - pad * 2 < 310
-  private val searchChrome = if (stackSearch) 199f else 155f
+  private val searchChrome =
+    (if (stackSearch && popup.panel != Panel.Home) 199f else 155f) +
+      (if (popup.selected < 0) 24f else 0f)
   private val listRows = ((available - searchChrome) / PanelView.resultStride).toInt.max(1).min(7)
   private val searchHeight = searchChrome + PanelView.resultStride * listRows
 
   def frame(preferred: Size, anchor: Float): Rect = {
     val rail = Chrome.rail(screen, bar)
     val target = popup.panel match {
-      case Panel.Home | Panel.Tools => preferred.h.min(605f)
-      case Panel.Launcher | Panel.Windows =>
+      case Panel.Home if popup.homeCards => preferred.h.min(605f)
+      case Panel.Tools => preferred.h.min(605f)
+      case Panel.Home | Panel.Launcher | Panel.Windows =>
         searchHeight.min(if (results.isEmpty) 349f else preferred.h)
       case Panel.Settings => settingsHeight
       case Panel.Calendar => 546f

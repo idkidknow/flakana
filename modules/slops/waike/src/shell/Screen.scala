@@ -56,6 +56,55 @@ private[waike] final class Screen(
     )
   }
 
+  /** Editing keeps the caret in the query. Tab can also focus a row or its disclosure button. */
+  def searchKey(state: Model, popup: Popup, key: Key): Option[Message] = {
+    import Message.*
+    lazy val rows = popup.results(state)
+    def target =
+      if (sheet.editing) rows.lift(popup.selected)
+      else sheet.focused.flatMap(id => rows.find(r => r.key == id || r.disclosure == id))
+    def activate(row: Result, action: Option[Message]): Option[Message] = {
+      val visible = for {
+        area <- sheet.bounds("results")
+        item <- sheet.bounds(row.key)
+      } yield item.y >= area.y - .5f && item.bottom <= area.bottom + .5f
+      if (visible.contains(true)) action
+      else {
+        sheet.reveal(row.key)
+        None
+      }
+    }
+    key match {
+      case Key.Enter | Key.ShiftEnter | Key.Escape | Key.Up | Key.Down if sheet.composing => None
+      case Key.Escape => Some(popup.openGroup.fold[Message](Close)(ToggleWindows.apply))
+      case Key.AltUp => popup.openGroup.map(ToggleWindows.apply)
+      case Key.AltDown =>
+        target
+          .filter(r => r.expandable && !popup.openGroup.contains(r.id))
+          .map(r => ToggleWindows(r.id))
+      case Key.Find =>
+        sheet.requestFocus("query")
+        sheet.key(Key.SelectAll)
+      case Key.Enter if sheet.editing && popup.homeCards => Some(Show(Panel.Launcher))
+      case Key.Enter | Key.ShiftEnter =>
+        target match {
+          case Some(r) if key == Key.ShiftEnter => activate(r, r.launch)
+          case Some(r) if sheet.focused.contains(r.disclosure) =>
+            activate(r, Some(ToggleWindows(r.id)))
+          case Some(r) => activate(r, Some(r.action))
+          case None if !sheet.editing && key == Key.Enter => sheet.key(key)
+          case None => None
+        }
+      case Key.PageUp | Key.PageDown if sheet.editing =>
+        val direction = if (key == Key.PageDown) 1 else -1
+        val page = sheet.bounds("results").fold(1)(r => (r.h / PanelView.resultStride).round.max(1))
+        Some(Select((popup.selected + page * direction).min(rows.size - 1).max(0)))
+      case Key.Up if sheet.editing => Some(Select(popup.selected.max(0) - 1))
+      case Key.Down if sheet.editing => Some(Select(popup.selected + 1))
+      case _ => sheet.key(key)
+    }
+  }
+
   def panelBounds: Rect = frame
   def railBounds: Rect = if (bar.enabled) Chrome.rail(railSize, bar) else Rect(0, 0, 0, 0)
   def toastDirty(now: Long): Boolean = {
@@ -221,8 +270,12 @@ private[waike] final class Screen(
         )
           popup.noticeMenu.foreach(id => sheet.reveal("notice-menu-" + id))
         else if (popup.searchable) {
-          if (last.forall(_.panel != popup.panel) || last.exists(_.query != popup.query))
-            sheet.requestFocus("query")
+          if (
+            last.forall(p =>
+              p.panel != popup.panel || p.query != popup.query || p.openGroup != popup.openGroup ||
+                (p.selected >= 0 && popup.selected < 0)
+            )
+          ) sheet.requestFocus("query")
           if (changed) panel.selectedKey.foreach(sheet.reveal)
         } else if (popup.confirm.nonEmpty && last.flatMap(_.confirm) != popup.confirm)
           sheet.requestFocus("cancel", showRing = true)

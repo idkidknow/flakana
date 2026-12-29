@@ -74,6 +74,14 @@ Without `--output`, Waike follows niri's focused monitor, then the last bar you 
 | Change devices | Click the device or network name in Controls. **Backspace** returns to Controls. Scanning for Wi-Fi requires an explicit refresh. |
 | Change the wallpaper | Open `waike --toggle appearance` and use the arrow keys. Wallpaper changes apply to one monitor, palette changes to all. |
 
+### Searching in Home
+
+Type `firefox` to see one row for the app. Its subtitle shows which window **Enter** will focus. Type `github` or `firefox github` to pick a matching window directly. You can also add a workspace name, number or monitor name, as in `firefox DP-1`.
+
+- For equally good matches, Home prefers windows other than the current one, then the local monitor, then the most recently used window. **Enter** closes the panel if only the current window matches. If the app has no windows, **Enter** launches it.
+- Click the window count or press **Alt+↓** to expand a group. Use **↑** and **↓** to choose a window. **Alt+↑** or **Esc** collapses the group and returns to the app row with the query intact.
+- **Shift+Enter** or a middle click requests a new instance of an identified app. **Apps** always launches, and **Windows** lists individual windows. **Ctrl+F** returns to the search field on the current tab.
+
 ## Locking, idle and power
 
 Run `waike --lock` to start a standalone foreground locker, even without the shell. It uses [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1) on all outputs, including hidden bars and new monitors. `waike --lock --wait-ready` starts it in a separate process and exits successfully only after the compositor confirms the lock. Press Enter to submit each PAM response. Esc or Ctrl+U clears your input. Untouched input clears after 30 seconds.

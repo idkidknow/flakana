@@ -102,6 +102,7 @@ private[waike] object Controller {
     val popup = Popup(
       output,
       panel,
+      focus = Option.when(panel.inHub)(WindowFocus.capture(state.desktop)),
       editor = Option.when(panel == Panel.Settings)(Editor.start(state.preferences, output)),
     )
     Update(
@@ -215,8 +216,8 @@ private[waike] object Controller {
       case Show(panel)
           if panel.inHub && state.popup.exists(p => p.output == output && p.panel.inHub) =>
         change { p =>
-          val query = if (panel == Panel.Launcher || panel == Panel.Windows) p.query else ""
-          p.copy(panel = panel, query = query, selected = 0)
+          val query = if (panel == Panel.Tools) "" else p.query
+          p.copy(panel = panel, query = query, selected = 0, openGroup = None)
         }
       case Toggle(panel) if state.popup.exists(p => p.output == output && p.toggledBy(panel)) =>
         Update(closed)
@@ -224,6 +225,8 @@ private[waike] object Controller {
       case Toggle(panel) => open(state, output, panel)
       case Overview => act(Action.Overview)
       case Workspace(id) => act(Action.FocusWorkspace(id))
+      case Window(id) if state.popup.exists(_.focus.exists(_.current.contains(id))) =>
+        Update(closed)
       case Window(id) => act(Action.FocusWindow(id))
       case StepWorkspace(delta) =>
         val spaces = state.workspaces(output)
@@ -235,16 +238,29 @@ private[waike] object Controller {
       case FindWindows(app) =>
         Update(
           state.copy(
-            popup = Some(Popup(output, Panel.Windows, query = app)),
+            popup = Some(
+              Popup(
+                output,
+                Panel.Windows,
+                query = app,
+                focus = Some(WindowFocus.capture(state.desktop)),
+              )
+            ),
             indicator = None,
           )
         )
       case Query(s) =>
         change { p =>
-          val panel =
-            if ((p.panel == Panel.Home || p.panel == Panel.Tools) && s.nonEmpty) Panel.Launcher
-            else p.panel
-          p.copy(panel = panel, query = s, selected = 0)
+          val panel = if (p.panel == Panel.Tools && s.nonEmpty) Panel.Launcher else p.panel
+          p.copy(panel = panel, query = s, selected = 0, openGroup = None)
+        }
+      case ToggleWindows(group) =>
+        change { p =>
+          val folded = p.copy(openGroup = None)
+          val i = folded.results(state).indexWhere(r => r.id == group && r.expandable)
+          if (i < 0) p
+          else if (p.openGroup.contains(group)) folded.copy(selected = i)
+          else p.copy(openGroup = Some(group), selected = i + 1)
         }
       case Select(i) =>
         change { p =>

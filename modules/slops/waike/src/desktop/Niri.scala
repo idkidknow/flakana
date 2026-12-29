@@ -29,6 +29,7 @@ final case class Window(
     workspace: Option[Long],
     focused: Boolean,
     urgent: Boolean,
+    lastFocus: Long = 0L,
 )
 
 final case class Desktop(
@@ -80,8 +81,12 @@ final case class Desktop(
       case Some(("WindowsChanged", data)) =>
         copy(windows = data("windows").arr.iterator.map(window).toVector)
       case Some(("WindowOpenedOrChanged", data)) =>
-        val next = window(data("window"))
-        val idx = windows.indexWhere(_.id == next.id)
+        val record = data("window")
+        val incoming = window(record)
+        val idx = windows.indexWhere(_.id == incoming.id)
+        val next =
+          if (idx < 0 || record.obj.contains("focus_timestamp")) incoming
+          else incoming.copy(lastFocus = windows(idx).lastFocus)
         val others = if (next.focused) windows.map(_.copy(focused = false)) else windows
         copy(windows = if (idx < 0) others :+ next else others.updated(idx, next))
       case Some(("WindowClosed", data)) =>
@@ -89,6 +94,9 @@ final case class Desktop(
       case Some(("WindowFocusChanged", data)) =>
         val id = number(data, "id")
         copy(windows = windows.map(w => w.copy(focused = id.contains(w.id))))
+      case Some(("WindowFocusTimestampChanged", data)) =>
+        val id = data("id").num.toLong
+        copy(windows = windows.map(w => if (w.id == id) w.copy(lastFocus = focusTime(data)) else w))
       case Some(("WindowUrgencyChanged", data)) =>
         val id = data("id").num.toLong
         copy(windows =
@@ -124,6 +132,11 @@ object Niri {
   private def flag(data: Value, field: String): Boolean =
     data.obj.get(field).exists(_.boolOpt.contains(true))
 
+  private[desktop] def focusTime(data: Value): Long =
+    data.obj.get("focus_timestamp").filter(_.objOpt.isDefined).fold(0L) { time =>
+      number(time, "secs").getOrElse(0L) * 1000000000L + number(time, "nanos").getOrElse(0L)
+    }
+
   private[desktop] def space(d: Value) = Workspace(
     d("id").num.toLong,
     d("idx").num.toInt,
@@ -141,6 +154,7 @@ object Niri {
     number(d, "workspace_id"),
     flag(d, "is_focused"),
     flag(d, "is_urgent"),
+    focusTime(d),
   )
 
   private def messages(path: String, request: Value): Stream[IO, Value] =

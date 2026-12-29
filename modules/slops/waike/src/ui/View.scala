@@ -7,6 +7,7 @@ enum Key {
   case Enter, Escape, SwitchTab, Left, Right, Up, Down, Home, End, Backspace, Delete, Clear,
     DeleteWord
   case SelectAll, Copy, Cut, Paste, PageUp, PageDown, Preferences, Find, Undo, Redo
+  case ShiftEnter, AltUp, AltDown
   case Move(to: Motion, extend: Boolean)
   case Text(value: String)
   case DeleteAround(beforeBytes: Int, afterBytes: Int)

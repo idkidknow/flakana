@@ -213,7 +213,7 @@ private final class HubPanel(ctx: PanelView) {
 
   def view: View[Message] = {
     val page = popup.panel match {
-      case Panel.Home => home
+      case Panel.Home if popup.homeCards => home
       case Panel.Tools => tools
       case _ => search.launcher
     }

@@ -5,7 +5,6 @@ import cats.effect.std.NonEmptyHotswap
 import cats.syntax.all.*
 import waike.config.{Background, Bar, Side, Transitions}
 import waike.graphics.*
-import waike.shell.panels.PanelView
 import waike.shell.preferences.SettingsPanel
 import waike.shell.*
 import waike.ui.{Key, PointerButton}
@@ -119,12 +118,12 @@ private final class Monitor(
   def key(key: Key): IO[Unit] = keyEvent(key, Session.unavailable)
 
   def keyEvent(
-      key: Key,
+      input: Key,
       select: Session.Selection,
       activate: Session.Activation = Session.noToken,
   ): IO[Unit] = IO.defer {
     active.traverse_ { popup =>
-      val editing = popup.searchable && screen.sheet.editing
+      val key = if (input == Key.ShiftEnter && !popup.searchable) Key.Enter else input
       val action = key match {
         case Key.Escape if screen.sheet.reordering => screen.sheet.key(Key.Escape)
         case _ if popup.panel == Panel.Settings =>
@@ -151,6 +150,8 @@ private final class Monitor(
               case Key.Backspace if !screen.sheet.editing => Some(Message.Show(Panel.Controls))
               case _ => screen.sheet.key(key)
             })
+        case Key.SwitchTab if popup.panel.inHub => Some(Message.Show(popup.panel.nextTab))
+        case _ if popup.searchable => screen.searchKey(session.model, popup, key)
         case Key.Escape if popup.confirm.isDefined => Some(Message.Confirm(None))
         case Key.Escape => Some(Message.Close)
         case Key.Backspace if popup.panel == Panel.Audio || popup.panel == Panel.Appearance =>
@@ -159,22 +160,8 @@ private final class Monitor(
             if popup.panel == Panel.Appearance &&
               screen.sheet.focused.forall(k => k == "wallpaper-prev" || k == "wallpaper-next") =>
           Some(Message.ChangeWallpaper(if (key == Key.Left) -1 else 1))
-        case Key.SwitchTab if popup.panel.inHub => Some(Message.Show(popup.panel.nextTab))
-        case Key.Find if popup.panel == Panel.Launcher =>
-          screen.sheet.requestFocus("query")
-          screen.sheet.key(Key.SelectAll)
-        case Key.Find if popup.panel.inHub => Some(Message.Show(Panel.Launcher))
+        case Key.Find if popup.panel == Panel.Tools => Some(Message.Show(Panel.Launcher))
         case Key.Text(text) if popup.panel == Panel.Tools => Some(Message.Query(text))
-        case Key.Enter if editing && popup.panel == Panel.Home => Some(Message.Show(Panel.Launcher))
-        case Key.PageUp | Key.PageDown if editing =>
-          val direction = if (key == Key.PageDown) 1 else -1
-          val page =
-            screen.sheet.bounds("results").fold(1)(r => (r.h / PanelView.resultStride).round.max(1))
-          val last = popup.results(session.model).size - 1
-          Some(Message.Select((popup.selected + page * direction).min(last).max(0)))
-        case Key.Up if editing => Some(Message.Select(popup.selected - 1))
-        case Key.Down if editing => Some(Message.Select(popup.selected + 1))
-        case Key.Enter if editing => popup.results(session.model).lift(popup.selected).map(_.action)
         case _ => screen.sheet.key(key)
       }
       emit(action, select, activate)

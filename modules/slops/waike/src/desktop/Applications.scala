@@ -19,6 +19,8 @@ final case class Application(
 ) {
   private[waike] val title = name.toLowerCase(Locale.ROOT)
   private val program = command.toLowerCase(Locale.ROOT)
+  private val desktop = id.toLowerCase(Locale.ROOT).stripSuffix(".desktop")
+  private val windowClass = startupClass.toLowerCase(Locale.ROOT)
   private val detail = {
     val desktopId = id.stripSuffix(".desktop")
     if (generic.isEmpty && startupClass.isEmpty && keywords.isEmpty && desktopId == name) title
@@ -42,11 +44,48 @@ final case class Application(
     out.toString
   }
 
-  def matchesWindow(app: String): Boolean =
-    app.nonEmpty && (id.stripSuffix(".desktop").equalsIgnoreCase(app) ||
-      command.equalsIgnoreCase(app) || startupClass.equalsIgnoreCase(app))
+  private[waike] def windowRank(app: String): Int =
+    if (app.isEmpty) 0
+    else if (desktop.equalsIgnoreCase(app) || id.equalsIgnoreCase(app)) 3
+    else if (startupClass.equalsIgnoreCase(app)) 2
+    else if (command.equalsIgnoreCase(app)) 1
+    else 0
 
-  private def fuzzy(word: String, text: String): Int = {
+  def matchesWindow(app: String): Boolean = windowRank(app) > 0
+
+  // A name fragment or an exact class / desktop ID can explain a query on its own.
+  // Treat partial IDs like "github" in "io.github.…" as metadata.
+  private[waike] def identityScore(word: String): Int =
+    if (title == word) 160
+    else if (title.startsWith(word)) 120
+    else if (
+      program == word || initials == word || desktop == word || windowClass == word ||
+      id.equalsIgnoreCase(word)
+    ) 110
+    else if (title.contains(word)) 85
+    else if (program.contains(word)) 65
+    else -1
+
+  private def matchWord(word: String): Int = {
+    val identity = identityScore(word)
+    if (identity >= 0) identity
+    else if (detail.contains(word)) 40
+    else if (word.length >= 2)
+      Applications.fuzzy(word, title).max(Applications.fuzzy(word, program))
+    else -1
+  }
+
+  def score(words: List[String]): Int = words.foldLeft(0) { (result, word) =>
+    if (result < 0) result
+    else {
+      val weight = matchWord(word)
+      if (weight < 0) -1 else result + weight
+    }
+  }
+}
+
+object Applications {
+  private[waike] def fuzzy(word: String, text: String): Int = {
     var start = 0
     var first = -1
     var i = 0
@@ -59,27 +98,6 @@ final case class Application(
     }
     (24 - first - (start - first - word.length) * 2).max(1)
   }
-
-  private def matchWord(word: String): Int =
-    if (title == word) 160
-    else if (title.startsWith(word)) 120
-    else if (program == word || initials == word) 110
-    else if (title.contains(word)) 85
-    else if (program.contains(word)) 65
-    else if (detail.contains(word)) 40
-    else if (word.length >= 2) fuzzy(word, title).max(fuzzy(word, program))
-    else -1
-
-  def score(words: List[String]): Int = words.foldLeft(0) { (result, word) =>
-    if (result < 0) result
-    else {
-      val weight = matchWord(word)
-      if (weight < 0) -1 else result + weight
-    }
-  }
-}
-
-object Applications {
 
   /** Exclude paths and arguments from search results because they can contain private data. */
   def shortcuts(entries: Vector[Shortcut]): Vector[Application] =

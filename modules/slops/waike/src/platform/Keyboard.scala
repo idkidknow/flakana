@@ -72,7 +72,7 @@ private final class Keyboard {
   def caps: Boolean = active(c"Lock")
 
   def decode(key: Int): Option[Key] = {
-    if (state == null || active(c"Mod4") || active(c"Mod1")) None
+    if (state == null || active(c"Mod4")) None
     else {
       val symbol = xkb_keysym_to_lower(xkb_state_key_get_one_sym(state, key + 8))
       val control = active(c"Control")
@@ -80,10 +80,13 @@ private final class Keyboard {
       def arrow(normal: Key, move: Motion, word: Motion): Option[Key] =
         Some(if (shift || control) Key.Move(if (control) word else move, shift) else normal)
       symbol match {
+        case 0xff52 if active(c"Mod1") && !control && !shift => Some(Key.AltUp)
+        case 0xff54 if active(c"Mod1") && !control && !shift => Some(Key.AltDown)
+        case _ if active(c"Mod1") => None
         case 0xff1b => Some(Key.Escape)
         case 0xff09 | 0xfe20 if control => Some(Key.SwitchTab)
         case 0xff09 | 0xfe20 => Some(Key.Tab(active(c"Shift")))
-        case 0xff0d | 0xff8d => Some(Key.Enter)
+        case 0xff0d | 0xff8d => Some(if (shift && !control) Key.ShiftEnter else Key.Enter)
         case 0xff08 => Some(if (control) Key.DeleteWord else Key.Backspace)
         case 0xffff => Some(Key.Delete)
         case 0xff50 => arrow(Key.Home, Motion.Home, Motion.Home)

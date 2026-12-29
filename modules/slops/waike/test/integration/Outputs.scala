@@ -122,6 +122,16 @@ center = ["dock"]
 end = ["notifications", "clock", "session"]""",
       ),
     )
+    val marker = root / "new-instance"
+    val entry = apps / "termi.desktop"
+    os.write(
+      entry,
+      s"""[Desktop Entry]
+Type=Application
+Name=Termi
+Exec=${run("which", "touch")} $marker
+""",
+    )
     Using.Manager { use =>
       val feed = use(new Feed())
       use(startWith(env.updated("NIRI_SOCKET", feed.socket.toString), "dual", bin))
@@ -133,6 +143,16 @@ end = ["notifications", "clock", "session"]""",
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
       click(1440 + 1128, 103)
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 902))))
+      toggle("home")
+      run("wtype", "-s", "100", "termi", "-M", "alt", "-k", "Down", "-m", "alt")
+      snapshot("home-expanded")
+      key("Escape")
+      key("Return")
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
+      assert(!os.exists(marker))
+      toggle("home")
+      run("wtype", "-s", "100", "termi 22", "-M", "shift", "-k", "Return", "-m", "shift")
+      eventually("Shift+Enter on a title match launches the app")(os.exists(marker))
       feed.publish("WorkspaceActivated", Obj("id" -> 902, "focused" -> true))
       feed.publish("WindowFocusChanged", Obj("id" -> 22))
       eventually("secondary focused")(frame(secondary).near(1121, 103, accent))
@@ -152,8 +172,9 @@ end = ["notifications", "clock", "session"]""",
       sway(s"output $secondary enable")
       eventually("secondary restored")(frame(secondary).near(1121, 103, accent))
     }.get
+    os.remove(entry)
     os.write.over(settings, config)
-    println("PASS  local dock IDs, output focus and hot-unplug fallback")
+    println("PASS  local dock IDs, cross-screen search, output focus and hot-unplug fallback")
   }
 
   def niri(): Unit = {
