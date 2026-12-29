@@ -80,8 +80,8 @@ final class Scene[A](
       TextInput(field.value, bytes(s.caret), bytes(s.anchor), Rect(x, r.y, 2, r.h))
     }
   }
-  def tooltip: Option[(String, Rect)] =
-    hot.filter(n => n.events.tip.nonEmpty && held.isEmpty).map(n => (n.events.tip, n.shown))
+  def tooltip: Option[(Tooltip, Rect)] =
+    hot.filter(_ => held.isEmpty).flatMap(n => n.events.tip.map(_ -> n.shown))
   def childBounds: Vector[(String, Rect)] = root.children.map(n => n.id -> n.bounds)
   private[waike] def paintedBounds(id: String): Option[Rect] =
     root.all.find(_.id == id).map(_.shown)

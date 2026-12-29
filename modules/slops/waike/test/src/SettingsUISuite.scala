@@ -1118,6 +1118,95 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
+  test("a live reading expands once, scroll returns to the reading until the pointer leaves") {
+    val s = new Screen(left, base.display(left), base.theme, Fixed)
+    val model = Preview.sample(base, left, None)
+    s.update(model, full, full, Size(376, 100), 0)
+    val b = s.rail.bounds("volume").get
+    s.pointer(s.rail, Point(b.cx, b.cy), 0)
+    val first = s.hintDeadline
+    s.showHint(first)
+    val second = s.hintDeadline
+    assert(second > first && second < 2000000000L)
+    s.showHint(first + 400000000L)
+    assertEquals(s.hintAmount, 1f)
+    assertEquals(s.hintDetail, 0f)
+    assert(!s.hintMoving)
+    val initial = s.railHint.get._1
+    assert(initial.gestures.nonEmpty)
+    val updated = model.copy(info = model.info.preview(waike.desktop.Control.Volume(61)))
+    s.update(updated, full, full, Size(376, 100), second - 1)
+    s.pointer(s.rail, Point(b.cx + 1, b.cy), second - 1)
+    s.showHint(second - 1)
+    assert(s.railHint.exists(_._1.title.contains("61%")))
+    assertEquals(s.hintDeadline, second)
+    assertEquals(s.hintDetail, 0f)
+    s.showHint(second)
+    s.showHint(second + 60000000L)
+    assert(s.hintDetail > 0 && s.hintDetail < 1)
+    s.showHint(second + 500000000L)
+    assertEquals(s.hintDetail, 1f)
+    assertEquals(s.hintDeadline, Long.MaxValue)
+    assert(!s.hintMoving)
+    s.wheel(10)
+    s.showHint(second + 500000000L)
+    s.showHint(second + 900000000L)
+    assertEquals(s.hintDetail, 0f)
+    assertEquals(s.hintAmount, 1f)
+    assertEquals(s.hintDeadline, Long.MaxValue)
+    s.leave()
+    s.showHint(second + 900000000L)
+    s.pointer(s.rail, Point(b.cx, b.cy), second + 1000000000L)
+    s.showHint(s.hintDeadline)
+    assert(s.hintDeadline < Long.MaxValue)
+  }
+
+  test("plain rail hints stay compact and a panel on another output cancels the dwell") {
+    val cfg = base.copy(theme = base.theme.copy(motion = false))
+    val s = new Screen(left, cfg.display(left), cfg.theme, Fixed)
+    val model = Preview.sample(cfg, left, None)
+    s.update(model, full, full, Size(376, 100), 0)
+    def hover(id: String, now: Long): Unit = {
+      val r = s.rail.bounds(id).get
+      s.pointer(s.rail, Point(r.cx, r.cy), now)
+      s.showHint(s.hintDeadline)
+    }
+    hover("battery", 0)
+    assert(s.railHint.nonEmpty)
+    assertEquals(s.hintDeadline, Long.MaxValue)
+    hover("volume", 1000000000L)
+    assertEquals(s.hintDetail, 0f)
+    s.showHint(s.hintDeadline)
+    assertEquals(s.hintDetail, 1f)
+    assert(!s.hintMoving)
+    val remote = model.copy(popup = Some(Popup(right, Panel.Home)))
+    s.update(remote, full, full, Size(376, 100), 3000000000L)
+    s.showHint(3000000000L)
+    assertEquals(s.railHint, None)
+    assertEquals(s.hintDeadline, Long.MaxValue)
+    assertEquals(s.hintDetail, 0f)
+  }
+
+  test("a new rail target starts compact even if frames were skipped during dismissal") {
+    val s = new Screen(left, base.display(left), base.theme, Fixed)
+    s.update(Preview.sample(base, left, None), full, full, Size(376, 100), 0)
+    def enter(id: String, now: Long): Unit = {
+      val b = s.rail.bounds(id).get
+      s.pointer(s.rail, Point(b.cx, b.cy), now)
+      s.showHint(now)
+      s.showHint(s.hintDeadline)
+    }
+    enter("clock", 0)
+    s.showHint(s.hintDeadline)
+    s.showHint(2000000000L)
+    assertEquals(s.hintDetail, 1f)
+    enter("volume", 2100000000L)
+    assertEquals(s.hintDetail, 0f)
+    assert(s.hintDeadline > 3000000000L && s.hintDeadline < Long.MaxValue)
+    s.button(PointerButton.Secondary, true)
+    assertEquals(s.hintDeadline, Long.MaxValue)
+  }
+
   test("rail hints respect dwell time, animate out, and end without input") {
     val s = new Screen(left, base.display(left), base.theme, Fixed)
     s.update(Preview.sample(base, left, None), full, full, Size(376, 100), 0)

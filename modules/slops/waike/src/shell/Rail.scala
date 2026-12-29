@@ -32,6 +32,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       tint: Color,
       bg: Color = Color.Transparent,
       glyph: Float = 19,
+      gestures: String = "",
   ): View[Message] = {
     val selected = if (popup.contains(panel)) 1f else 0f
     val face = paint(side, side) { (c, r, s) =>
@@ -40,7 +41,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     widgets
       .button(id, Toggle(panel), Color.Transparent, side / 2)(face)
       .size(side, side)
-      .tip(label)
+      .tip(label, gestures)
       .behind((c, r, s) =>
         c.rect(
           r,
@@ -178,7 +179,13 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
         .button("clock", Toggle(Panel.Calendar))(face)
         .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), widgets.radius))
         .value(if (selected) 1 else 0)
-        .tip(title)
+        .tip(
+          title,
+          if (state.timer.running) words("Right-click to pause", "右键 暂停专注")
+          else if (state.timer.remaining > 0 && state.timer.remaining < state.duration)
+            words("Right-click to resume", "右键 继续专注")
+          else words("Right-click to start focus timer", "右键 开始专注"),
+        )
         .onSecondary(Timer),
       height,
     )
@@ -186,21 +193,26 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
 
   private def status: Piece = {
     val h = if (compact) 26f else 31f
-    def cell(id: String, path: String, description: String, color: Color) =
-      widgets.button(id, Toggle(Panel.Controls))(icon(path, 17, color)).height(h).tip(description)
+    def cell(id: String, path: String, color: Color) =
+      widgets.button(id, Toggle(Panel.Controls))(icon(path, 17, color)).height(h)
     val network = info.network.map { n =>
       val path = if (n.wifi) Icons.wifi else if (n.name.isEmpty) Icons.wifiOff else Icons.ethernet
-      cell("network", path, if (n.name.nonEmpty) n.name else words("Offline", "未连接"), p.text)
+      cell("network", path, p.text)
+        .tip(
+          if (n.name.nonEmpty) n.name else words("Offline", "未连接"),
+          words("Right-click for network details", "右键 网络详情"),
+        )
         .onSecondary(Toggle(Panel.Network))
     }
     val volume = info.sound.map { a =>
-      cell(
-        "volume",
-        if (a.muted) Icons.mute else Icons.speaker,
-        if (a.muted) words.muted else s"${words.volume}  ·  ${a.level}%",
-        if (a.muted) p.warm else p.text,
-      )
-        .onSecondary(Adjust(Control.Mute))
+      cell("volume", if (a.muted) Icons.mute else Icons.speaker, if (a.muted) p.warm else p.text)
+        .tip(
+          if (a.muted) words.muted else s"${words.volume}  ·  ${a.level}%",
+          if (a.muted)
+            words("RMB Devices   MMB Unmute   Scroll Vol", "右键 设备    中键 取消静音    滚轮 音量")
+          else words("RMB Devices   MMB Mute   Scroll Vol", "右键 设备    中键 静音    滚轮 音量"),
+        )
+        .onSecondary(Toggle(Panel.Audio))
         .onMiddle(Adjust(Control.Mute))
         .onStep(d => Adjust(Control.Volume((a.level - d * 5).max(0).min(100))))
     }
@@ -297,7 +309,11 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
             .onClick(Toggle(if (popup.exists(_.inHub)) Panel.Home else target))
             .onSecondary(Overview)
             .onMiddle(Toggle(Panel.Settings))
-            .tip(if (popup.exists(_.inHub)) words.close else words("Main menu", "主菜单")),
+            .tip(
+              if (popup.exists(_.inHub)) words.close else words("Main menu", "主菜单"),
+              if (state.desktop.connected) words("RMB  Overview    MMB  Settings", "右键 总览    中键 设置")
+              else words("Middle-click for settings", "中键 设置"),
+            ),
           side,
         )
       )
@@ -317,8 +333,8 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
                })
                .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), widgets.radius))
                .value(if (popup.contains(Panel.Windows)) 1 else 0)
-               .tip(tip)
            } else button("windows", Icons.windows, tip, Panel.Windows, p.muted))
+          .tip(tip, words("Right-click for overview", "右键 总览"))
           .onSecondary(Overview),
           side,
         )
@@ -326,6 +342,12 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     case Module.Clock => Some(clock)
     case Module.Media =>
       info.track.filter(_ => bounds.h >= 580).map { track =>
+        val gestures = List(
+          Option.when(track.canToggle)(
+            if (track.playing) words("RMB  Pause", "右键 暂停") else words("RMB  Play", "右键 播放")
+          ),
+          Option.when(track.canGoBack || track.canGoNext)(words("Scroll  Tracks", "滚轮 切歌")),
+        ).flatten.mkString("    ")
         val media = paint(side, side) { (c, r, s) =>
           c.circle(r.cx, r.cy, side / 2, p.secondary.opacity(.14f + s.hover * .09f + s.value * .2f))
           val cover = bar.mediaCover && track.art.exists(file =>
@@ -347,7 +369,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
           .onClick(Toggle(Panel.Media))
           .onSecondary(Playback(Transport.PlayPause))
           .onStep(d => Playback(if (d > 0) Transport.Next else Transport.Previous))
-          .tip(track.title)
+          .tip(track.title, gestures)
         Piece(media, side)
       }
     case Module.Stats =>
@@ -380,9 +402,14 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       val control = button(
         "notifications",
         if (state.inbox.quiet) Icons.moon else Icons.bell,
-        if (count > 0) words.unread(count) else words.notifications,
+        if (count > 0) words.unread(count)
+        else if (state.inbox.quiet) words.quiet
+        else words.notifications,
         Panel.Notifications,
         if (state.inbox.quiet) p.secondary else p.text,
+        gestures =
+          if (state.inbox.quiet) words("Right-click to turn off Do Not Disturb", "右键 关闭勿扰")
+          else words("Right-click for Do Not Disturb", "右键 开启勿扰"),
       ).onSecondary(DoNotDisturb)
       val dot = paint(side, side) { (c, r, _) =>
         if (count > 0 && bar.unreadCount) {

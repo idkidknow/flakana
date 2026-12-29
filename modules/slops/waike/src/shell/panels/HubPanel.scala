@@ -115,8 +115,8 @@ private final class HubPanel(ctx: PanelView) {
           ).wrapHeight.grow(),
         ).pad(13, 0)
       )
-      .onSecondary(ResetTimer)
-      .tip(words("Right-click to reset", "右键重置"))
+      .onSecondary(Show(Panel.Calendar))
+      .tip(words("Right-click for timer controls", "右键 打开计时详情"))
     val quiet = state.inbox.quiet
     val notices = widgets
       .button("hub-inbox", Show(Panel.Notifications), p.surface)(

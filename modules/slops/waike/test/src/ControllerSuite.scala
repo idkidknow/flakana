@@ -523,6 +523,30 @@ class ControllerSuite extends FunSuite {
     }
   }
 
+  test("rail controls keep direct toggles and separate audio devices from mute") {
+    import waike.ui.PointerButton.*
+    import waike.desktop.Transport
+    val screen = new Screen(output, initial.settings.bar, initial.theme, Fixed)
+    val size = Size(1280, 900)
+    screen.update(initial, size, size, size, 0)
+    def click(id: String, button: waike.ui.PointerButton): Message = {
+      val r = screen.rail.bounds(id).get
+      screen.pointer(screen.rail, Point(r.cx, r.cy), 0)
+      screen.button(button, true)
+      screen.button(button, false).get
+    }
+    assertEquals(click("network", Secondary), toggle(Panel.Network))
+    assertEquals(click("volume", Primary), toggle(Panel.Controls))
+    assertEquals(click("volume", Secondary), toggle(Panel.Audio))
+    assertEquals(click("volume", Middle), Message.Adjust(Control.Mute))
+    val level = initial.info.sound.get.level
+    assertEquals(screen.wheel(-10), Some(Message.Adjust(Control.Volume(level + 5))))
+    assertEquals(click("clock", Secondary), Message.Timer)
+    assertEquals(click("notifications", Secondary), Message.DoNotDisturb)
+    assertEquals(click("media", Secondary), Message.Playback(Transport.PlayPause))
+    assertEquals(screen.wheel(10), Some(Message.Playback(Transport.Next)))
+  }
+
   test("hub buttons keep their position through tab changes and dispatch real controls") {
     import waike.ui.PointerButton
     val screen = new Screen(output, initial.settings.bar, initial.theme, Fixed)
@@ -540,8 +564,6 @@ class ControllerSuite extends FunSuite {
     val anchor = screen.panelBounds.origin
     click("hub-focus")
     assert(state.timer.running)
-    click("hub-focus", PointerButton.Secondary)
-    assert(!state.timer.running)
     click("hub-inbox", PointerButton.Secondary)
     assert(state.inbox.quiet)
     for (tab <- Panel.tabs.tail :+ Panel.Home) {
@@ -554,6 +576,12 @@ class ControllerSuite extends FunSuite {
         assert(!state.inbox.quiet)
       }
     }
+    val running = state.timer
+    click("hub-focus", PointerButton.Secondary)
+    assertEquals(state.popup.map(_.panel), Some(Panel.Calendar))
+    assertEquals(state.timer, running)
+    click("reset")
+    assertEquals(state.timer, Timer(state.duration))
   }
 
   test("blank space on an idle output dismisses a sheet opened on the other output") {

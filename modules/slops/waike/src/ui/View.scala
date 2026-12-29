@@ -82,6 +82,8 @@ private[ui] final case class RangeInput[+A](
     change: (Float, Option[SliderGesture]) => A,
 )
 
+final case class Tooltip(title: String, gestures: String = "")
+
 private[ui] final case class Events[+A](
     click: Option[A] = None,
     secondary: Option[A] = None,
@@ -90,7 +92,7 @@ private[ui] final case class Events[+A](
     steps: Option[Int => A] = None,
     range: Option[RangeInput[A]] = None,
     editor: Option[Editor[A]] = None,
-    tip: String = "",
+    tip: Option[Tooltip] = None,
     source: Option[DragSource[A]] = None,
     destination: Option[String] = None,
 ) {
@@ -192,7 +194,8 @@ final case class View[+A] private[ui] (
 
   def map[B](f: A => B): View[B] =
     copy(layout = layout.map(f), children = children.map(_.map(f)), events = events.map(f))
-  def tip(text: String): View[A] = copy(events = events.copy(tip = text))
+  def tip(text: String, gestures: String = ""): View[A] =
+    copy(events = events.copy(tip = Option.when(text.nonEmpty)(Tooltip(text, gestures))))
   def onClick[B >: A](action: B): View[B] = copy(events = events.copy(click = Some(action)))
   def onSecondary[B >: A](action: B): View[B] = copy(events = events.copy(secondary = Some(action)))
   def onMiddle[B >: A](action: B): View[B] = copy(events = events.copy(middle = Some(action)))

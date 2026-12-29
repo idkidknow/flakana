@@ -2,6 +2,7 @@ package waike.shell
 
 import waike.config.{Bar, Side, Theme}
 import waike.graphics.*
+import waike.ui.Tooltip
 
 private[waike] object Chrome {
   // Only the rail, shadow and concave corners need full-height buffers.
@@ -84,13 +85,25 @@ private[waike] object Chrome {
     content
   }
 
-  def hint(c: Canvas, size: Size, side: Side, theme: Theme, title: String): Unit = {
+  def hint(c: Canvas, size: Size, side: Side, theme: Theme, tip: Tooltip, detail: Float): Unit = {
     val font = Font(13, 550)
-    val w = (c.width(title, font) + 36).min(252)
-    val x = if (side == Side.Left) 1f else size.w - w - 1
-    val rect = Rect(x, (size.h - 40) / 2, w, 40)
+    val small = Font(11.5f, 500)
+    val base = (c.width(tip.title, font) + 36).min(252)
+    val full = if (detail > 0) (c.width(tip.gestures, small).ceil + 36).min(252).max(base) else base
+    def edge(w: Float) = if (side == Side.Left) 1f else size.w - w - 1
+    val w = base + (full - base) * detail
+    val h = 40 + 18 * detail
+    val rect = Rect(edge(w), (size.h - h) / 2, w, h)
     attached(c, rect, side, theme, 1, small = true) {
-      c.text(title, rect.inset(10), font, theme.colors.text, Align.Center)
+      // Keep the title anchored to the rail. Clip the full line as the surface grows, so
+      // neither line is re-ellipsized on every frame.
+      val title = Rect(edge(base), rect.y, base, 40)
+      c.text(tip.title, title.inset(10), font, theme.colors.text, Align.Center)
+      if (detail > .5f) {
+        val line = Rect(edge(full) + 18, rect.y + 28, full - 36, 20)
+        val align = if (side == Side.Left) Align.Start else Align.End
+        c.text(tip.gestures, line, small, theme.colors.muted.fade(2 * detail - 1), align)
+      }
     }
   }
 

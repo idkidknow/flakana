@@ -70,10 +70,14 @@ Without `--output`, Waike follows niri's focused monitor, then the last bar you 
 | Launch or switch | Type in Home to search. **Ctrl+Tab** cycles tabs. Prefix a query with `>` for custom shortcuts. Window search spans all monitors. |
 | Preview a workspace | Hover over it in the bar. Click a window in the map to focus it. Move away to dismiss the map. |
 | Expand the map | Middle-click a workspace, click All workspaces or linger over a faded row. Click an empty workspace to switch to it. |
-| Start or pause the focus timer | Right-click the clock. |
+| Focus timer | Right-click the clock or click the Focus card in Home to start or pause. Right-click the card to open the calendar, where you can reset the timer. |
 | Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
-| Change devices | Click the device or network name in Controls. **Backspace** returns to Controls. Scanning for Wi-Fi requires an explicit refresh. |
+| Control playback | Right-click the media icon to play or pause. Scroll over it to change tracks. |
+| Adjust volume | Scroll over the speaker on the bar to adjust volume. Middle-click to mute or unmute. |
+| Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Controls. **Backspace** returns to Controls. Scanning for Wi-Fi requires an explicit refresh. |
 | Change the wallpaper | Open `waike --toggle appearance` and use the arrow keys. Wallpaper changes apply to one monitor, palette changes to all. |
+
+Hover over a bar icon to see its status. Linger a little longer to see available gestures. While you scroll, the tooltip shows only the status.
 
 ### Searching in Home
 

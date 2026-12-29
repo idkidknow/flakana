@@ -232,16 +232,16 @@ private final class Monitor(
           workspaceMap.paint(_, model, frame)
         )
       }
-      tip = screen.railHint
-      _ <- hint.show(tip.isDefined)(Layer.open(platform, output, bar, Role.Hint))
-      _ <- (hint.current, tip).tupled.traverse_ { (layer, message) =>
-        val (text, y) = message
-        layer.showHint(text, y) *> layer.draw(screen.hintDirty) { c =>
+      railHint = screen.railHint
+      _ <- hint.show(railHint.isDefined)(Layer.open(platform, output, bar, Role.Hint))
+      _ <- (hint.current, railHint).tupled.traverse_ { (layer, message) =>
+        val (tip, y) = message
+        layer.showHint(tip.title, y) *> layer.draw(screen.hintDirty) { c =>
           val amount = screen.hintAmount
           c.saved {
             c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
             c.opacity(layer.size.bounds, amount)(
-              Chrome.hint(c, layer.size, bar.side, model.theme, text)
+              Chrome.hint(c, layer.size, bar.side, model.theme, tip, screen.hintDetail)
             )
           }
         }

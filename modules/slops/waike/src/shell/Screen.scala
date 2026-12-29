@@ -43,17 +43,20 @@ private[waike] final class Screen(
   private val reveal = new Spring()
   private def progress = reveal.value
   private var over = Option.empty[Scene[Message]]
-  private var overSince = 0L
-  private var lastTip = Option.empty[String]
-  private var hintShown = false
-  private case class Hint(scene: Scene[Message], text: String, anchor: Rect)
+  private case class Dwell(key: String, showAt: Long, expandAt: Long)
+  private var dwell = Option.empty[Dwell]
+  private var hintTime = 0L
+  private case class Hint(scene: Scene[Message], tip: Tooltip, anchor: Rect)
   private var hint = Option.empty[Hint]
   private val hintReveal = new Spring()
+  private val hintExpand = new Spring()
   def hintAmount: Float = hintReveal.value
-  def hintMoving: Boolean = hintReveal.moving
+  def hintDetail: Float = hintExpand.value
+  def hintMoving: Boolean = hintReveal.moving || hintExpand.moving
   private var hintChanged = false
   def hintDirty: Boolean = hintChanged || hintMoving
   private val hintDelay = 340000000L
+  private val gestureDelay = 1250000000L
   private def showStats(model: Model): Boolean = {
     val b = model.bar(name)
     b.start.contains(Module.Stats) || b.center.contains(Module.Stats) || b.end.contains(
@@ -180,6 +183,7 @@ private[waike] final class Screen(
       lastIndicator = None
     }
     val current = state.popup.filter(_.output == name)
+    if (over.contains(rail) && state.popup.nonEmpty) hideHint()
     val changed = current != last
     sheetSize = area
     if (railArea != railSize || recolor || before.forall(railChanged(_, state))) {
@@ -306,10 +310,12 @@ private[waike] final class Screen(
     if (bar.enabled) rail.paint(c)
   }
 
-  def railHint: Option[(String, Int)] =
-    hint.filter(h => h.scene == rail && bar.enabled && !showing).map { h =>
+  private def railHintsEnabled = bar.enabled && !showing && !previous.exists(_.popup.isDefined)
+
+  def railHint: Option[(Tooltip, Int)] =
+    hint.filter(h => h.scene == rail && railHintsEnabled).map { h =>
       val y = (h.anchor.cy - Chrome.hintHeight / 2).min(railSize.h - Chrome.hintHeight).max(0).round
-      (h.text, y)
+      (h.tip, y)
     }
 
   def paintSheet(c: Canvas, now: Long): Unit = {
@@ -331,7 +337,7 @@ private[waike] final class Screen(
       val anchor = h.anchor.offset(origin.x, origin.y)
       c.saved {
         c.translate(0, (if (anchor.y >= drawn.y + 52) 4 else -4) * (1 - hintAmount))
-        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, panelTheme, h.text, anchor))
+        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, panelTheme, h.tip.title, anchor))
       }
     }
   }
@@ -341,28 +347,45 @@ private[waike] final class Screen(
     toast.paint(c)
   }
 
-  private def hideHint(): Unit = {
-    if (hintShown && over.contains(sheet)) sheet.invalidate()
-    lastTip = None
-    hintShown = false
-  }
+  private def hideHint(): Unit = dwell = None
 
-  def hintDeadline: Long =
-    if (lastTip.nonEmpty && !hintShown && !closing) overSince + hintDelay else Long.MaxValue
+  // Key the rail by control so live readings and the running timer can change under the pointer.
+  private def tipKey(scene: Scene[Message], tip: Tooltip): String =
+    if (scene == rail) scene.hovered.filter(_.nonEmpty).getOrElse(tip.title) else tip.title
+
+  def hintDeadline: Long = dwell.fold(Long.MaxValue) { d =>
+    if (hintTime < d.showAt) d.showAt
+    else if (hintTime < d.expandAt) d.expandAt
+    else Long.MaxValue
+  }
   def showHint(now: Long): Unit = {
-    if (now >= hintDeadline) hintShown = true
+    hintTime = now
     val next = for {
-      scene <- over if hintShown
-      (text, r) <- scene.tooltip if lastTip.contains(text)
-    } yield Hint(scene, text, r)
+      d <- dwell
+      if now >= d.showAt
+      scene <- over
+      (tip, r) <- scene.tooltip if tipKey(scene, tip) == d.key
+    } yield Hint(scene, tip, r)
+    if (next.isEmpty && dwell.exists(_.showAt <= now)) hideHint()
     val previous = hint
     val amount = hintAmount
-    if (next.isDefined) hint = next
+    val detail = hintDetail
+    next.foreach { h =>
+      // A delayed frame can skip the end of the previous dismissal.
+      if (hintReveal.target == 0) hintExpand.snap(0)
+      hint = Some(h)
+      val showGestures = h.tip.gestures.nonEmpty && dwell.exists(_.expandAt <= now)
+      hintExpand.to(if (showGestures) 1 else 0, now, Spring.Control, theme.motion)
+    }
+    hintExpand.advance(now)
     hintReveal.to(if (next.isDefined) 1 else 0, now, Spring.Feedback, theme.motion)
     hintReveal.advance(now)
-    if (next.isEmpty && hintAmount == 0) hint = None
+    if (next.isEmpty && hintAmount == 0) {
+      hint = None
+      hintExpand.snap(0)
+    }
     // A slow first configure can skip directly to rest. Publish that last frame too.
-    hintChanged = previous != hint || amount != hintAmount
+    hintChanged = previous != hint || amount != hintAmount || detail != hintDetail
     if (hintDirty) {
       if (previous.exists(_.scene == sheet) || hint.exists(_.scene == sheet)) sheet.invalidate()
     }
@@ -379,14 +402,15 @@ private[waike] final class Screen(
       over = Some(scene)
     }
     val action = scene.move(point)
-    val next =
-      if ((scene == rail && !showing) || (scene == sheet && showing)) scene.tooltip.map(_._1)
-      else None
-    if (next != lastTip) {
-      if (hintShown) scene.invalidate()
-      overSince = now
-      lastTip = next
-      hintShown = false
+    val eligible = (scene == rail && railHintsEnabled) ||
+      (scene == sheet && showing && !closing)
+    val next = scene.tooltip.filter(_ => eligible).map(_._1)
+    if (next.map(tipKey(scene, _)) != dwell.map(_.key)) {
+      dwell = next.map { tip =>
+        val expand =
+          if (scene == rail && tip.gestures.nonEmpty) now + gestureDelay else Long.MaxValue
+        Dwell(tipKey(scene, tip), now + hintDelay, expand)
+      }
     }
     action
   }
@@ -395,7 +419,11 @@ private[waike] final class Screen(
     hideHint()
     over.flatMap(s => if (down) s.press(button) else s.release(button))
   }
-  def wheel(delta: Float): Option[Message] = over.flatMap(_.wheel(delta))
+  def wheel(delta: Float): Option[Message] = {
+    // An active adjustment needs the reading only, until the pointer leaves this control.
+    if (over.contains(rail)) dwell = dwell.map(_.copy(expandAt = Long.MaxValue))
+    over.flatMap(_.wheel(delta))
+  }
   def overEditor: Boolean = over.exists(_.overEditor)
   def hovering: Boolean = over.exists(_.overButton)
 }
