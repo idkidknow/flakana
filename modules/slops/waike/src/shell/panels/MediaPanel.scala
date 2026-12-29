@@ -10,17 +10,33 @@ import waike.desktop.{Track, Transport}
 private final class MediaPanel(ctx: PanelView) {
   import ctx.*
 
-  def track(t: Track): View[Message] = {
-    val cover = paint(70, 70) { (c, r, s) =>
+  private def cover(t: Track, size: Float): View[Message] =
+    paint(size, size) { (c, r, s) =>
       art(c, r, t)
       if (s.focusVisible) c.rect(r.inset(-3), palette.accent, 14, 1.5f)
-    }.size(70, 70)
+    }.size(size, size)
       .keyed("cover")
       .onClick(Toggle(Panel.Media))
       .tip(words("Now playing", "正在播放"))
+
+  def homeTrack(t: Track, height: Float, narrow: Boolean): View[Message] = {
+    val buttons = playback(t, small = true)
+    val face = cover(t, if (narrow) 40 else height - (if (height < 68) 16 else 22))
+    val lines = Vector(label(t.title, strong, palette.text)) ++
+      Option.when(t.artist.nonEmpty)(label(t.artist, small, palette.muted))
+    val text = column(2)(lines*).wrapHeight.grow()
+    val content =
+      if (narrow) column(4)(row(9)(face, text).height(40), buttons).pad(10, 8)
+      else
+        row(if (height < 68) 7 else 10)(face, text, buttons.width(100))
+          .pad(if (height < 68) 8 else 11, 0)
+    card(content).height(height).keyed("hub-media")
+  }
+
+  def track(t: Track): View[Message] = {
     card(
       row(15)(
-        cover,
+        cover(t, 70),
         column(1)(
           label(t.title, strong, palette.text),
           label(t.artist, small, palette.muted),

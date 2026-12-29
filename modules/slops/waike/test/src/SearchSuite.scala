@@ -161,6 +161,55 @@ class SearchSuite extends FunSuite {
     }
   }
 
+  test("Home accepts the first keystroke and keeps the query anchored across dashboard updates") {
+    for (size <- List(Size(1024, 720), Size(500, 480), Size(320, 320))) {
+      val h = new Hub(act(base, Message.Toggle(Panel.Home)).model, size)
+      def query = h.sheet.bounds("query").get.offset(h.screen.panelBounds.x, h.screen.panelBounds.y)
+      val origin = query.origin
+      val clock = h.sheet.bounds("hub-clock")
+      assertEquals(h.sheet.focused, Some("query"))
+      h.state = h.state.copy(info = h.state.info.copy(track = None))
+      h.refresh()
+      assertEquals(h.sheet.bounds("hub-clock"), clock)
+      assertEquals(h.sheet.bounds("hub-media"), None)
+      assertEquals(query.origin, origin)
+      assertEquals(h.key(Key.Text("f")), Some(Message.Query("f")))
+      h.send(Message.Query("f"))
+      assertEquals(h.sheet.bounds("hub-clock"), None)
+      assertEquals(query.origin, origin)
+      assertEquals(h.key(Key.Enter), Some(Message.Window(recent.id)))
+      h.send(h.key(Key.Backspace).get)
+      assert(h.sheet.editing && h.sheet.bounds("hub-clock").nonEmpty)
+      assertEquals(query.origin, origin)
+    }
+  }
+
+  test("Home keeps both wallpaper actions, cards, playback and footer reachable on short outputs") {
+    for (size <- List(Size(1024, 720), Size(500, 480), Size(360, 480), Size(320, 320))) {
+      val h = new Hub(search(""), size)
+      val header = h.sheet.bounds("query").get
+      val frame = h.screen.panelBounds.size.bounds
+      for (
+        (id, action) <- List(
+          "hub-clock" -> Message.Show(Panel.Calendar),
+          "hub-performance" -> Message.Show(Panel.Performance),
+          "hub-focus" -> Message.Timer,
+          "hub-inbox" -> Message.Show(Panel.Notifications),
+          "play" -> Message.Playback(waike.desktop.Transport.PlayPause),
+          "hub-controls" -> Message.Show(Panel.Controls),
+          "hub-settings" -> Message.Show(Panel.Settings),
+          "hub-session" -> Message.Show(Panel.Session),
+        )
+      ) {
+        if (size.h < 480) h.sheet.reveal(id)
+        val b = h.sheet.bounds(id).get
+        assert(b.y >= header.bottom && b.bottom <= frame.bottom && b.h >= 30, s"$id at $b on $size")
+        assertEquals(h.click(id, PointerButton.Primary), Some(action))
+        assertEquals(h.sheet.bounds("query"), Some(header))
+      }
+    }
+  }
+
   test("expand selects the advertised window, arrows walk children, Escape folds then closes") {
     val h = new Hub(search("firefox"))
     assertEquals(h.key(Key.Enter), Some(Message.Window(2)))

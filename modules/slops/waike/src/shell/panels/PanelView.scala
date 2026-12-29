@@ -10,6 +10,9 @@ import waike.ui.View.*
 
 private[waike] object PanelView {
   val resultStride = 58f
+  val tabHeight = 40f
+  val queryHeight = 50f
+  val hubGap = 14f
 }
 
 private[waike] final class PanelView(
@@ -43,13 +46,18 @@ private[waike] final class PanelView(
     if (popup.panel == Panel.Settings) 40f.min(screen.h * .06f)
     else (bar.margin + theme.radius * 1.75f + 6).min(screen.h * .12f)
   private[panels] val available = (screen.h - 2 * limit).max(1)
+  private val hubHeight = available.min(605)
+  private val verticalPad = if (popup.panel.inHub && available < 480) 12f else 20f
+  private val hubHeader =
+    2 * verticalPad + PanelView.tabHeight + PanelView.queryHeight + 2 * PanelView.hubGap
+  private[panels] val homeSpace = hubHeight - hubHeader
   private val settingsHeight = available.min(724)
   private[panels] val results = popup.results(state)
   def selectedKey: Option[String] = results.lift(popup.selected).map(_.key)
 
   private[panels] val stackSearch = width - pad * 2 < 310
   private val searchChrome =
-    (if (stackSearch && popup.panel != Panel.Home) 199f else 155f) +
+    hubHeader - 3 + (if (stackSearch && popup.panel != Panel.Home) 44f else 0f) +
       (if (popup.selected < 0) 24f else 0f)
   private val listRows = ((available - searchChrome) / PanelView.resultStride).toInt.max(1).min(7)
   private val searchHeight = searchChrome + PanelView.resultStride * listRows
@@ -57,8 +65,8 @@ private[waike] final class PanelView(
   def frame(preferred: Size, anchor: Float): Rect = {
     val rail = Chrome.rail(screen, bar)
     val target = popup.panel match {
-      case Panel.Home if popup.homeCards => preferred.h.min(605f)
-      case Panel.Tools => preferred.h.min(605f)
+      case Panel.Home if popup.homeCards => preferred.h.min(hubHeight)
+      case Panel.Tools => preferred.h.min(hubHeight)
       case Panel.Home | Panel.Launcher | Panel.Windows =>
         searchHeight.min(if (results.isEmpty) 349f else preferred.h)
       case Panel.Settings => settingsHeight
@@ -77,7 +85,7 @@ private[waike] final class PanelView(
     val x =
       if (bar.side == Side.Left) (if (bar.enabled) rail.right else 0f)
       else (if (bar.enabled) rail.x else screen.w) - width
-    val placement = if (popup.panel.inHub) 605f.min(available) else h
+    val placement = if (popup.panel.inHub) hubHeight else h
     val y =
       if (popup.panel == Panel.Settings) (screen.h - placement) / 2
       else (anchor - placement / 2).max(limit).min(screen.h - limit - placement)
@@ -169,7 +177,7 @@ private[waike] final class PanelView(
       }
       stack(natural.scroll("viewport"))
     } else contents
-    val padded = if (popup.panel == Panel.Settings) content else content.pad(pad, 20)
+    val padded = if (popup.panel == Panel.Settings) content else content.pad(pad, verticalPad)
     padded.keyed(if (popup.panel.inHub) "hub" else popup.panel.toString)
   }
 }

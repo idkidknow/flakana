@@ -50,7 +50,9 @@ private final class SearchPanel(ctx: PanelView) {
       else if (stackSearch) box(0, 0)
       else if (popup.panel == Panel.Home) icon(Icons.enter, 16, palette.muted)
       else label(results.length.toString, small, palette.muted, Align.End).width(38),
-    ).pad(14, 0).surface(palette.surface, widgets.radius, palette.accent.opacity(.34f)).height(50)
+    ).pad(14, 0)
+      .surface(palette.surface, widgets.radius, palette.accent.opacity(.34f))
+      .height(PanelView.queryHeight)
   }
 
   private def chevron(open: Boolean) =
@@ -167,7 +169,7 @@ private final class SearchPanel(ctx: PanelView) {
       17,
     )
     val tools = row(5)((shortcuts :+ settings)*).height(30)
-    if (stackSearch) column(14)(search, list, row()(space, tools).height(30))
-    else column(14)(row(9)(search.grow(), tools).height(50), list)
+    if (stackSearch) column(PanelView.hubGap)(search, list, row()(space, tools).height(30))
+    else column(PanelView.hubGap)(row(9)(search.grow(), tools).height(PanelView.queryHeight), list)
   }
 }

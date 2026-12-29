@@ -81,6 +81,8 @@ Hover over a bar icon to see its status. Linger a little longer to see available
 
 ### Searching in Home
 
+Home opens with the search field focused. When the field is empty, click the time on the wallpaper card to open the calendar, or click CPU or RAM to see performance history. Typing replaces the cards with results. Clear the field to bring the cards back.
+
 Type `firefox` to see one row for the app. Its subtitle shows which window **Enter** will focus. Type `github` or `firefox github` to pick a matching window directly. You can also add a workspace name, number or monitor name, as in `firefox DP-1`.
 
 - For equally good matches, Home prefers windows other than the current one, then the local monitor, then the most recently used window. **Enter** closes the panel if only the current window matches. If the app has no windows, **Enter** launches it.
