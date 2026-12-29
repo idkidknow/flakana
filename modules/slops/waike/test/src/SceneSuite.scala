@@ -502,4 +502,89 @@ class SceneSuite extends FunSuite {
     assertEquals(scene.bounds("next").map(_.y), Some(38f))
     intercept[IllegalArgumentException](paragraph("text", Font(), Color.White, 0))
   }
+
+  test("a short press rebounds even between callbacks while the hit area stays fixed") {
+    val n = new Node(controls.button("key", "click")(box(40, 30)), Fixed)
+    n.arrange(size.bounds)
+    n.press()
+    assert(n.advance(0, None, None, true))
+    assert(n.depression > 0)
+    n.advance(87000000, None, None, true)
+    assert(n.depression < 0)
+    assertEquals(n.shown, size.bounds)
+    assert(!n.advance(500000000, None, None, true))
+    assertEquals(n.depression, 0f)
+    n.press()
+    assert(!n.advance(510000000, None, None, false))
+    assertEquals(n.depression, 0f)
+  }
+
+  test("switch thumb has a small overshoot and settles") {
+    val n = new Node(controls.switchTrack(false), Fixed)
+    n.reconcile(controls.switchTrack(true))
+    n.advance(0, None, None, true)
+    n.advance(110000000, None, None, true)
+    assert(n.value > 1 && n.value < 1.06f)
+    assert(!n.advance(700000000, None, None, true))
+    assertEquals(n.value, 1f)
+  }
+
+  test("tabs move horizontally, settings siblings vertically and Back reverses the direction") {
+    val s = new Scene[String](Fixed)
+    def page(depth: Int, i: Int, vertical: Boolean, now: Long) = {
+      s.update(stack(item("button")).page(depth, i, vertical), size)
+      s.advance(now)
+      s.paintedBounds("button").get
+    }
+    val start = page(0, 0, false, 0)
+    val right = page(0, 1, false, 1000000)
+    assert(right.x > start.x && right.y == start.y)
+    s.advance(50000000)
+    val midway = s.paintedBounds("button").get
+    assert(midway.x > start.x && midway.x < right.x)
+    assertEquals(page(0, 1, false, 500000000), start)
+    val below = page(0, 2, true, 510000000)
+    assert(below.y > start.y && below.x == start.x)
+    assert(page(1, 2, true, 700000000).x > start.x)
+    assert(page(0, 2, true, 900000000).x < start.x)
+  }
+
+  test("keyed results track a reflow, use painted hit targets and scroll without lag") {
+    val s = new Scene[String](Fixed)
+    def rows(ids: String*) =
+      lazyColumn(ids.toIndexedSeq, 30)(identity)(item).selection(1, Color.White).keyed("list")
+    s.update(rows("a", "b", "c"), size)
+    s.advance(0)
+    s.update(rows("x", "a", "b", "c", "d", "e"), size)
+    s.advance(1000000)
+    assertEquals(s.paintedBounds("b").get.y, 30f)
+    s.advance(20000000)
+    val box = s.paintedBounds("b").get
+    assert(box.y > 30 && box.y < 60)
+    s.move(Point(10, box.y + 7))
+    s.press(primary)
+    assertEquals(s.release(primary), Some("b"))
+    s.advance(600000000)
+    s.wheel(10)
+    s.advance(610000000)
+    assertEquals(s.paintedBounds("b").get.y, 25f)
+  }
+
+  test("selection background retargets continuously and snaps with animations off") {
+    def view(i: Int) =
+      lazyColumn(Vector("a", "b", "c"), 30)(identity)(item).selection(i, Color.White)
+    val n = new Node(view(0), Fixed)
+    def step(i: Int, now: Long, enabled: Boolean = true) = {
+      n.reconcile(view(i))
+      n.arrange(size.bounds)
+      n.advance(now, None, None, enabled)
+      n.selectionY.get
+    }
+    assertEquals(step(0, 0), 0f)
+    assertEquals(step(2, 1000000), 0f)
+    val mid = step(2, 40000000)
+    assert(mid > 0 && mid < 60)
+    assertEquals(step(1, 40000000), mid)
+    assertEquals(step(1, 41000000, false), 30f)
+  }
 }

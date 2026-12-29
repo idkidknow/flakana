@@ -70,7 +70,7 @@ final class Scene[A](
 
   def editor: Option[TextInput] = focus.flatMap { n =>
     n.events.editor.filterNot(_.secret).map { field =>
-      val r = n.bounds.inset(4)
+      val r = n.shown.inset(4)
       val s = n.selection
       def bytes(end: Int) =
         field.value.take(end).getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -81,8 +81,10 @@ final class Scene[A](
     }
   }
   def tooltip: Option[(String, Rect)] =
-    hot.filter(n => n.events.tip.nonEmpty && held.isEmpty).map(n => (n.events.tip, n.bounds))
+    hot.filter(n => n.events.tip.nonEmpty && held.isEmpty).map(n => (n.events.tip, n.shown))
   def childBounds: Vector[(String, Rect)] = root.children.map(n => n.id -> n.bounds)
+  private[waike] def paintedBounds(id: String): Option[Rect] =
+    root.all.find(_.id == id).map(_.shown)
   def bounds(id: String): Option[Rect] = root.all.find(_.id == id).map(_.bounds)
 
   def update(view: View[A], size: Size): Unit = update(view)(_ => size)
@@ -139,8 +141,8 @@ final class Scene[A](
   }
 
   private def slide(n: Node[A], p: Point): Option[A] = n.events.range.flatMap { range =>
-    val span = (n.bounds.w - 2 * range.inset).max(1)
-    val value = ((p.x - n.bounds.x - range.inset) / span).max(0).min(1)
+    val span = (n.shown.w - 2 * range.inset).max(1)
+    val value = ((p.x - n.shown.x - range.inset) / span).max(0).min(1)
     n.value = value
     dirty = true
     Option.when(range.continuous)(range.change(value, Some(gesture)))
@@ -148,7 +150,7 @@ final class Scene[A](
 
   private def select(n: Node[A], p: Point, extend: Boolean): Unit =
     n.events.editor.foreach { editor =>
-      val area = n.view.geometry.padding.inside(n.bounds)
+      val area = n.view.geometry.padding.inside(n.shown)
       val at = Editing.boundary(
         editor.value,
         Editing.locate(metrics, editor.display, editor.font, area, n.selection.caret, p),
@@ -206,6 +208,7 @@ final class Scene[A](
       if (point.exists(p => node.drag(p.y, offset))) refreshTree()
     }
     held.map(_._1).flatMap { node =>
+      if (motion) node.press()
       if (node.events.focusable) {
         if (!focus.contains(node)) preedit = Preedit.empty
         focus = Some(node)
@@ -237,7 +240,7 @@ final class Scene[A](
     val clicked = held.collect {
       case (n, `button`)
           if (if (button == PointerButton.Primary) hot.contains(n)
-              else point.exists(n.bounds.contains)) =>
+              else point.exists(n.shown.contains)) =>
         n
     }
     if (held.exists(_._2 == button)) held = None
@@ -382,22 +385,10 @@ final class Scene[A](
   /** Pass monotonic nanoseconds. Stop scheduling frames when needsFrame becomes false. */
   def advance(now: Long): Unit = {
     val elapsed = if (lastFrame == 0) 16f else ((now - lastFrame) / 1000000f).max(0).min(32)
-    val rate = if (motion) (1 - math.exp(-elapsed / 48)).toFloat else 1f
     dirty = false
     if (reorder.exists(_.scroll(root, elapsed))) refreshTree()
-    def tween(from: Float, to: Float): Float = {
-      val next = from + (to - from) * rate
-      if (math.abs(next - to) < .002f) to
-      else {
-        dirty = true
-        next
-      }
-    }
-    root.all.foreach { n =>
-      n.hover = tween(n.hover, if (hot.contains(n)) 1f else 0f)
-      if (!held.exists(_._1 == n) || n.events.range.isEmpty)
-        n.value = if (n.view.animated) tween(n.value, n.view.target) else n.view.target
-    }
+    if (root.advance(now, hot, held.map(_._1), motion)) dirty = true
+    refreshHover()
     lastFrame = if (dirty) now else 0
   }
 

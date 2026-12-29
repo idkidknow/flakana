@@ -1079,4 +1079,63 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.settings.gui.outputs, Map(left -> Set("bar.width")))
     assert(!Fields.defaults.width.locked(h.state.preferences))
   }
+
+  test("dismissal drops input immediately and slides surviving banners toward either edge") {
+    for (position <- Vector(ToastPosition.TopLeft, ToastPosition.BottomRight)) {
+      val h = new Harness(full, base.copy(services = Services(toastPosition = position)))
+      h.emit(Message.Close)
+      val s = h.screen
+      val bottom = position == ToastPosition.BottomRight
+      def draw(now: Long): Unit = {
+        h.time = now
+        s.advanceToast(now)
+        s.toast.advance(now)
+      }
+      def relative(r: Rect) = if (bottom) r.bottom - s.bannerHeight else r.y
+      val a = Toast(left, "A", "One", Long.MaxValue, Some(41))
+      val b = a.copy(title = "B", notice = Some(42))
+      h.state = h.state.copy(toasts = ToastQueue(Vector(a, b)))
+      h.layout()
+      draw(600000000)
+      val old = s.toastRegions(if (bottom) 0 else 1)
+      val y = relative(old)
+      val removed = s.toastRegions(if (bottom) 1 else 0)
+      val start = s.bannerHeight
+      h.state = h.state.copy(toasts = ToastQueue(Vector(b)))
+      h.layout()
+      draw(h.time)
+      assertEquals(s.toastAt(Point(removed.cx, removed.cy)), None)
+      assertEquals(relative(s.toastRegions.head), y)
+      draw(640000000)
+      val r = s.toastRegions.head
+      assertEquals(s.toast.paintedBounds(b.key).get.inset(10), r)
+      assertEquals(s.toastAt(Point(r.cx, r.cy)), Some(42))
+      assert(relative(r).abs < y.abs && relative(r).abs > 10)
+      draw(1200000000)
+      assertEquals(relative(s.toastRegions.head).abs, 10f)
+      assert(s.bannerHeight < start)
+      assert(!s.toast.needsFrame)
+    }
+  }
+
+  test("rail hints respect dwell time, animate out, and end without input") {
+    val s = new Screen(left, base.display(left), base.theme, Fixed)
+    s.update(Preview.sample(base, left, None), full, full, Size(376, 100), 0)
+    val b = s.rail.bounds("launcher").get
+    s.pointer(s.rail, Point(b.cx, b.cy), 100000000)
+    val due = s.hintDeadline
+    assert(due > 100000000 && due < 1000000000)
+    s.showHint(due - 1)
+    assertEquals(s.railHint, None)
+    s.showHint(due)
+    s.showHint(due + 60000000)
+    val amount = s.hintAmount
+    assert(s.railHint.nonEmpty && amount > 0 && amount < 1)
+    s.leave()
+    s.showHint(due + 60000000)
+    assertEquals(s.hintAmount, amount)
+    s.showHint(due + 500000000)
+    assertEquals(s.railHint, None)
+    assert(!s.hintMoving)
+  }
 }

@@ -20,6 +20,7 @@ private[shell] object WorkspaceLayout {
       arrows: Vector[(Hit.Page, Rect)],
       label: Rect,
       dim: Float,
+      emphasis: Float,
   )
 
   final case class Frame(
@@ -35,6 +36,7 @@ private[shell] object WorkspaceLayout {
       spread: Float,
       scroll: Float,
       overflow: Float,
+      marker: Float,
   ) {
     def input: Vector[Rect] = if (spread == 0) Vector(panel) else Vector(panel, strip)
     def bounds: Rect = {
@@ -43,7 +45,7 @@ private[shell] object WorkspaceLayout {
     }
     def hit(point: Point): Option[Hit] = {
       if (toggle.contains(point)) Some(Hit.Toggle)
-      else if (spread == 1 && strip.contains(point))
+      else if (spread > .65f && strip.contains(point))
         rows
           .find(_.label.contains(point))
           .filter(_ => point.y >= body.y && point.y < body.bottom)
@@ -51,12 +53,14 @@ private[shell] object WorkspaceLayout {
       else if (!body.contains(point)) None
       else
         rows.find(_.rect.contains(point)).flatMap { row =>
-          if (row.dim > 0) Some(Hit.Expand(row.space.id))
+          if (row.dim > .35f) Some(Hit.Expand(row.space.id))
           else if (row.tiles.isEmpty) Some(Hit.Space(row.space.id))
           else
             row.arrows
               .collectFirst { case (key, r) if r.contains(point) => key }
-              .orElse(row.tiles.collectFirst { case (w, r) if r.contains(point) => Hit.Tile(w.id) })
+              .orElse(row.tiles.reverseIterator.collectFirst {
+                case (w, r) if r.contains(point) => Hit.Tile(w.id)
+              })
         }
     }
   }
@@ -136,6 +140,7 @@ private[shell] object WorkspaceLayout {
       pages: Map[Long, Int],
       toggleWidth: Float,
       modules: Vector[Rect] = Vector.empty,
+      aimOffset: Float = 0,
   ): Frame = {
     val rail = Chrome.rail(area, bar)
     val width = (area.w - bar.margin - bar.width - 12).max(1).min(560)
@@ -157,10 +162,16 @@ private[shell] object WorkspaceLayout {
     val full = ideal.zipWithIndex.map { (h, i) =>
       if (i == index) main else (h * factor).max(46)
     }
-    val heights = full.zipWithIndex.map((h, i) => if (i == index) main else mix(nearby, h))
+    // Interpolate the focus in workspace coordinates. Adjacent rows exchange height,
+    // so the viewport travels through the same mosaic even when reversing mid-flight.
+    val aim = (index + aimOffset).max(0).min((spaces.size - 1).toFloat)
+    def weight(i: Int) = (1 - (i - aim).abs).max(0)
+    val heights = full.zipWithIndex.map { (h, i) =>
+      mix(nearby + (main - nearby) * weight(i), h)
+    }
     val positions = heights.scanLeft(0f)((y, h) => y + h + 8)
-    val above = if (index > 0) nearby + 8 else 0f
-    val below = if (index + 1 < spaces.size) nearby + 8 else 0f
+    val above = aim.min(1) * (nearby + 8)
+    val below = (spaces.size - 1 - aim).min(1) * (nearby + 8)
     val fullHeight = full.sum + (spaces.size - 1) * 8
     val visible = mix(main + above + below, fullHeight.min(height))
     val overflow = (fullHeight - height).max(0)
@@ -168,8 +179,9 @@ private[shell] object WorkspaceLayout {
     val initial = fullAbove + main / 2 - (anchor.cy - 60)
     val scroll = offset.getOrElse(initial).max(0).min(overflow)
     val before = mix(above, fullAbove - scroll)
-    val origin = positions(index) - before
-    val top = (anchor.cy - 48 - before - main / 2)
+    val origin = mix(aim * (nearby + 8) - above, scroll)
+    val focusY = anchor.cy + (aim - index) * anchor.h
+    val top = (mix(focusY, anchor.cy) - 48 - before - main / 2)
       .min(area.h - visible - 72)
       .max(12)
     val panel = Rect(x, top, width, visible + 60)
@@ -183,7 +195,8 @@ private[shell] object WorkspaceLayout {
     }
     val strip = Rect(rail.x, start, rail.w, end - start)
     val rows = spaces.indices.flatMap { i =>
-      val dim = if (i == index) 0f else 1 - spread
+      val emphasis = mix(weight(i), if (i == index) 1f else 0f)
+      val dim = (1 - weight(i)) * (1 - spread)
       val inset = body.w * .0225f * dim
       val rect =
         Rect(body.x + inset, body.y + positions(i) - origin, body.w - 2 * inset, heights(i))
@@ -192,7 +205,7 @@ private[shell] object WorkspaceLayout {
         val (tiles, arrows) = mosaic(space, grid(i), rect, pages.get(space.id))
         val cy = mix(anchor.cy + (i - index) * anchor.h, rect.cy)
         val label = Rect(rail.x, cy - rect.h / 2, rail.w, rect.h)
-        Row(space, rect, tiles, arrows, label, dim)
+        Row(space, rect, tiles, arrows, label, dim, emphasis)
       }
     }.toVector
     Frame(
@@ -208,6 +221,7 @@ private[shell] object WorkspaceLayout {
       spread,
       scroll,
       overflow,
+      mix(focusY, body.y + fullAbove - scroll + main / 2),
     )
   }
 }

@@ -7,39 +7,46 @@ import waike.ui.*
 import waike.ui.View.*
 
 private[shell] final class Appearance[K](motion: => Boolean) {
+  private val reveal = new Spring()
   private var current = Option.empty[K]
-  private var start = 0L
   private var until = 0L
-  private var entered = false
-  private val rise = 154000000L
-  private val fall = 132000000L
-  private def moving =
-    motion && current.nonEmpty && (until == Long.MaxValue || until - start > rise + fall)
+  private val fall = 166000000L
+  private var retiring = false
+  private var short = false
+  private def exitAt = if (short || until == Long.MaxValue) until else until - fall
 
   def update(entry: Option[(K, Long)], now: Long): Unit = {
     val key = entry.map(_._1)
-    if (key != current) {
-      start = now
-      entered = false
-      current = key
-    }
+    val changed = key != current
+    current = key
     until = entry.fold(0L)(_._2)
+    retiring = false
+    if (changed || short) short = until != Long.MaxValue && until - now < fall + 100000000L
+    if (key.isEmpty || now >= until) reveal.snap(0)
+    else if (!motion || short) reveal.snap(1)
+    else if (changed || (reveal.target == 0 && now < exitAt)) {
+      if (changed) reveal.snap(0)
+      reveal.to(1, now, Spring.Feedback)
+    }
+  }
+
+  def retire(now: Long): Unit = {
+    retiring = true
+    reveal.to(0, now, Spring.Exit, motion)
   }
 
   def deadline(now: Long): Long =
-    if (moving && until != Long.MaxValue && now < until - fall) until - fall else Long.MaxValue
+    if (motion && !retiring && now < exitAt && reveal.target != 0) exitAt else Long.MaxValue
 
-  def needsFrame(now: Long): Boolean = moving && (!entered || now >= until - fall)
+  def needsFrame(now: Long): Boolean = current.nonEmpty && motion &&
+    (reveal.moving || (!retiring && reveal.target != 0 && now >= exitAt))
 
   def opacity(now: Long): Float = {
-    if (current.isEmpty || now >= until) 0
-    else if (!moving) 1
-    else {
-      val t = ((now - start).toFloat / rise).max(0).min(1)
-      entered = t >= 1
-      val left = if (until == Long.MaxValue) 1f else ((until - now).toFloat / fall).max(0).min(1)
-      (1 - (1 - t) * (1 - t) * (1 - t)) * left * left * (3 - 2 * left)
-    }
+    if (current.isEmpty || now >= until || (retiring && !motion)) reveal.snap(0)
+    else if (!motion) reveal.snap(1)
+    else if (!retiring && now >= exitAt && reveal.target != 0)
+      reveal.to(0, exitAt, Spring.Exit)
+    reveal.advance(now)
   }
 
   def paint[A](c: Canvas, size: Size, scene: Scene[A], now: Long, travel: Float): Unit = {

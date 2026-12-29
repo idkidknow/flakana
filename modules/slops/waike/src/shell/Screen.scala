@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Bar, Module, OsdPosition, OsdSettings, Side, Theme, ToastPosition}
+import waike.config.{Bar, Module, OsdPosition, OsdSettings, Side, Theme}
 import waike.graphics.*
 import waike.shell.panels.PanelView
 import waike.ui.*
@@ -24,30 +24,35 @@ private[waike] final class Screen(
   private var sheetSize = Size(0, 0)
   private var toastSize = Size(0, 0)
   private var frame = Rect(0, 0, 0, 0)
-  private case class Transition(start: Rect, time: Long, fade: Boolean)
-  private var glide = Option.empty[Transition]
+  private val geometry = new SpringRect(frame)
+  private val blend = new Spring(1)
+  private def settleFrame(): Unit = {
+    geometry.snap(frame)
+    blend.snap(1)
+  }
   private var drawn = frame
   private var origin = frame.origin
-  private var requestedHeight = 100
-  def bannerHeight: Int = requestedHeight
   private var sheetTime = 0L
-  private var paintTime = 0L
-  private var countdown = false
-  private var nextTick = Long.MaxValue
-  private var toastMotion = Map.empty[Int, Appearance[Int]]
-  private var cards = Vector.empty[(Int, Rect)]
-  def toastRegions: Vector[Rect] = cards.map(_._2)
-  def toastAt(p: Point): Option[Int] = cards.collectFirst { case (id, r) if r.contains(p) => id }
+  private val stack = new ToastStack(toast, metrics, theme.motion)
+  def bannerHeight: Int = stack.bannerHeight
+  def toastVisible: Boolean = stack.visible
+  def toastRegions: Vector[Rect] = stack.regions
+  def toastAt(p: Point): Option[Int] = stack.at(p)
   private val indicatorMotion = new Appearance[Gauge](theme.motion)
   private var anchorY = Option.empty[Float]
-  private var target = 0f
-  private var from = 0f
-  private var started = 0L
-  private var progress = 0f
+  private val reveal = new Spring()
+  private def progress = reveal.value
   private var over = Option.empty[Scene[Message]]
   private var overSince = 0L
   private var lastTip = Option.empty[String]
   private var hintShown = false
+  private case class Hint(scene: Scene[Message], text: String, anchor: Rect)
+  private var hint = Option.empty[Hint]
+  private val hintReveal = new Spring()
+  def hintAmount: Float = hintReveal.value
+  def hintMoving: Boolean = hintReveal.moving
+  private var hintChanged = false
+  def hintDirty: Boolean = hintChanged || hintMoving
   private val hintDelay = 340000000L
   private def showStats(model: Model): Boolean = {
     val b = model.bar(name)
@@ -107,19 +112,13 @@ private[waike] final class Screen(
 
   def panelBounds: Rect = frame
   def railBounds: Rect = if (bar.enabled) Chrome.rail(railSize, bar) else Rect(0, 0, 0, 0)
-  def toastDirty(now: Long): Boolean = {
-    val due = countdown && now >= nextTick
-    if (due) nextTick = now + 40000000L
-    due || toast.needsFrame || toastMotion.valuesIterator.exists(_.needsFrame(now))
-  }
+  def advanceToast(now: Long): Boolean = stack.advance(now)
   def indicatorDirty(now: Long): Boolean = indicator.needsFrame || indicatorMotion.needsFrame(now)
   def deadline(now: Long): Long =
-    toastMotion.valuesIterator.foldLeft(
-      hintDeadline.min(nextTick).min(indicatorMotion.deadline(now))
-    )((d, m) => d.min(m.deadline(now)))
-  def showing = target > 0 || progress > 0
-  def closing = target == 0 && progress > 0
-  def animating = progress != target || glide.nonEmpty ||
+    hintDeadline.min(stack.deadline(now)).min(indicatorMotion.deadline(now))
+  def showing = reveal.target > 0 || reveal.moving
+  def closing = reveal.target == 0 && reveal.moving
+  def animating = reveal.moving || geometry.moving || blend.moving ||
     last
       .filter(_.panel == Panel.Settings)
       .flatMap(_.editor)
@@ -130,20 +129,7 @@ private[waike] final class Screen(
   }
   def contentOrigin: Point = origin
 
-  private def elapsed(now: Long) =
-    glide.fold(1f)(g => ((now - g.time) / (if (g.fade) 164000000f else 112000000f)).max(0).min(1))
-  def paintedFrame(now: Long): Rect = glide.fold(frame) { g =>
-    val start = g.start
-    val t = elapsed(now)
-    val k = 1 - (1 - t) * (1 - t) * (1 - t)
-    def lerp(a: Float, b: Float): Float = a + (b - a) * k
-    Rect(
-      lerp(start.x, frame.x),
-      lerp(start.y, frame.y),
-      lerp(start.w, frame.w),
-      lerp(start.h, frame.h),
-    )
-  }
+  def paintedFrame(now: Long): Rect = geometry.advance(now)
 
   private def anchor(popup: Popup, screen: Size): Float = {
     val id = popup.panel match {
@@ -200,12 +186,14 @@ private[waike] final class Screen(
       railSize = railArea
       rail.update(new Rail(state, name, railSize).view, railSize)
     }
+    if (!theme.motion) {
+      reveal.snap(reveal.target)
+      settleFrame()
+    }
     if (current.nonEmpty != last.nonEmpty) {
-      glide = None
-      from = progress
-      target = if (current.isDefined) 1 else 0
-      started = now
-      if (!theme.motion) progress = target
+      settleFrame()
+      if (current.isDefined) reveal.to(1, now, Spring.Panel, theme.motion)
+      else reveal.to(0, now, Spring.Exit, theme.motion)
       if (!showing) sheet.reset()
       hideHint()
     }
@@ -233,25 +221,19 @@ private[waike] final class Screen(
           frame = panel.frame(preferred, anchorY.getOrElse(area.h / 2))
           frame.size
         }
-        if (resized || settings || switchingTab) glide = None
-        if (last.exists(p => p.panel != popup.panel || p.confirm != popup.confirm)) {
-          hideHint()
-          if (theme.motion && !resized && progress == 1 && !switchingTab) {
-            val start =
-              if (
-                (frame.cy - previousFrame.cy).abs <= 240 && !settings && !last.exists(
-                  _.panel == Panel.Settings
-                )
-              ) previousFrame
-              else frame.copy(y = frame.y + (previousFrame.cy - frame.cy).sign * 14)
-            glide = Some(Transition(start, now, fade = true))
+        val switching = last.exists(p => p.panel != popup.panel || p.confirm != popup.confirm)
+        if (switching) hideHint()
+        if (!theme.motion || resized || progress != 1) settleFrame()
+        else if (switching) {
+          val far = (frame.cy - previousFrame.cy).abs > 240
+          geometry.to(frame, now, if (far) Spring.Layout else Spring.Resize)
+          if (!switchingTab) {
+            blend.snap(0)
+            blend.to(1, now, Spring.Feedback)
           }
-        } else if (
-          popup.searchable && progress == 1 && theme.motion && !resized &&
-          last.exists(_.searchable) && frame.size != oldSize
-        ) {
-          glide = Some(Transition(previousFrame, now, fade = false))
-        }
+        } else if (popup.searchable && last.exists(_.searchable) && frame.size != oldSize)
+          geometry.to(frame, now, Spring.Resize)
+        else if (geometry.target != frame) settleFrame()
         if (settings)
           state.editor
             .foreach(e =>
@@ -287,53 +269,15 @@ private[waike] final class Screen(
       state.indicator.filter(_.output == name).map(i => (i.gauge, i.until)),
       now,
     )
-    countdown = options.toastCountdown && banners.exists(t =>
-      t.notice.nonEmpty && !t.sticky && t.pausedAt.isEmpty
-    )
-    if (!countdown) nextTick = Long.MaxValue
-    else if (nextTick == Long.MaxValue) nextTick = now
-    if (banners.isEmpty) {
-      if (cards.nonEmpty) toast.reset()
-      cards = Vector.empty
-      toastMotion = Map.empty
-    } else if (
-      resized || toastSize != toastArea || recolor || cards.isEmpty || before.forall(m =>
+    val moved = before.exists(_.settings.services.toastPosition != options.toastPosition)
+    if (
+      resized || toastSize != toastArea || recolor || before.forall(m =>
         m.settings.services != options || m.toasts != state.toasts ||
           m.inbox != state.inbox || m.apps != state.apps || m.popup != state.popup
       )
     ) {
       toastSize = toastArea
-      val bottom = options.toastPosition == ToastPosition.BottomLeft ||
-        options.toastPosition == ToastPosition.BottomRight
-      val ordered = if (bottom) banners.reverse else banners
-      val room = (railArea.h - 32).max(100) + 8 * (ordered.size - 1)
-      val expanded = ordered.count(_.expanded)
-      val collapsedHeight = (room / ordered.size).min(if (expanded > 0) 184f else room)
-      val expandedHeight = (room - collapsedHeight * (ordered.size - expanded)) / expanded.max(1)
-      toastMotion = ordered.map { t =>
-        val motion = toastMotion.getOrElse(t.id, new Appearance[Int](theme.motion))
-        motion.update(Some((t.id, t.deadline)), now)
-        t.id -> motion
-      }.toMap
-      val views = ordered.map { t =>
-        val motion = toastMotion(t.id)
-        val queued = if (t == banners.last) state.toasts.waiting.count(_.output == name) else 0
-        Banner
-          .toast(t, state, metrics, toastSize.w, paintTime, queued)
-          .maxHeight((if (t.expanded) expandedHeight else collapsedHeight).floor)
-          .layer { (c, r, draw) =>
-            val a = motion.opacity(paintTime)
-            c.saved {
-              c.translate(0, (if (bottom) 7 else -7) * (1 - a))
-              c.opacity(r, a)(draw())
-            }
-          }
-      }
-      toast.update(View.column(-8)(views*).keyed("stack")) { size =>
-        requestedHeight = size.h.ceil.toInt.max(1)
-        Size(toastSize.w, requestedHeight.toFloat)
-      }
-      cards = ordered.flatMap(t => toast.bounds(t.key).map(r => t.id -> r.inset(10)))
+      stack.update(state, banners, toastArea, railArea.h, now, moved || resized || current.nonEmpty)
     }
     last = current
     previous = Some(state)
@@ -363,42 +307,36 @@ private[waike] final class Screen(
   }
 
   def railHint: Option[(String, Int)] =
-    if (bar.enabled && hintShown && !showing && over.contains(rail))
-      rail.tooltip.map { (text, r) =>
-        val y = (r.cy - Chrome.hintHeight / 2).min(railSize.h - Chrome.hintHeight).max(0).round
-        (text, y)
-      }
-    else None
+    hint.filter(h => h.scene == rail && bar.enabled && !showing).map { h =>
+      val y = (h.anchor.cy - Chrome.hintHeight / 2).min(railSize.h - Chrome.hintHeight).max(0).round
+      (h.text, y)
+    }
 
   def paintSheet(c: Canvas, now: Long): Unit = {
     // A delayed frame callback must still paint the end of a transition preview.
     sheetTime = now
-    if (progress != target) {
-      val duration = if (target == 0) 155000000f else 210000000f
-      val t = ((now - started) / duration).max(0).min(1)
-      val ease = if (target == 0) t * t * (3 - 2 * t) else 1 - (1 - t) * (1 - t) * (1 - t)
-      progress = if (t == 1) target else from + (target - from) * ease
-    }
+    reveal.advance(now)
     sheet.advance(now)
-    val phase = elapsed(now)
-    val blend = if (glide.exists(_.fade)) phase else 1f
+    val alpha = blend.advance(now)
     drawn = paintedFrame(now)
     val offset = drawn.w * (1 - progress) * (if (bar.side == Side.Right) 1 else -1)
-    origin = Point(drawn.x + offset, drawn.y + (1 - blend) * 5)
-    if (phase == 1) glide = None
+    origin = Point(drawn.x + offset, drawn.y + (1 - alpha) * 5)
     Chrome.attached(c, drawn, bar.side, panelTheme, progress) {
-      c.translate(drawn.x, drawn.y + (1 - blend) * 5)
-      c.opacity(frame.size.bounds, (blend * 1.35f).min(1f))(sheet.paint(c))
+      c.translate(drawn.x, drawn.y + (1 - alpha) * 5)
+      c.opacity(frame.size.bounds, alpha)(sheet.paint(c))
     }
     // Release closures retaining the undo history after the exit animation.
     if (!showing) sheet.reset()
-    if (hintShown && over.contains(sheet) && progress == 1) sheet.tooltip.foreach { (text, r) =>
-      Chrome.bubble(c, frame, panelTheme, text, r.offset(frame.x, frame.y))
+    if (progress == 1) hint.filter(_.scene == sheet).foreach { h =>
+      val anchor = h.anchor.offset(origin.x, origin.y)
+      c.saved {
+        c.translate(0, (if (anchor.y >= drawn.y + 52) 4 else -4) * (1 - hintAmount))
+        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, panelTheme, h.text, anchor))
+      }
     }
   }
 
   def paintToast(c: Canvas, now: Long): Unit = {
-    paintTime = now
     toast.advance(now)
     toast.paint(c)
   }
@@ -411,9 +349,23 @@ private[waike] final class Screen(
 
   def hintDeadline: Long =
     if (lastTip.nonEmpty && !hintShown && !closing) overSince + hintDelay else Long.MaxValue
-  def showHint(now: Long): Unit = if (now >= hintDeadline) {
-    hintShown = true
-    if (over.contains(sheet)) sheet.invalidate()
+  def showHint(now: Long): Unit = {
+    if (now >= hintDeadline) hintShown = true
+    val next = for {
+      scene <- over if hintShown
+      (text, r) <- scene.tooltip if lastTip.contains(text)
+    } yield Hint(scene, text, r)
+    val previous = hint
+    val amount = hintAmount
+    if (next.isDefined) hint = next
+    hintReveal.to(if (next.isDefined) 1 else 0, now, Spring.Feedback, theme.motion)
+    hintReveal.advance(now)
+    if (next.isEmpty && hintAmount == 0) hint = None
+    // A slow first configure can skip directly to rest. Publish that last frame too.
+    hintChanged = previous != hint || amount != hintAmount
+    if (hintDirty) {
+      if (previous.exists(_.scene == sheet) || hint.exists(_.scene == sheet)) sheet.invalidate()
+    }
   }
   def leave(): Unit = {
     hideHint()

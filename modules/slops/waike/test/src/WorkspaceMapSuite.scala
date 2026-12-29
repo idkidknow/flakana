@@ -129,6 +129,105 @@ class WorkspaceMapSuite extends FunSuite {
     assertEquals(page(0, first.overflow).rows.last.space, many.last)
   }
 
+  test("retargeting a preview exchanges height, opacity and anchor without replacing the rows") {
+    def at(index: Int, offset: Float) = layout(
+      screen,
+      Bar(),
+      spaces,
+      windows,
+      index,
+      anchor.offset(0, (index - 2) * 30f),
+      group,
+      0,
+      None,
+      Map.empty,
+      110,
+      aimOffset = offset,
+    )
+    val initial = at(2, 0)
+    val first = at(3, -1)
+    assertEquals(first.panel, initial.panel)
+    assertEquals(first.rows, initial.rows)
+    assertEquals(first.marker, initial.marker)
+    val mid = at(3, -.5f)
+    val old = mid.rows.find(_.space.id == 12L).get
+    val next = mid.rows.find(_.space.id == 13L).get
+    assertEquals(old.rect.h, next.rect.h)
+    assertEquals(old.dim, .5f)
+    assertEquals(next.emphasis, .5f)
+    assertEquals(old.rect.bottom + 8, next.rect.y)
+    assertEquals(mid.marker, anchor.cy + 15)
+    assertEquals(mid.rows, at(2, .5f).rows)
+    assertEquals(at(0, 0).rows.size, 2)
+    assertEquals(at(4, 0).rows.size, 2)
+  }
+
+  test("outgoing tile emphasis decays independently of incoming title and icon movement") {
+    val f = layout(screen, Bar(), spaces, windows, 2, anchor, group, 1, None, Map.empty, 110)
+    val m = new WorkspaceMotion
+    val a = Hit.Tile(1)
+    val b = Hit.Tile(2)
+    m.feedback(f, Some(a), 0, true)
+    m.feedback(f, Some(a), 70000000, true)
+    val first = m.strength(a)
+    assert(first > .5f && first < 1)
+    m.feedback(f, Some(b), 70000000, true)
+    assertEquals(m.strength(a), first)
+    assertEquals(m.lift(2), 0f)
+    m.feedback(f, Some(b), 120000000, true)
+    assert(m.strength(a) > 0 && m.strength(a) < first)
+    assert(m.lift(2) > 0 && m.lift(2) < 1)
+    assert(m.moving)
+    m.feedback(f, None, 130000000, true)
+    m.feedback(f, None, 700000000, true)
+    assert(!m.moving)
+    assertEquals(m.strength(b), 0f)
+    m.feedback(f, Some(b), 900000000, false)
+    assertEquals(m.lift(2), 1f)
+    assertEquals(m.strength(b), 1f)
+    assert(!m.moving)
+  }
+
+  test("the actual animated rectangle wins hit testing while removed windows leave immediately") {
+    def frame(ws: Vector[Window]) =
+      layout(screen, Bar(), spaces, ws, 2, anchor, group, 0, None, Map.empty, 110)
+    val m = new WorkspaceMotion
+    val left = window(1, 1, 1, 500, 500)
+    val right = window(2, 2, 1, 500, 500)
+    val a = frame(Vector(left, right))
+    val b = frame(Vector(right))
+    def tile(f: Frame) = f.rows(1).tiles.last._2
+    m.reflow(a, 0, true)
+    val start = m.reflow(b, 10000000, true)
+    assertEquals(tile(start), tile(a))
+    assertEquals(start.hit(center(a.rows(1).tiles.head._2)), None)
+    val moving = m.reflow(b, 45000000, true)
+    assert(tile(moving).x > tile(b).x && tile(moving).x < tile(a).x)
+    assertEquals(moving.hit(center(tile(moving))), Some(Hit.Tile(2)))
+    assertEquals(tile(m.reflow(b, 800000000, true)), tile(b))
+    assert(!m.moving)
+  }
+
+  test("map dismissal can reverse, and reduced motion finishes a transition in place") {
+    val m = new WorkspaceMotion
+    m.opening(0, false)
+    m.layout(2, false, 0, true)
+    m.layout(2, true, 40000000, true)
+    m.layout(3, true, 110000000, true)
+    assert(m.spread > 0 && m.spread < 1)
+    m.dismiss(110000000)
+    m.layout(3, true, 170000000, true)
+    assert(m.closing && m.amount > 0 && m.amount < 1)
+    val halfway = m.amount
+    m.opening(170000000, false)
+    assertEquals(m.amount, halfway)
+    m.layout(4, false, 190000000, false)
+    assertEquals(m.spread, 0f)
+    assertEquals(m.offset(4), 0f)
+    assertEquals(m.amount, 1f)
+    assert(!m.moving)
+  }
+
   test("rail dwell is cancellable, re-targets faster and closes on popups or workspace removal") {
     val metrics = new Metrics { def width(text: String, font: Font): Float = text.length * 7f }
     val s = new Screen(output, Bar(), model.theme, metrics)

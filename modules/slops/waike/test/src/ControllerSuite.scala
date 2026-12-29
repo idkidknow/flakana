@@ -628,4 +628,18 @@ class ControllerSuite extends FunSuite {
       assertEquals(rowCount, (settings.theme.schemes.size + columns - 1) / columns)
     }
   }
+
+  test("an OSD repeat during exit reverses the same spring without replaying the entrance") {
+    val m = new Appearance[Gauge](true)
+    m.update(Some(Gauge.Speaker -> 1000000000L), 0)
+    assertEquals(m.opacity(500000000), 1f)
+    val t = 890000000L
+    val midway = m.opacity(t)
+    assert(midway > 0 && midway < 1)
+    m.update(Some(Gauge.Speaker -> 1800000000L), t)
+    assertEquals(m.opacity(t), midway)
+    assert(m.opacity(t + 85000000L) > midway)
+    assertEquals(m.opacity(1250000000), 1f)
+    assertEquals(m.opacity(1800000000), 0f)
+  }
 }

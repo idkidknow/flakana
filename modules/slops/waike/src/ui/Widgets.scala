@@ -27,8 +27,8 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
       background: Color = Color.Transparent,
       curve: Float = radius,
   )(child: View[A]): View[A] =
-    stack(child).keyed(id).onClick(action).behind { (c, r, s) =>
-      val highlight = if (s.pressed) .17f else s.hover * .09f
+    stack(child).keyed(id).onClick(action).pressable.behind { (c, r, s) =>
+      val highlight = s.hover * .09f + s.depression.max(0) * .08f
       c.rect(r, background, curve)
       c.rect(r, text.opacity(highlight), curve)
       if (s.focusVisible) c.rect(r.inset(1), accent, curve, 1.5f)
@@ -47,7 +47,7 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
     button(id, action, background, side / 2)(icon(path, glyph, color)).size(side, side).tip(hint)
 
   def switch[A](id: String, enabled: Boolean)(change: Boolean => A): View[A] =
-    switchTrack(enabled).keyed(id).onClick(change(!enabled))
+    switchTrack(enabled).keyed(id).pressable.onClick(change(!enabled))
 
   /** For labeled toggles where a parent button owns the whole hit area. */
   def switchTrack(enabled: Boolean): View[Nothing] =
@@ -57,9 +57,9 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
       c.rect(track, muted.opacity(.24f).mix(accent, on), 11)
       val x = track.x + 11 + on * 16
       c.circle(x, r.cy, 12, text.fade(.14f * s.hover))
-      c.circle(x, r.cy, if (s.pressed) 6 else 7, text.mix(ink, on))
+      c.circle(x, r.cy, 7 - s.depression, text.mix(ink, on))
       if (s.focusVisible) c.rect(track.inset(-2), accent, 14, 1)
-    }.size(42, 30).value(if (enabled) 1 else 0)
+    }.size(42, 30).elasticValue(if (enabled) 1 else 0)
 
   def slider[A](
       id: String,

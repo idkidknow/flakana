@@ -33,17 +33,22 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       bg: Color = Color.Transparent,
       glyph: Float = 19,
   ): View[Message] = {
-    val selected = popup.contains(panel)
-    widgets.iconButton(
-      id,
-      path,
-      Toggle(panel),
-      label,
-      if (selected) p.ink else tint,
-      if (selected) p.accent else bg,
-      side,
-      glyph,
-    )
+    val selected = if (popup.contains(panel)) 1f else 0f
+    val face = paint(side, side) { (c, r, s) =>
+      c.icon(path, r.center(glyph, glyph), tint.mix(p.ink, s.value))
+    }.value(selected)
+    widgets
+      .button(id, Toggle(panel), Color.Transparent, side / 2)(face)
+      .size(side, side)
+      .tip(label)
+      .behind((c, r, s) =>
+        c.rect(
+          r,
+          if (bg == Color.Transparent) p.accent.opacity(s.value) else bg.mix(p.accent, s.value),
+          side / 2,
+        )
+      )
+      .value(selected)
   }
 
   private def workspaces(count: Int): Piece = {
@@ -60,7 +65,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
         val selected = s.value
         val diameter = r.h.min(r.w) - 4
         val tint = if (space.urgent) p.warm else if (space.focused) p.accent else p.secondary
-        val fill = tint.opacity((if (s.pressed) .23f else .12f * s.hover).max(selected))
+        val fill = tint.opacity((.11f * s.depression + .12f * s.hover).max(selected))
         if (bar.workspaceStyle == WorkspaceStyle.Dots) {
           val h = 6 + selected * (diameter - 6)
           val tone =
@@ -68,15 +73,15 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
           c.rect(r.center(6 + 2 * selected, h), tone, 5)
         } else {
           c.rect(r.center(diameter, diameter), fill, diameter / 2)
-          if (empty && !active && s.hover < .4f)
-            c.circle(r.cx, r.cy, 2.6f, p.muted.opacity(.5f))
-          else {
-            val fg = (if (space.urgent) p.warm else p.text).mix(tint.foreground, selected)
-            val icon =
-              window.filter(_ => bar.workspaceStyle == WorkspaceStyle.Icons && s.hover < .6f)
-            icon match {
-              case Some(w) =>
-                val area = r.center(diameter - 7, diameter - 7)
+          val fg = (if (space.urgent) p.warm else p.text).mix(tint.foreground, selected)
+          val appIcon = window.filter(_ => bar.workspaceStyle == WorkspaceStyle.Icons)
+          val number = if (empty) s.hover.max(selected) else if (appIcon.nonEmpty) s.hover else 1f
+          if (empty) c.circle(r.cx, r.cy, 2.6f, p.muted.opacity(.5f * (1 - number)))
+          else
+            appIcon.foreach { w =>
+              val size = (diameter - 7) * (1 - .24f * number)
+              val area = r.center(size, size)
+              c.opacity(r, 1 - number) {
                 if (!application.flatMap(_.icon).exists(path => c.image(path, area)))
                   Icons.symbol(
                     c,
@@ -86,20 +91,25 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
                     fg,
                     application.fold("")(_.command),
                   )
-              case None =>
-                c.text(
-                  space.index.toString,
-                  r,
-                  Font(if (compact) 12 else 13, 650),
-                  fg,
-                  Align.Center,
-                )
+              }
             }
+          if (number > 0) c.saved {
+            val scale = .8f + .2f * number
+            c.translate(r.cx * (1 - scale), r.cy * (1 - scale))
+            c.scale(scale, scale)
+            c.text(
+              space.index.toString,
+              r,
+              Font(if (compact) 12 else 13, 650),
+              fg.fade(number),
+              Align.Center,
+            )
           }
         }
         if (space.urgent) c.circle(r.right - 4, r.cy - 8, 2.6f, p.warm)
         if (s.focusVisible) c.rect(r.inset(1), p.accent, 14, 1)
       }.keyed(s"workspace-${space.id}")
+        .pressable
         .onClick(Workspace(space.id))
         .value(if (active) 1 else 0)
       tile
@@ -165,9 +175,9 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       else words.date(today, short = true)
     Piece(
       widgets
-        .button("clock", Toggle(Panel.Calendar), if (selected) p.surface else Color.Transparent)(
-          face
-        )
+        .button("clock", Toggle(Panel.Calendar))(face)
+        .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), widgets.radius))
+        .value(if (selected) 1 else 0)
         .tip(title)
         .onSecondary(Timer),
       height,
@@ -220,15 +230,15 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       Piece(
         column()(indicators*)
           .pad(0, 4)
-          .surface(
+          .behind((c, r, s) => c.rect(r, p.surface.mix(p.accent, .18f * s.value), side / 2))
+          .value(
             if (
               popup.exists(p =>
-                p == Panel.Controls || p == Panel.Audio || p == Panel.Network || p == Panel.Appearance || p == Panel.Settings
+                p == Panel.Controls || p == Panel.Audio ||
+                  p == Panel.Network || p == Panel.Appearance || p == Panel.Settings
               )
-            )
-              p.surface.mix(p.accent, .18f)
-            else p.surface,
-            side / 2,
+            ) 1
+            else 0
           )
           .keyed("status"),
         indicators.size * h + 8,
@@ -272,15 +282,18 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       }
       val glyph = paint(side, side) { (c, r, s) =>
         c.rect(r, p.accent.mix(p.secondary, s.hover * .8f), side * .41f)
-        val length = (if (s.pressed) 21 else 24) + s.hover * 2
-        if (popup.exists(_.inHub)) c.icon(Icons.close, r.center(21, 21), p.ink)
-        else c.icon(Icons.mark, r.center(length, length), p.ink, 0)
+        val length = (24 + s.hover * 2) * (1 - .2f * s.value)
+        if (s.value < 1) c.icon(Icons.mark, r.center(length, length), p.ink.fade(1 - s.value), 0)
+        val cross = 16 + 5 * s.value
+        if (s.value > 0) c.icon(Icons.close, r.center(cross, cross), p.ink.fade(s.value))
         if (state.desktop.overview) c.circle(r.right - 3, r.y + 3, 3, p.warm)
       }
       Some(
         Piece(
           glyph
             .keyed("launcher")
+            .pressable
+            .value(if (popup.exists(_.inHub)) 1 else 0)
             .onClick(Toggle(if (popup.exists(_.inHub)) Panel.Home else target))
             .onSecondary(Overview)
             .onMiddle(Toggle(Panel.Settings))
@@ -302,6 +315,8 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
                  if (!file.exists(f => c.image(f, bounds)))
                    Icons.symbol(c, app, app, bounds, p.text)
                })
+               .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), widgets.radius))
+               .value(if (popup.contains(Panel.Windows)) 1 else 0)
                .tip(tip)
            } else button("windows", Icons.windows, tip, Panel.Windows, p.muted))
           .onSecondary(Overview),
@@ -312,7 +327,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     case Module.Media =>
       info.track.filter(_ => bounds.h >= 580).map { track =>
         val media = paint(side, side) { (c, r, s) =>
-          c.circle(r.cx, r.cy, side / 2, p.secondary.opacity(.14f + s.hover * .09f))
+          c.circle(r.cx, r.cy, side / 2, p.secondary.opacity(.14f + s.hover * .09f + s.value * .2f))
           val cover = bar.mediaCover && track.art.exists(file =>
             c.saved {
               c.roundClip(r, side / 2)
@@ -327,6 +342,8 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
               if (track.playing) 1.8f else 0,
             )
         }.keyed("media")
+          .pressable
+          .value(if (popup.contains(Panel.Media)) 1 else 0)
           .onClick(Toggle(Panel.Media))
           .onSecondary(Playback(Transport.PlayPause))
           .onStep(d => Playback(if (d > 0) Transport.Next else Transport.Previous))
@@ -350,6 +367,8 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
         Piece(
           widgets
             .button("stats", Toggle(Panel.Performance))(rings)
+            .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), widgets.radius))
+            .value(if (popup.contains(Panel.Performance)) 1 else 0)
             .tip(s"CPU ${stats.cpu}%   ·   RAM ${stats.memory}%"),
           side,
         )

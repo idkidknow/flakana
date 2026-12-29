@@ -29,7 +29,7 @@ private[ui] final class Reorder[A](val handle: Node[A], origin: Point) {
 
   def scroll(root: Node[A], elapsed: Float): Boolean =
     lifted && root.hit(pointer, _.scrollable).exists { region =>
-      val b = region.bounds
+      val b = region.shown
       val edge = (b.h * .18f).min(32)
       val speed = (pointer.y - b.bottom + edge).max(0) - (b.y + edge - pointer.y).max(0)
       speed != 0 && region.scrollBy(speed * elapsed * .014f)
@@ -39,9 +39,9 @@ private[ui] final class Reorder[A](val handle: Node[A], origin: Point) {
     source <- handle.events.source
     slot <- root.hit(pointer, _.events.destination.isDefined)
     id <- slot.events.destination
-    side = if (pointer.y < slot.bounds.cy) Insertion.Before else Insertion.After
+    side = if (pointer.y < slot.shown.cy) Insertion.Before else Insertion.After
     result <- source.onDrop(id, side)
-  } yield (result, slot.bounds, side)
+  } yield (result, slot.shown, side)
 
   def drop(root: Node[A]): Option[A] = target(root).map(_._1)
 

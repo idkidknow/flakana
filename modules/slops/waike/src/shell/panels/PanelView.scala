@@ -170,6 +170,6 @@ private[waike] final class PanelView(
       stack(natural.scroll("viewport"))
     } else contents
     val padded = if (popup.panel == Panel.Settings) content else content.pad(pad, 20)
-    padded.keyed(popup.panel.toString)
+    padded.keyed(if (popup.panel.inHub) "hub" else popup.panel.toString)
   }
 }

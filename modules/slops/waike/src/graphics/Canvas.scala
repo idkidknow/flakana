@@ -54,7 +54,7 @@ final class Graphics private (
   private[graphics] val pixels = new BitmapCache(Graphics.pictureBudget)
   private[graphics] val icons = new BitmapCache(Graphics.iconBudget)
   private val tints = new Cache[String, Option[Color]](128)(_ => ())
-  private val filters = new Cache[Float, Handle](4)(sk_imagefilter_unref)
+  private val filters = new Cache[Float, Handle](10)(sk_imagefilter_unref)
   private[graphics] def softFocus(sigma: Float): Handle = filters(sigma) {
     checked("SkImageFilter", sk_imagefilter_new_blur(sigma, sigma, 3, null, null))
   }
@@ -233,15 +233,16 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
   }
 
   /** Composite a group once so overlaps inside the group stay opaque. */
-  def opacity(area: Rect, alpha: Float, soften: Boolean = false)(content: => Unit): Unit =
-    if (alpha >= 1 && !soften) content
+  def opacity(area: Rect, alpha: Float, blur: Float = 0)(content: => Unit): Unit =
+    if (alpha >= 1 && blur <= 0) content
     else if (alpha > 0) {
-      if (soften) sk_paint_set_imagefilter(brush, graphics.softFocus(.85f))
+      val sigma = (blur * 10).round / 10f
+      if (sigma > 0) sk_paint_set_imagefilter(brush, graphics.softFocus(sigma))
       try
         bounds(area)(r => {
           sk_canvas_save_layer(native, r, paint(Color.White.opacity(alpha))); ()
         })
-      finally if (soften) sk_paint_set_imagefilter(brush, null)
+      finally if (sigma > 0) sk_paint_set_imagefilter(brush, null)
       try content
       finally sk_canvas_restore(native)
     }

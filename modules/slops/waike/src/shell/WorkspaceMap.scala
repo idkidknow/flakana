@@ -15,9 +15,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   private var selected = Option.empty[Long]
   private var full = false
   private var armed = false
-  private var start = 0L
-  private var from = 0f
-  private var opened = 0L
+  private var motion = new WorkspaceMotion
   private var scroll = Option.empty[Float]
   private var pages = Map.empty[Long, Int]
   private var pointer = Option.empty[Point]
@@ -31,13 +29,13 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   def deadline: Long = timer.fold(Long.MaxValue)(_._2)
   def visible: Boolean = selected.isDefined
   def hovering: Boolean = target.nonEmpty
-  private def target = for {
-    frame <- painted
-    p <- pointer
+  private def offset(frame: Frame): Float =
+    frame.panel.w * (1 - motion.amount) * (if (frame.rail.x < frame.panel.x) -1 else 1)
+  private def hit(frame: Frame, dx: Float) = pointer.flatMap { p =>
     // Chrome.attached translates the content while the panel is sliding into view.
-    local = if (frame.panel.contains(p)) Point(p.x - slide, p.y) else p
-    hit <- frame.hit(local)
-  } yield hit
+    frame.hit(if (frame.panel.contains(p)) Point(p.x - dx, p.y) else p)
+  }
+  private def target = painted.flatMap(hit(_, slide))
   private def railId = rail.hovered
     .filter(_.startsWith("workspace-"))
     .flatMap(_.stripPrefix("workspace-").toLongOption)
@@ -50,10 +48,11 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     pressed = None
     middle = None
     dirty = true
-    if (visible) schedule(Delay.Dismiss, now, 265) else timer = None
+    if (visible && !motion.closing) schedule(Delay.Dismiss, now, 265) else timer = None
   }
 
   def onRail(now: Long): Unit = railId match {
+    case Some(id) if motion.closing => show(id, false, now)
     case Some(id) if !full && !selected.contains(id) =>
       schedule(Delay.Preview(id), now, if (visible) 85 else 235)
     case Some(_) => timer = None
@@ -64,7 +63,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     val old = target
     pointer = Some(p)
     if (old != target) dirty = true
-    if (!full && painted.exists(f => f.rows.exists(r => r.space == f.main && r.rect.contains(p))))
+    if (!full && painted.exists(_.rows.exists(r => r.emphasis > .5f && r.rect.contains(p))))
       armed = true
     target match {
       case Some(Hit.Expand(id)) if !full && armed && pressed.isEmpty =>
@@ -74,6 +73,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   }
 
   def close(): Unit = {
+    if (visible) motion = new WorkspaceMotion
     selected = None
     timer = None
     full = false
@@ -87,27 +87,17 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     scroll = None
   }
 
-  private def progress(now: Long): Float = {
-    val t = ((now - start) / 260000000f).min(1).max(0)
-    val end = if (full) 1f else 0f
-    if (t >= 1) end else from + (end - from) * t * t * (3 - 2 * t)
-  }
-
   private def show(id: Long, expanded: Boolean, now: Long): Unit = {
-    if (!visible) opened = now
+    motion.opening(now, expanded)
     selected = Some(id)
     full = expanded
-    from = if (full) 1 else 0
-    start = now
     timer = None
     armed = false
     scroll = None
     dirty = true
   }
 
-  private def expand(value: Boolean, now: Long): Unit = {
-    from = progress(now)
-    start = now
+  private def expand(value: Boolean): Unit = {
     full = value
     armed = false
     timer = None
@@ -130,7 +120,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     }
   }
 
-  def button(button: PointerButton, down: Boolean, now: Long): Option[Message] = {
+  def button(button: PointerButton, down: Boolean): Option[Message] = {
     if (button != PointerButton.Primary) return None
     timer = None
     if (down) {
@@ -140,8 +130,8 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       val hit = pressed.filter(target.contains)
       pressed = None
       hit.flatMap {
-        case Hit.Toggle => expand(!full, now); None
-        case Hit.Expand(_) => expand(true, now); None
+        case Hit.Toggle => expand(!full); None
+        case Hit.Expand(_) => expand(true); None
         case Hit.Page(id, first) => pages = pages.updated(id, first); dirty = true; None
         case Hit.Tile(id) => close(); Some(Message.Window(id))
         case Hit.Space(id) => close(); Some(Message.Workspace(id))
@@ -161,14 +151,18 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       if (now >= deadline) {
         timer.foreach {
           case (Delay.Preview(id), _) => show(id, false, now)
-          case (Delay.Expand(id), _) => if (target.contains(Hit.Expand(id))) expand(true, now)
-          case (Delay.Dismiss, _) => close()
+          case (Delay.Expand(id), _) => if (target.contains(Hit.Expand(id))) expand(true)
+          case (Delay.Dismiss, _) => motion.dismiss(now)
         }
         timer = None
       }
       selected.foreach { id =>
-        if (rail.bounds(s"workspace-$id").isEmpty || !state.workspaces(name).exists(_.id == id))
-          close()
+        val index = state.workspaces(name).indexWhere(_.id == id)
+        if (index < 0 || rail.bounds(s"workspace-$id").isEmpty) close()
+        else {
+          motion.layout(index, full, now, state.theme.motion)
+          if (motion.closing && motion.amount == 0) close()
+        }
       }
     }
   }
@@ -176,36 +170,43 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   def frame(now: Long, state: Model, area: Size): Frame = {
     val id = selected.get
     val spaces = state.workspaces(name)
-    val toggle = WorkspaceMapView.toggle(state.labels, full)
-    val spread = if (state.theme.motion) progress(now) else if (full) 1f else 0f
-    WorkspaceLayout.layout(
+    val index = spaces.indexWhere(_.id == id)
+    def width(expanded: Boolean) =
+      (metrics.width(WorkspaceMapView.toggle(state.labels, expanded), WorkspaceMapView.small) + 44)
+        .min(area.w * .4f)
+    val frame = WorkspaceLayout.layout(
       area,
       state.bar(name),
       spaces,
       state.desktop.windows,
-      spaces.indexWhere(_.id == id),
+      index,
       rail.bounds(s"workspace-$id").get,
       rail.bounds("workspaces").get,
-      spread,
+      motion.spread,
       scroll,
       pages,
-      (metrics.width(toggle, WorkspaceMapView.small) + 44).min(area.w * .4f),
+      width(false) * (1 - motion.spread) + width(true) * motion.spread,
       rail.childBounds.collect { case (key, r) if key != "rail-background" => r },
+      motion.offset(index),
     )
+    val placed = motion.reflow(frame, now, state.theme.motion)
+    // Track a tile passing under a still pointer. Clicks continue to use the last painted frame.
+    motion.feedback(placed, hit(placed, offset(placed)), now, state.theme.motion)
+    placed
   }
 
+  def input(frame: Frame): Vector[Rect] = if (motion.closing) Vector.empty else frame.input
+
   def changed(state: Model, frame: Frame): Boolean =
-    dirty || !painted.contains(frame) || previous.forall(m =>
+    dirty || motion.moving || !painted.contains(frame) || previous.forall(m =>
       m.theme != state.theme || m.apps != state.apps || m.settings != state.settings
     )
 
-  def paint(c: Canvas, state: Model, frame: Frame, now: Long): Unit = {
-    val t = if (state.theme.motion) ((now - opened) / 150000000f).max(0).min(1) else 1f
+  def paint(c: Canvas, state: Model, frame: Frame): Unit = {
     painted = Some(frame)
     previous = Some(state)
-    dirty = t < 1
-    val reveal = 1 - (1 - t) * (1 - t) * (1 - t)
-    slide = frame.panel.w * (1 - reveal) * (if (frame.rail.x < frame.panel.x) -1 else 1)
-    WorkspaceMapView.paint(c, frame, state, state.bar(name), full, target, reveal)
+    dirty = motion.moving
+    slide = offset(frame)
+    WorkspaceMapView.paint(c, frame, state, state.bar(name), motion)
   }
 }

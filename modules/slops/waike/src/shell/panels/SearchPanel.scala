@@ -53,6 +53,22 @@ private final class SearchPanel(ctx: PanelView) {
     ).pad(14, 0).surface(palette.surface, widgets.radius, palette.accent.opacity(.34f)).height(50)
   }
 
+  private def chevron(open: Boolean) =
+    paint(15, 15) { (c, r, s) =>
+      val angle = math.Pi * s.value
+      val cos = math.cos(angle).toFloat
+      val sin = math.sin(angle).toFloat
+      def point(x: Float, y: Float) = Point(r.cx + x * cos - y * sin, r.cy + x * sin + y * cos)
+      val a = point(-4, -2)
+      val b = point(0, 2)
+      val d = point(4, -2)
+      c.path(palette.accent, 1.3f) { p =>
+        p.move(a.x, a.y)
+        p.line(b.x, b.y)
+        p.line(d.x, d.y)
+      }
+    }.size(15, 15).value(if (open) 1 else 0)
+
   private def resultRow(index: Int): View[Message] = {
     val result = results(index)
     val selected = popup.selected == index
@@ -74,7 +90,7 @@ private final class SearchPanel(ctx: PanelView) {
           .button(result.disclosure, ToggleWindows(result.id), palette.surface, 12)(
             row(3)(
               label(result.count.toString, small, palette.text),
-              icon(if (open) Icons.up else Icons.down, 15, palette.accent),
+              chevron(open),
             ).pad(9, 0)
           )
           .wrapWidth
@@ -87,7 +103,7 @@ private final class SearchPanel(ctx: PanelView) {
       .button(
         result.key,
         result.action,
-        if (selected) palette.accent.opacity(.12f) else Color.Transparent,
+        Color.Transparent,
         12,
       )(row(10)(leading, title, hint).pad(Insets(inset, 6, 11, 6)))
       .height(55)
@@ -98,25 +114,29 @@ private final class SearchPanel(ctx: PanelView) {
     }
   }
 
-  def launcher: View[Message] = {
-    val apps = popup.panel == Panel.Launcher
+  def matches: View[Message] = {
+    val apps = popup.panel != Panel.Windows
     val rows = lazyColumn(results.indices, PanelView.resultStride - 3, 3)(i => results(i).key)(
       resultRow
-    ).keyed("results").grow()
-    val list =
-      if (results.nonEmpty && popup.selected < 0)
-        column(4)(
-          label(
-            words("Result changed. Use ↑ or ↓ to select again.", "目标已变更，请用 ↑ ↓ 重新选择"),
-            small,
-            palette.warm,
-          ).height(20),
-          rows,
-        ).grow()
-      else if (results.nonEmpty) rows
-      else if (popup.query.nonEmpty) empty(Icons.search, words("No matches", "没有匹配项"))
-      else if (apps) empty(Icons.apps, words("No applications", "暂无应用"))
-      else empty(Icons.windows, words("No open windows", "没有打开的窗口"))
+    ).keyed("results").selection(popup.selected, palette.accent.opacity(.12f)).grow()
+    if (results.nonEmpty && popup.selected < 0)
+      column(4)(
+        label(
+          words("Result changed. Use ↑ or ↓ to select again.", "目标已变更，请用 ↑ ↓ 重新选择"),
+          small,
+          palette.warm,
+        ).height(20),
+        rows,
+      ).grow()
+    else if (results.nonEmpty) rows
+    else if (popup.query.nonEmpty) empty(Icons.search, words("No matches", "没有匹配项"))
+    else if (apps) empty(Icons.apps, words("No applications", "暂无应用"))
+    else empty(Icons.windows, words("No open windows", "没有打开的窗口"))
+  }
+
+  def launcher: View[Message] = {
+    val apps = popup.panel == Panel.Launcher
+    val list = matches
     val shortcuts =
       if (apps)
         List(
@@ -147,8 +167,7 @@ private final class SearchPanel(ctx: PanelView) {
       17,
     )
     val tools = row(5)((shortcuts :+ settings)*).height(30)
-    if (popup.panel == Panel.Home) column(14)(search, list)
-    else if (stackSearch) column(14)(search, list, row()(space, tools).height(30))
+    if (stackSearch) column(14)(search, list, row()(space, tools).height(30))
     else column(14)(row(9)(search.grow(), tools).height(50), list)
   }
 }

@@ -37,7 +37,7 @@ private final class HubPanel(ctx: PanelView) {
         .button(
           "tab-" + panel,
           Show(panel),
-          if (active) tone.opacity(.17f) else Color.Transparent,
+          Color.Transparent,
           10,
         )(
           row(5)((space +: content :+ space)*)
@@ -45,7 +45,20 @@ private final class HubPanel(ctx: PanelView) {
         .tip(title + "  ·  Ctrl+Tab")
         .grow()
     }
-    row(8)(row(2)(buttons*).pad(3).surface(p.surface, 13).grow(), close).height(40)
+    val strip = row(2)(buttons*)
+      .pad(3)
+      .behind { (c, r, s) =>
+        c.rect(r, p.surface, 13)
+        val inner = r.inset(3)
+        val stride = (inner.w + 2) / items.size
+        c.rect(
+          inner.copy(x = inner.x + s.value * stride, w = stride - 2),
+          p.accent.opacity(.17f),
+          10,
+        )
+      }
+      .value(Panel.tabs.indexOf(popup.panel).toFloat)
+    row(8)(strip.grow(), close).height(40)
   }
 
   private def clock: View[Message] = {
@@ -82,7 +95,7 @@ private final class HubPanel(ctx: PanelView) {
         if (s.focusVisible) c.rect(r.inset(1), p.accent, widgets.radius, 2)
       }
     }.height(120)
-    face.keyed("hub-clock").onClick(Show(Panel.Calendar)).tip(words.calendar)
+    face.pressable.keyed("hub-clock").onClick(Show(Panel.Calendar)).tip(words.calendar)
   }
 
   private def glance: View[Message] = {
@@ -151,7 +164,7 @@ private final class HubPanel(ctx: PanelView) {
     val music = info.track.map(t => new MediaPanel(ctx).track(t).height(100))
     val cards = Vector(Some(clock), Some(glance), music).flatten
     val content = column(12)(cards*).scroll("hub-cards").fadeEdges(p.base).grow()
-    column(14)(search.search, content, footer)
+    column(14)(content, footer)
   }
 
   private def tools: View[Message] = {
@@ -197,10 +210,15 @@ private final class HubPanel(ctx: PanelView) {
 
   def view: View[Message] = {
     val page = popup.panel match {
-      case Panel.Home if popup.homeCards => home
+      case Panel.Home =>
+        // Keep the editor and caret fixed when the cards give way to search results.
+        val body = if (popup.homeCards) home.keyed("cards") else search.matches
+        val section = if (popup.homeCards) 0 else if (results.nonEmpty) 1 else 2
+        column(14)(search.search, stack(body).page(0, section, vertical = true).grow())
       case Panel.Tools => tools
       case _ => search.launcher
     }
-    column(14)(tabs, page.grow())
+    val content = stack(page.keyed(popup.panel.toString)).page(0, Panel.tabs.indexOf(popup.panel))
+    column(14)(tabs, content.grow())
   }
 }

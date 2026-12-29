@@ -7,8 +7,70 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
   var bounds = Rect(0, 0, 0, 0)
   private var natural = Size(0, 0)
   var children = Vector.empty[Node[A]]
-  var hover = 0f
-  var value = view.target
+  private val highlight = new Spring()
+  private val amount = new Spring(view.target)
+  def value: Float = amount.value
+  def value_=(next: Float): Unit = amount.snap(next)
+  private def hover = highlight.value
+
+  private var pressure = Option.empty[Spring]
+  private var page = Option.empty[PageMotion]
+  private var list = Option.empty[ListMotion]
+  private[ui] var rowOffset = 0f
+  private[ui] var rowAlpha = 1f
+  private var dx = 0f
+  private var dy = 0f
+  def shown: Rect = if (dx == 0 && dy == 0) bounds else bounds.offset(dx, dy)
+  private[ui] def selectionY = list.map(_.markerY - scroll + bounds.y + dy)
+  private[ui] def depression = pressure.fold(0f)(_.value)
+
+  // A complete click can arrive between consecutive frame callbacks.
+  def press(): Unit = if (view.geometry.pressable && pressure.isEmpty)
+    pressure = Some(new Spring(.38f))
+
+  def advance(
+      now: Long,
+      hot: Option[Node[A]],
+      held: Option[Node[A]],
+      motion: Boolean,
+      parentX: Float = 0,
+      parentY: Float = 0,
+  ): Boolean = {
+    highlight.to(if (hot.contains(this)) 1 else 0, now, Spring.Feedback, motion)
+    highlight.advance(now)
+    val down = held.contains(this)
+    if (!down || events.range.isEmpty) {
+      val curve = if (view.elastic) Spring.Thumb else Spring.Control
+      amount.to(view.target, now, curve, motion && view.animated)
+      amount.advance(now)
+    }
+    pressure.foreach { spring =>
+      spring.to(if (down) 1 else 0, now, if (down) Spring.Feedback else Spring.Release, motion)
+      spring.advance(now)
+      if (!down && !spring.moving) pressure = None
+    }
+    val g = view.geometry
+    g.page.foreach { route =>
+      if (page.isEmpty) page = Some(new PageMotion(route))
+      page.get.advance(route, now, motion)
+    }
+    dx = parentX + page.fold(0f)(_.dx)
+    dy = parentY + page.fold(0f)(_.dy) + rowOffset + g.lift.fold(0f)(_())
+    g.cursor.foreach { cursor =>
+      view.layout match {
+        case rows: Layout.Rows[?] =>
+          if (list.isEmpty) list = Some(new ListMotion)
+          list.get.advance(rows, cursor, children, bounds.y - scroll, now, motion)
+        case _ => ()
+      }
+    }
+    var moving = highlight.moving || amount.moving || pressure.exists(_.moving) ||
+      page.exists(_.moving) || list.exists(_.moving)
+    children.foreach { n =>
+      if (n.advance(now, hot, held, motion, dx, dy)) moving = true
+    }
+    moving
+  }
   private def last(text: String) = Selection(text.length, text.length)
   var selection = last(view.events.editor.fold("")(_.value))
   private var parentEnabled = true
@@ -45,6 +107,8 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
     if (view.events.editor.isEmpty) next.events.editor.foreach(e => selection = last(e.value))
     parentEnabled = active
     view = next
+    if (next.geometry.page.isEmpty) page = None
+    if (next.geometry.cursor.isEmpty) list = None
     view.events.editor.foreach(e => selection = selection.clamp(e.value))
     next.layout match {
       case _: Layout.Rows[?] => () // The visible interval is determined during arrangement.
@@ -74,6 +138,8 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
 
   def arrange(frame: Rect): Unit = {
     bounds = frame
+    rowOffset = 0
+    rowAlpha = 1
     extent = 0
     val area = view.geometry.padding.inside(frame)
     view.layout match {
@@ -164,9 +230,9 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
   private def trackHeight = (bounds.h - 12).max(1)
   private def thumbHeight =
     (trackHeight * bounds.h / (extent + bounds.h).max(1)).max(14).min(trackHeight)
-  private def thumbTop = bounds.y + 6 + (trackHeight - thumbHeight) * scroll / extent
+  private def thumbTop = shown.y + 6 + (trackHeight - thumbHeight) * scroll / extent
   def onScrollBar(point: Point): Boolean =
-    hasThumb && point.x >= bounds.right - View.scrollbarWidth && bounds.contains(point)
+    hasThumb && point.x >= shown.right - View.scrollbarWidth && shown.contains(point)
 
   /** Clicking the track centers the thumb at the pointer. Pressing the thumb preserves the grab
    *  point even when the pointer leaves the list.
@@ -176,7 +242,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
 
   def drag(y: Float, offset: Float): Boolean = {
     val distance = (trackHeight - thumbHeight).max(1)
-    scrollBy((y - offset - bounds.y - 6) / distance * extent - scroll)
+    scrollBy((y - offset - shown.y - 6) / distance * extent - scroll)
   }
 
   /** Materialize an off-screen row before trying to focus or reveal it. */
@@ -213,7 +279,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
     (this eq node) || (bounds.intersects(node.bounds) && children.exists(_.visible(node)))
 
   def hit(point: Point, matches: Node[A] => Boolean): Option[Node[A]] =
-    if (!enabled || !bounds.contains(point)) None
+    if (!enabled || rowAlpha < .05f || !shown.contains(point)) None
     else
       children.reverseIterator
         .flatMap(_.hit(point, matches))
@@ -229,6 +295,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
       scrollColor: Color,
       clip: Option[Rect] = None,
   ): Unit = {
+    val bounds = shown
     def content(): Unit = {
       val current = focus.contains(this)
       view.draw(
@@ -243,12 +310,21 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
           selection.caret,
           selection.anchor,
           if (current) preedit else Preedit.empty,
+          depression,
         ),
       )
+      for {
+        cursor <- view.geometry.cursor if cursor.index >= 0
+        top <- selectionY
+      } view.layout match {
+        case rows: Layout.Rows[?] =>
+          c.rect(Rect(bounds.x, top, contentWidth(bounds), rows.height), cursor.color, 12)
+        case _ => ()
+      }
       val viewport =
         if (view.geometry.clip) Some(clip.fold(bounds)(_.intersection(bounds))) else clip
       children.foreach { n =>
-        if (viewport.forall(_.intersects(n.bounds)))
+        if (viewport.forall(_.intersects(n.shown)))
           n.paint(c, preedit, down, focus, keyboard, scrollColor, viewport)
       }
       if (extent > 0 && fadeDepth > 0) view.geometry.fade.foreach { color =>
@@ -274,7 +350,18 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
       case None => draw()
       case Some(layer) => layer(c, bounds, () => draw())
     }
-    if (parentEnabled && !view.isEnabled && view.dimmed) c.opacity(bounds, .38f)(composite())
-    else composite()
+    val dim = if (parentEnabled && !view.isEnabled && view.dimmed) .38f else 1f
+    val alpha = dim * rowAlpha * page.fold(1f)(_.opacity)
+    def transformed(): Unit = {
+      if (pressure.isEmpty) composite()
+      else
+        c.saved {
+          val scale = 1 - depression * .05f.min(5f / bounds.w.max(bounds.h).max(1))
+          c.translate(bounds.cx * (1 - scale), bounds.cy * (1 - scale))
+          c.scale(scale, scale)
+          composite()
+        }
+    }
+    if (alpha >= 1) transformed() else c.opacity(bounds, alpha)(transformed())
   }
 }

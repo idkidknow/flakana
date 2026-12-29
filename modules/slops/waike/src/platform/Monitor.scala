@@ -118,7 +118,7 @@ private final class Monitor(
     // An animation can move the hit target under a stationary pointer.
     val recheck = if (down) position.traverse_(move(layer, _)) else IO.unit
     recheck *> IO.defer {
-      if (overMap) emit(workspaceMap.button(button, down, System.nanoTime()), select, activate)
+      if (overMap) emit(workspaceMap.button(button, down), select, activate)
       else if (
         overRail && layer.role == Role.Rail && workspaceMap.railButton(
           button,
@@ -202,7 +202,7 @@ private final class Monitor(
     for {
       _ <- wallpaper.show(next.isDefined)(Layer.open(platform, output, bar, Role.Wallpaper))
       _ <- sheet.show(open || screen.showing)(Layer.open(platform, output, bar, Role.Sheet))
-      _ <- toast.show(notify)(Layer.open(platform, output, bar, Role.Toast))
+      _ <- toast.show(notify || screen.toastVisible)(Layer.open(platform, output, bar, Role.Toast))
       _ <- indicator.show(model.indicator.exists(_.output == name))(
         Layer.open(platform, output, bar, Role.Indicator, osd)
       )
@@ -225,20 +225,26 @@ private final class Monitor(
       _ <- mapLayer.show(workspaceMap.visible)(Layer.open(platform, output, bar, Role.WorkspaceMap))
       _ <- mapLayer.current.filter(_.size.w > 0).traverse_ { layer =>
         val frame = workspaceMap.frame(now, model, layer.size)
-        layer.mapInput(frame.input) *> layer.draw(
+        layer.mapInput(workspaceMap.input(frame)) *> layer.draw(
           workspaceMap.changed(model, frame),
           Some(frame.bounds),
         )(
-          workspaceMap.paint(_, model, frame, now)
+          workspaceMap.paint(_, model, frame)
         )
       }
       tip = screen.railHint
       _ <- hint.show(tip.isDefined)(Layer.open(platform, output, bar, Role.Hint))
       _ <- (hint.current, tip).tupled.traverse_ { (layer, message) =>
         val (text, y) = message
-        layer.showHint(text, y) *> layer.draw(false)(c =>
-          Chrome.hint(c, layer.size, bar.side, model.theme, text)
-        )
+        layer.showHint(text, y) *> layer.draw(screen.hintDirty) { c =>
+          val amount = screen.hintAmount
+          c.saved {
+            c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
+            c.opacity(layer.size.bounds, amount)(
+              Chrome.hint(c, layer.size, bar.side, model.theme, text)
+            )
+          }
+        }
       }
       _ <- sheet.current.traverse_ { layer =>
         layer.accept(open) *> layer.draw(
@@ -246,13 +252,14 @@ private final class Monitor(
           Some(screen.paintedFrame(now)),
         )(screen.paintSheet(_, now))
       }
+      toastDirty = screen.advanceToast(now)
       _ <- toast.current.traverse_(t =>
         t.placeToast(
           screen.bannerHeight,
           model.settings.services.toastPosition,
           screen.toastRegions,
         ) *>
-          t.draw(screen.toastDirty(now))(screen.paintToast(_, now))
+          t.draw(toastDirty)(screen.paintToast(_, now))
       )
       _ <- indicator.current.traverse_ { layer =>
         model.indicator.traverse_ { data =>

@@ -217,7 +217,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       .button(
         "page-" + page.id,
         Navigate(page),
-        if (current) p.accent.opacity(.16f) else Color.Transparent,
+        Color.Transparent,
         12,
       )(
         row(11)(
@@ -230,6 +230,8 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
           badge,
         ).pad(12, 0)
       )
+      .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), 12))
+      .value(if (current) 1 else 0)
       .height(if (height < 590) 36 else if (height < 737) 40 else 44)
   }
 
@@ -413,7 +415,21 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       }
 
   def view: View[Message] = {
-    val page = column(gapY)((Vector(heading, pageContent) ++ alert)*).grow()
+    def depth(pane: Pane): Int = pane match {
+      case Pane.Outline => -1
+      case Pane.Details => 0
+      case Pane.Input(_, _, parent) => 1 + depth(parent)
+      case Pane.Locks(_) => 2
+      case _ => 1
+    }
+    val page = column(gapY)((Vector(heading, pageContent) ++ alert)*)
+      .keyed("settings-page")
+      .page(
+        depth(editor.pane),
+        if (editor.pane == Pane.Details) editor.page.ordinal else editor.pane.ordinal,
+        vertical = true,
+      )
+      .grow()
     val panes = if (split) row(separation)(outline, page) else row()(page)
     panes.pad(edge, vertical).map(Message.Configure.apply)
   }
