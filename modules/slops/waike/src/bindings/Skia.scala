@@ -51,6 +51,7 @@ private[waike] object Skia {
   def sk_surface_new_image_snapshot(surface: Handle): Handle = extern
   def sk_surface_unref(surface: Handle): Unit = extern
   def sk_surface_peek_pixels(surface: Handle, pixmap: Handle): Boolean = extern
+  def sk_pixmap_get_pixel_color(pixmap: Handle, x: Int, y: Int): Int = extern
   def sk_pixmap_new(): Handle = extern
   def sk_pixmap_destructor(pixmap: Handle): Unit = extern
   def sk_filewstream_new(path: CString): Handle = extern
@@ -134,6 +135,10 @@ private[waike] object Skia {
   def sk_paint_set_stroke_cap(paint: Handle, cap: Int): Unit = extern
   def sk_paint_set_stroke_join(paint: Handle, join: Int): Unit = extern
   def sk_paint_set_shader(paint: Handle, shader: Handle): Unit = extern
+  def sk_paint_set_imagefilter(paint: Handle, filter: Handle): Unit = extern
+  def sk_imagefilter_new_blur(x: Float, y: Float, tile: Int, input: Handle, crop: Handle): Handle =
+    extern
+  def sk_imagefilter_unref(filter: Handle): Unit = extern
   def sk_paint_set_maskfilter(paint: Handle, filter: Handle): Unit = extern
   def sk_maskfilter_new_blur(style: Int, sigma: Float): Handle = extern
   def sk_maskfilter_unref(filter: Handle): Unit = extern

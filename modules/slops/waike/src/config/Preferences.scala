@@ -171,8 +171,10 @@ final class Field[A] private[config] (
     }
   private[config] def restoreEntry(p: Preferences, data: Value): Preferences =
     Try {
+      val base = data("base")
+      val normalized = if (key == "bar.modules") codec.encode(codec.decode(base)) else base
       if (
-        locked(p) || data("base") != codec.encode(get(p.configured)) ||
+        locked(p) || normalized != codec.encode(get(p.configured)) ||
         data.obj.get("inherited").exists(_.bool != inherited(p.configured))
       ) p
       else if (data("value") == ujson.Null) inherit(p)

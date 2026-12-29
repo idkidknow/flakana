@@ -52,7 +52,6 @@ private[waike] object Catalog {
     "gui.outputs" -> Title("Display locks", "按屏幕锁定", Icons.monitor, "固定 保护"),
     "modules.menu_tab" -> Title("Opening tab", "初始标签页", Icons.overview),
     "modules.window_icon" -> Title("Active window icon", "当前应用图标", Icons.windows),
-    "modules.dock_running" -> Title("Show unpinned apps", "显示未固定的运行中应用", Icons.apps),
     "modules.clock_12h" -> Title("12-hour clock", "12 小时制", Icons.clock),
     "modules.media_cover" -> Title("Album art", "专辑封面", Icons.music),
     "modules.stats_numbers" -> Title("CPU and RAM percentages", "显示 CPU 和内存百分比", Icons.pulse),
@@ -128,18 +127,17 @@ private[waike] object Catalog {
     "modules.clock_date" -> Title("Clock date", "时钟日期", Icons.calendar, "月日 时间 time"),
     "modules.hide_full_battery" -> Title("Hide full battery", "满电时隐藏电池", Icons.battery, "电量"),
     "modules.show_light" -> Title("Brightness slider", "显示亮度滑块", Icons.sun, "背光 light"),
-    "modules.dock_limit" -> Title("Dock limit", "应用栏图标上限", Icons.apps, "常用应用 数量"),
     "bar.modules" -> Title(
       "Bar modules",
       "侧栏模块",
       Icons.overview,
-      "顶部 中部 底部 隐藏 时钟 窗口 工作区 应用栏 通知 托盘 电源 启动器 主菜单 home 性能 媒体 快捷设置 dock start center end clock tray stats session workspaces windows launcher media notifications",
+      "顶部 中部 底部 隐藏 时钟 窗口 工作区 通知 托盘 电源 启动器 主菜单 home 性能 媒体 快捷设置 start center end clock tray stats session workspaces windows launcher media notifications",
     ),
     "launcher.favorites" -> Title(
       "Pinned apps",
       "固定的应用",
       Icons.star,
-      "启动器 应用栏 排序 dock favorites apps",
+      "启动器 排序 favorites apps",
     ),
     "notifications.enabled" -> Title("Notifications", "接管通知", Icons.bell, "消息 弹窗 历史记录 server"),
     "notifications.output" -> Title(
@@ -217,7 +215,6 @@ private[waike] object Catalog {
     case Module.Launcher => Title("Main menu", "主菜单", Icons.overview)
     case Module.Workspaces => Title("Workspaces", "工作区", Icons.overview)
     case Module.Windows => Title("Windows", "窗口", Icons.windows)
-    case Module.Dock => Title("Dock", "应用栏", Icons.star)
     case Module.Clock => Title("Clock", "时钟", Icons.clock)
     case Module.Media => Title("Media", "媒体", Icons.music)
     case Module.Stats => Title("Performance", "系统性能", Icons.pulse)
@@ -344,8 +341,7 @@ private[waike] object Catalog {
         case "general.refresh_seconds" | "notifications.toast_seconds" => words(s"$n s", s"$n 秒")
         case "wallpaper.duration_ms" => s"$n ms"
         case "general.focus_minutes" | "wallpaper.minutes" => words(s"$n min", s"$n 分钟")
-        case "modules.dock_limit" | "modules.tray_limit" | "notifications.history_limit" |
-            "notifications.toast_limit" =>
+        case "modules.tray_limit" | "notifications.history_limit" | "notifications.toast_limit" =>
           n.toString
         case _ => s"$n px"
       }

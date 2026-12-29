@@ -39,10 +39,13 @@ private final class Monitor(
     toast: Slot[Layer],
     indicator: Slot[Layer],
     hint: Slot[Layer],
+    mapLayer: Slot[Layer],
 ) {
   val name = output.name
   private def bar = session.model.bar(name)
   val screen = new Screen(name, bar, session.model.theme, platform.graphics)
+  val workspaceMap = new WorkspaceMap(name, screen.rail, platform.graphics)
+  private var overMap = false
   private var position = Option.empty[Point]
   private var overSheet = false
   private var overRail = false
@@ -54,11 +57,14 @@ private final class Monitor(
       toast.current,
       indicator.current,
       hint.current,
+      mapLayer.current,
     ).flatten
 
   def active = session.model.popup.filter(_.output == name)
-  def deadline: Long = screen.deadline(System.nanoTime())
+  def deadline: Long = screen.deadline(System.nanoTime()).min(workspaceMap.deadline)
   def leave(): Unit = {
+    workspaceMap.leave(System.nanoTime())
+    overMap = false
     position = None
     overSheet = false
     overRail = false
@@ -88,13 +94,18 @@ private final class Monitor(
     overRail =
       layer.role == Role.Rail || (layer.role == Role.Sheet && screen.railBounds.contains(local))
     overSheet = layer.role == Role.Sheet && frame.contains(point)
-    if (layer.role == Role.Toast) {
+    overMap = layer.role == Role.WorkspaceMap
+    if (overMap) IO(workspaceMap.move(point, now))
+    else if (layer.role == Role.Toast) {
       session.hover(screen.toastAt(point))
       emit(screen.pointer(screen.toast, point, now))
     } else if (screen.sheet.capturing || (overSheet && !screen.rail.capturing))
       emit(screen.pointer(screen.sheet, point - screen.contentOrigin, now))
-    else if (overRail || screen.rail.capturing) emit(screen.pointer(screen.rail, local, now))
-    else IO(screen.leave())
+    else if (overRail || screen.rail.capturing) {
+      val action = screen.pointer(screen.rail, local, now)
+      workspaceMap.onRail(now)
+      emit(action)
+    } else IO(screen.leave())
   }
 
   def button(
@@ -107,13 +118,24 @@ private final class Monitor(
     // An animation can move the hit target under a stationary pointer.
     val recheck = if (down) position.traverse_(move(layer, _)) else IO.unit
     recheck *> IO.defer {
-      if (layer.role == Role.Sheet && down && !overRail && !overSheet)
+      if (overMap) emit(workspaceMap.button(button, down, System.nanoTime()), select, activate)
+      else if (
+        overRail && layer.role == Role.Rail && workspaceMap.railButton(
+          button,
+          down,
+          System.nanoTime(),
+        )
+      ) IO.unit
+      else if (layer.role == Role.Sheet && down && !overRail && !overSheet)
         emit(Some(Message.Close))
       else emit(screen.button(button, down), select, activate)
     }
   }
 
-  def wheel(delta: Float): IO[Unit] = IO.defer(emit(screen.wheel(delta)))
+  def wheel(delta: Float): IO[Unit] = IO.defer {
+    if (overMap) IO(workspaceMap.wheel(delta))
+    else emit(screen.wheel(delta))
+  }
 
   def key(key: Key): IO[Unit] = keyEvent(key, Session.unavailable)
 
@@ -199,6 +221,17 @@ private final class Monitor(
       )
       _ <- IO(screen.showHint(now))
       _ <- rail.draw(screen.rail.needsFrame)(screen.paintRail(_, now))
+      _ <- IO(workspaceMap.tick(now, model, model.popup.nonEmpty || screen.showing))
+      _ <- mapLayer.show(workspaceMap.visible)(Layer.open(platform, output, bar, Role.WorkspaceMap))
+      _ <- mapLayer.current.filter(_.size.w > 0).traverse_ { layer =>
+        val frame = workspaceMap.frame(now, model, layer.size)
+        layer.mapInput(frame.input) *> layer.draw(
+          workspaceMap.changed(model, frame),
+          Some(frame.bounds),
+        )(
+          workspaceMap.paint(_, model, frame, now)
+        )
+      }
       tip = screen.railHint
       _ <- hint.show(tip.isDefined)(Layer.open(platform, output, bar, Role.Hint))
       _ <- (hint.current, tip).tupled.traverse_ { (layer, message) =>
@@ -240,6 +273,7 @@ private object Monitor {
       toast <- Slot.empty[Layer]
       indicator <- Slot.empty[Layer]
       hint <- Slot.empty[Layer]
+      mapLayer <- Slot.empty[Layer]
       backdrop <- Resource.make(IO(new WallpaperTransition))(t => IO(t.stop()))
     } yield new Monitor(
       output,
@@ -252,5 +286,6 @@ private object Monitor {
       toast,
       indicator,
       hint,
+      mapLayer,
     )
 }

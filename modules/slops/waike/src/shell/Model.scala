@@ -27,7 +27,6 @@ enum Message {
   case Workspace(id: Long)
   case StepWorkspace(delta: Float)
   case Window(id: Long)
-  case FindWindows(app: String)
   case Query(text: String)
   case Select(index: Int)
   case ToggleWindows(group: String)

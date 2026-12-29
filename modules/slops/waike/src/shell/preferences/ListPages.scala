@@ -40,7 +40,6 @@ private[preferences] final class ListPages(form: Form) {
       case Module.Workspaces =>
         group(choices(display.workspace, WorkspaceStyle.values.toVector), toggle(display.empty))
       case Module.Windows => group(toggle(display.windowIcon))
-      case Module.Dock => group(number(display.limit, Limits.limit), toggle(display.dockRunning))
       case Module.Clock =>
         group(choices(display.date, ClockDate.values.toVector), toggle(display.clock12H))
       case Module.Media => group(toggle(display.mediaCover))
@@ -62,7 +61,6 @@ private[preferences] final class ListPages(form: Form) {
     }
     val destination = m match {
       case Module.Notifications => Some(Page.Notifications)
-      case Module.Dock => Some(Page.Favorites)
       case Module.Stats | Module.Clock => Some(Page.General)
       case Module.Tray | Module.Media | Module.Status => Some(Page.Services)
       case _ => None

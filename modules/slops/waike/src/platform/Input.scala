@@ -179,7 +179,7 @@ private final class Input private (
         if (m.screen.sheet.reordering) Shape.Grabbing
         else if (m.screen.sheet.overHandle) Shape.Grab
         else if (m.screen.overEditor) Shape.Text
-        else if (m.screen.hovering) Shape.Pointer
+        else if (m.screen.hovering || m.workspaceMap.hovering) Shape.Pointer
         else Shape.Default
       if (shape.contains(next)) IO.unit
       else {

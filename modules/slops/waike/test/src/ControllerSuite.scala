@@ -351,26 +351,6 @@ class ControllerSuite extends FunSuite {
     assert(mic.info.microphone.exists(_.muted))
   }
 
-  test("dock groups windows per output, cycles on click and keeps global favorites") {
-    val local = initial.desktop.windows.head
-    val remote = local.copy(id = 102, workspace = Some(42L), focused = true)
-    val more = local.copy(id = 101, focused = true)
-    val desktop = initial.desktop.copy(
-      workspaces = initial.desktop.workspaces :+ initial.desktop.workspaces.head
-        .copy(output = other, id = 42L),
-      windows = Vector(local, more, remote),
-    )
-    val state = initial.copy(
-      desktop = desktop,
-      settings = initial.settings.copy(favorites = Vector("firefox.desktop")),
-    )
-    val primary = Dock.items(state, output)
-    assertEquals(primary.head.focus(1), Some(Message.Launch("firefox.desktop")))
-    assertEquals(primary(1).windows.map(_.id), Vector(local.id, 101L))
-    assertEquals(primary(1).focus(1), Some(Message.Window(local.id)))
-    assertEquals(Dock.items(state, other)(1).windows.map(_.id), Vector(102L))
-  }
-
   test("an application refresh follows the selected desktop ID and clears a vanished selection") {
     val popup = Popup(output, Panel.Launcher, selected = initial.apps.size - 1)
     val a = initial.copy(popup = Some(popup))
@@ -451,13 +431,6 @@ class ControllerSuite extends FunSuite {
       Some(initial.info.network.get.copy(name = "Ethernet", wifi = false))
     )
     assertEquals(wired.preview(Control.Wifi(false)).network.map(_.name), Some("Ethernet"))
-  }
-
-  test("the focused window remains in a reduced dock after height constraints") {
-    val dock = Dock.items(initial, output, 1)
-    assertEquals(dock.size, 1)
-    assert(dock.head.focused)
-    assertEquals(Dock.items(initial, output, 0), Vector.empty)
   }
 
   test("previews respect service flags and pin order without querying the desktop") {

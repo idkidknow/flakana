@@ -53,6 +53,12 @@ final class Graphics private (
   // Keep room for four 480² notifications on each of two outputs without evicting tray icons.
   private[graphics] val pixels = new BitmapCache(Graphics.pictureBudget)
   private[graphics] val icons = new BitmapCache(Graphics.iconBudget)
+  private val tints = new Cache[String, Option[Color]](128)(_ => ())
+  private val filters = new Cache[Float, Handle](4)(sk_imagefilter_unref)
+  private[graphics] def softFocus(sigma: Float): Handle = filters(sigma) {
+    checked("SkImageFilter", sk_imagefilter_new_blur(sigma, sigma, 3, null, null))
+  }
+
   private val blurs = new Cache[Float, Handle](8)(sk_maskfilter_unref)
 
   private[waike] def selectFonts(sans: String, mono: String): Unit = fonts.select(sans, mono)
@@ -90,6 +96,29 @@ final class Graphics private (
     images((file, edge))(ImageFile.load(file, edge))
   }
 
+  // Sample the same decoded bitmap as the icon, once per file, without reading back the GPU.
+  private[graphics] def iconTint(file: String): Option[Color] = tints(file) {
+    val edge = 24
+    val surface = checked("SkSurface (icon)", Raster.surface(edge, edge))
+    try {
+      val c = new Canvas(sk_surface_get_canvas(surface), this)
+      c.clear(Color.Transparent)
+      if (!c.image(file, Rect(0, 0, edge.toFloat, edge.toFloat))) None
+      else {
+        val pixels = checked("SkPixmap", sk_pixmap_new())
+        try {
+          if (!sk_surface_peek_pixels(surface, pixels)) None
+          else
+            IconColor.tint(
+              Iterator
+                .range(0, edge * edge)
+                .map(i => sk_pixmap_get_pixel_color(pixels, i % edge, i / edge))
+            )
+        } finally sk_pixmap_destructor(pixels)
+      }
+    } finally sk_surface_unref(surface)
+  }
+
   private[graphics] def snapshot(
       key: String,
       width: Int,
@@ -121,6 +150,8 @@ final class Graphics private (
     snapshots.clear()
     pixels.clear()
     icons.clear()
+    tints.clear()
+    filters.clear()
     blurs.clear()
     images.clear()
     paths.clear()
@@ -202,10 +233,15 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
   }
 
   /** Composite a group once so overlaps inside the group stay opaque. */
-  def opacity(area: Rect, alpha: Float)(content: => Unit): Unit =
-    if (alpha >= 1) content
+  def opacity(area: Rect, alpha: Float, soften: Boolean = false)(content: => Unit): Unit =
+    if (alpha >= 1 && !soften) content
     else if (alpha > 0) {
-      bounds(area)(r => { sk_canvas_save_layer(native, r, paint(Color.White.opacity(alpha))); () })
+      if (soften) sk_paint_set_imagefilter(brush, graphics.softFocus(.85f))
+      try
+        bounds(area)(r => {
+          sk_canvas_save_layer(native, r, paint(Color.White.opacity(alpha))); ()
+        })
+      finally if (soften) sk_paint_set_imagefilter(brush, null)
       try content
       finally sk_canvas_restore(native)
     }
@@ -295,6 +331,8 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
     }
   }
 
+  def iconTint(file: String): Option[Color] = graphics.iconTint(file)
+
   def image(file: String, r: Rect, cover: Boolean = false): Boolean =
     drawImage(graphics.image(file, r.w.max(r.h)), r, cover)
 
@@ -321,8 +359,8 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
     case Some(store) => drawImage(store.original(file), r, cover = true)
   }
 
-  /** Include every visual input in the cache key. Dimensions are raster pixels before
-   *  center cropping.
+  /** Include every visual input in the cache key. Dimensions are raster pixels before center
+   *  cropping.
    */
   def cached(key: String, width: Int, height: Int, r: Rect)(draw: Canvas => Unit): Unit = {
     drawImage(graphics.snapshot(key, width, height)(draw), r, cover = true)

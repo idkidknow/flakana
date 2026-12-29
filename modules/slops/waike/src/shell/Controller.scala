@@ -235,20 +235,6 @@ private[waike] object Controller {
           .lift(i + delta.sign.toInt)
           .filter(_ => i >= 0 && delta != 0)
           .fold(Update(state))(s => act(Action.FocusWorkspace(s.id)))
-      case FindWindows(app) =>
-        Update(
-          state.copy(
-            popup = Some(
-              Popup(
-                output,
-                Panel.Windows,
-                query = app,
-                focus = Some(WindowFocus.capture(state.desktop)),
-              )
-            ),
-            indicator = None,
-          )
-        )
       case Query(s) =>
         change { p =>
           val panel = if (p.panel == Panel.Tools && s.nonEmpty) Panel.Launcher else p.panel

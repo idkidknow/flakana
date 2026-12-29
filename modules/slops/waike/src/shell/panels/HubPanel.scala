@@ -123,22 +123,6 @@ private final class HubPanel(ctx: PanelView) {
     else row(10)(focus.grow(), notices.grow()).height(70)
   }
 
-  private def dock: Option[View[Message]] = {
-    val apps = Dock.items(state, output, if (tiny) 3 else 5)
-    Option.when(apps.nonEmpty) {
-      val launch = widgets.iconButton(
-        "hub-apps",
-        Icons.apps,
-        Show(Panel.Launcher),
-        words.launcher,
-        p.accent,
-        p.accent.opacity(.12f),
-      )
-      val strip = apps.map(_.view(p, 36)) ++ Vector(space, launch)
-      card(row(10)(strip*).pad(11, 0)).height(55)
-    }
-  }
-
   private def footer: View[Message] = {
     val buttons = Vector(
       ("controls", Icons.sliders, Panel.Controls, words.settings, p.text),
@@ -165,7 +149,7 @@ private final class HubPanel(ctx: PanelView) {
 
   private def home: View[Message] = {
     val music = info.track.map(t => new MediaPanel(ctx).track(t).height(100))
-    val cards = Vector(Some(clock), dock, Some(glance), music).flatten
+    val cards = Vector(Some(clock), Some(glance), music).flatten
     val content = column(12)(cards*).scroll("hub-cards").fadeEdges(p.base).grow()
     column(14)(search.search, content, footer)
   }

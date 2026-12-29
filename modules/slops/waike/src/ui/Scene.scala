@@ -82,6 +82,7 @@ final class Scene[A](
   }
   def tooltip: Option[(String, Rect)] =
     hot.filter(n => n.events.tip.nonEmpty && held.isEmpty).map(n => (n.events.tip, n.bounds))
+  def childBounds: Vector[(String, Rect)] = root.children.map(n => n.id -> n.bounds)
   def bounds(id: String): Option[Rect] = root.all.find(_.id == id).map(_.bounds)
 
   def update(view: View[A], size: Size): Unit = update(view)(_ => size)

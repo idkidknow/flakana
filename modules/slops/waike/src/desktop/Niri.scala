@@ -22,6 +22,11 @@ final case class Workspace(
   def title: String = if (name.nonEmpty) name else s"Workspace $index"
 }
 
+final case class WindowLayout(
+    position: Option[(Int, Int)] = None,
+    tileSize: Option[(Double, Double)] = None,
+)
+
 final case class Window(
     id: Long,
     title: String,
@@ -30,6 +35,8 @@ final case class Window(
     focused: Boolean,
     urgent: Boolean,
     lastFocus: Long = 0L,
+    layout: WindowLayout = WindowLayout(),
+    floating: Boolean = false,
 )
 
 final case class Desktop(
@@ -79,14 +86,15 @@ final case class Desktop(
           )
         )
       case Some(("WindowsChanged", data)) =>
-        copy(windows = data("windows").arr.iterator.map(window).toVector)
+        copy(windows = data("windows").arr.iterator.map(w => window(w)).toVector.distinctBy(_.id))
+      case Some(("WindowLayoutsChanged", data)) =>
+        val changes =
+          data("changes").arr.iterator.map(pair => pair(0).num.toLong -> layout(pair(1))).toMap
+        copy(windows = windows.map(w => changes.get(w.id).fold(w)(l => w.copy(layout = l))))
       case Some(("WindowOpenedOrChanged", data)) =>
         val record = data("window")
-        val incoming = window(record)
-        val idx = windows.indexWhere(_.id == incoming.id)
-        val next =
-          if (idx < 0 || record.obj.contains("focus_timestamp")) incoming
-          else incoming.copy(lastFocus = windows(idx).lastFocus)
+        val idx = windows.indexWhere(_.id == record("id").num.toLong)
+        val next = window(record, windows.lift(idx))
         val others = if (next.focused) windows.map(_.copy(focused = false)) else windows
         copy(windows = if (idx < 0) others :+ next else others.updated(idx, next))
       case Some(("WindowClosed", data)) =>
@@ -147,15 +155,38 @@ object Niri {
     flag(d, "is_urgent"),
     number(d, "active_window_id"),
   )
-  private[desktop] def window(d: Value) = Window(
-    d("id").num.toLong,
-    string(d, "title").take(512),
-    string(d, "app_id").take(128),
-    number(d, "workspace_id"),
-    flag(d, "is_focused"),
-    flag(d, "is_urgent"),
-    focusTime(d),
-  )
+  private[desktop] def layout(data: Value): WindowLayout = {
+    def pair(key: String) = for {
+      obj <- data.objOpt
+      value <- obj.get(key)
+      items <- value.arrOpt if items.size == 2
+      x <- items(0).numOpt if x.isFinite
+      y <- items(1).numOpt if y.isFinite
+    } yield (x, y)
+    WindowLayout(
+      pair("pos_in_scrolling_layout").collect {
+        case (x, y) if x.isValidInt && y.isValidInt && x >= 0 && y >= 0 => (x.toInt, y.toInt)
+      },
+      pair("tile_size").filter((x, y) => x > 0 && y > 0),
+    )
+  }
+
+  private[desktop] def window(d: Value, previous: Option[Window] = None): Window = {
+    // Missing fields in an incremental event preserve the last snapshot. Explicit nulls clear it.
+    def field[A](key: String, get: Window => A)(read: => A): A =
+      if (d.obj.contains(key)) read else previous.fold(read)(get)
+    Window(
+      d("id").num.toLong,
+      field("title", _.title)(string(d, "title").take(512)),
+      field("app_id", _.app)(string(d, "app_id").take(128)),
+      field("workspace_id", _.workspace)(number(d, "workspace_id")),
+      field("is_focused", _.focused)(flag(d, "is_focused")),
+      field("is_urgent", _.urgent)(flag(d, "is_urgent")),
+      field("focus_timestamp", _.lastFocus)(focusTime(d)),
+      field("layout", _.layout)(d.obj.get("layout").fold(WindowLayout())(layout)),
+      field("is_floating", _.floating)(flag(d, "is_floating")),
+    )
+  }
 
   private def messages(path: String, request: Value): Stream[IO, Value] =
     Stream.resource(Network[IO].connect(UnixSocketAddress(path))).flatMap { s =>

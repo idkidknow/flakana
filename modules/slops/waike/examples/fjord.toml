@@ -1,4 +1,4 @@
-# Both docks show favorites and local windows. The laptop uses a shorter dock on the right.
+# Both bars center the workspace switcher. The laptop bar sits on the right.
 [general]
 language = "zh"
 
@@ -11,11 +11,10 @@ workspace_style = "icons"
 show_empty = false
 clock_date = "month_day"
 hide_full_battery = true
-dock_limit = 5
 
 [bar.modules]
-start = ["launcher", "status", "stats", "workspaces"]
-center = ["dock"]
+start = ["launcher", "status", "stats"]
+center = ["workspaces"]
 end = ["media", "tray", "notifications", "clock", "session"]
 
 [wallpaper]
@@ -37,12 +36,9 @@ transitions = ["glass"]
 side = "right"
 width = 48
 
-[outputs.eDP-1.modules]
-dock_limit = 3
-
 [outputs.eDP-1.bar.modules]
-start = ["launcher", "status", "workspaces"]
-center = ["dock"]
+start = ["launcher", "status"]
+center = ["workspaces"]
 end = ["media", "clock", "session"]
 
 [launcher]

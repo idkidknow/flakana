@@ -53,10 +53,6 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       val active = space.active
       val empty = !state.desktop.occupied(space.id) && space.window.isEmpty && space.name.isEmpty
       val window = state.desktop.windows.find(w => space.window.contains(w.id))
-      val caption = window
-        .map(_.title)
-        .filter(_.nonEmpty)
-        .fold(words.workspace(space))(name => s"${words.workspace(space)}  ·  $name")
       val application =
         if (bar.workspaceStyle == WorkspaceStyle.Icons) window.flatMap(w => state.appFor(w.app))
         else None
@@ -105,7 +101,6 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
         if (s.focusVisible) c.rect(r.inset(1), p.accent, 14, 1)
       }.keyed(s"workspace-${space.id}")
         .onClick(Workspace(space.id))
-        .tip(caption)
         .value(if (active) 1 else 0)
       tile
     }
@@ -312,13 +307,6 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
           .onSecondary(Overview),
           side,
         )
-      }
-    case Module.Dock =>
-      val count = ((bounds.h - 610) / (side + 3)).toInt.max(0)
-      val dock = Dock.items(state, output, count)
-      Option.when(dock.nonEmpty) {
-        val icons = dock.map(_.view(p, side))
-        Piece(column(3)(icons*).keyed("dock"), (side + 3) * icons.size - 3)
       }
     case Module.Clock => Some(clock)
     case Module.Media =>

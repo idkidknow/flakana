@@ -31,7 +31,7 @@ private[config] object ConfigFile {
     val entries = root.iterator.flatMap { (section, data) =>
       require(sections(section), s"unknown section '$prefix$section'")
       table(prefix + section, data).iterator.map((k, v) => s"$section.$k" -> v)
-    }.toMap
+    }.toMap -- Fields.retired
     entries.keySet.diff(schema.map(_.key).toSet).headOption.foreach { key =>
       throw new IllegalArgumentException(s"unknown setting '$prefix$key'")
     }

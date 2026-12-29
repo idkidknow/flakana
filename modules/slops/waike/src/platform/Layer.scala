@@ -15,6 +15,7 @@ import wayland4s.protocols.cats.client.wlr.layer_shell.v1.*
 
 private enum Role(val namespace: String) {
   case Rail extends Role("waike-bar")
+  case WorkspaceMap extends Role("waike-workspace-map")
   case Sheet extends Role("waike-panel")
   case Hint extends Role("waike-hint")
   case Toast extends Role("waike-notification")
@@ -155,6 +156,15 @@ private final class Layer(
         surface.setInputRegion(Some(region))
     }
 
+  private var mapRegions = Vector.empty[Rect]
+  def mapInput(rects: Vector[Rect]): IO[Unit] = IO.defer {
+    if (rects == mapRegions) IO.unit
+    else {
+      mapRegions = rects
+      regions(rects)
+    }
+  }
+
   def accept(value: Boolean): IO[Unit] = IO.defer {
     if (value == interactive || role != Role.Sheet) IO.unit
     else {
@@ -290,6 +300,7 @@ private final class Layer(
           case Role.Rail => input(Option.when(bar.enabled)(Chrome.rail(area, bar)))
           case Role.Wallpaper | Role.Indicator | Role.Hint => input(None)
           case Role.Toast => regions(toastRegions)
+          case Role.WorkspaceMap => regions(mapRegions) *> overlay.traverse_(_.configure(area))
           case Role.Sheet => overlay.traverse_(_.configure(area))
         }
       }
@@ -351,7 +362,7 @@ private object Layer {
         .getLayerSurface(surface, Some(output.proxy), z, role.namespace)
         .managed
       overlay <- platform.overlay
-        .filter(_ => role == Role.Sheet)
+        .filter(_ => role == Role.Sheet || role == Role.WorkspaceMap)
         .traverse(Overlay.open(platform.compositor, _, surface))
       canvas = overlay.fold(surface)(_.canvas)
       viewport <- platform.scales.traverse(_._1.getViewport(canvas).managed)

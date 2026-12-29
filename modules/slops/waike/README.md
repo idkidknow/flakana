@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Waike is a vertical desktop shell for [niri](https://github.com/YaLTeR/niri). Each monitor has its own sidebar and workspaces, with an optional dock and wallpaper. Panels open next to the bar. The launcher, notification center, media controls and focus timer are shared across monitors.
+Waike is a vertical desktop shell for [niri](https://github.com/YaLTeR/niri). Each monitor has its own sidebar and workspaces, with an optional wallpaper. Panels open next to the bar. The launcher, notification center, media controls and focus timer are shared across monitors.
 
 ## Try it
 
@@ -68,7 +68,8 @@ Without `--output`, Waike follows niri's focused monitor, then the last bar you 
 | --- | --- |
 | Open settings | Middle-click the star, right-click empty bar space or press **Ctrl+,** in a panel. The command above also works with every bar hidden. |
 | Launch or switch | Type in Home to search. **Ctrl+Tab** cycles tabs. Prefix a query with `>` for custom shortcuts. Window search spans all monitors. |
-| Use the dock | Click to launch or cycle through local windows, middle-click for a new instance, right-click for matching windows. |
+| Preview a workspace | Hover over it in the bar. Click a window in the map to focus it. Move away to dismiss the map. |
+| Expand the map | Middle-click a workspace, click All workspaces or linger over a faded row. Click an empty workspace to switch to it. |
 | Start or pause the focus timer | Right-click the clock. |
 | Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
 | Change devices | Click the device or network name in Controls. **Backspace** returns to Controls. Scanning for Wi-Fi requires an explicit refresh. |
@@ -110,8 +111,8 @@ The default file is `$XDG_CONFIG_HOME/waike/config.toml`, usually `~/.config/wai
 
 ```toml
 [bar.modules]
-start = ["launcher", "workspaces"]
-center = ["dock"]
+start = ["launcher"]
+center = ["workspaces"]
 end = ["clock", "notifications", "status", "session"]
 
 [outputs.eDP-1.bar]

@@ -37,7 +37,6 @@ margin = 8 # 0–40, zero sits flush against the edge
 reserve = true # Keep windows clear of the bar and both margins.
 
 # Set all three groups together. Use at least one module and no duplicates.
-# Add "dock" for favorites and windows on this output.
 [bar.modules]
 start = ["launcher", "workspaces", "windows"]
 center = ["clock"]
@@ -48,8 +47,6 @@ menu_tab = "home" # home / launcher / windows / tools
 workspace_style = "numbers" # numbers / icons / dots
 show_empty = true
 window_icon = false
-dock_limit = 5 # 1–10
-dock_running = true
 clock_12h = false
 clock_date = "day" # day / month_day / none
 media_cover = true

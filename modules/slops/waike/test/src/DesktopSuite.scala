@@ -51,6 +51,35 @@ class DesktopSuite extends FunSuite {
     assert(closed.occupied(10))
   }
 
+  test("window placement follows snapshots, layout events and floating changes") {
+    val snapshot = initial.update(
+      ujson.read("""{"WindowsChanged":{"windows":[
+      {"id":9,"workspace_id":10,"layout":{"pos_in_scrolling_layout":[1,2],"tile_size":[420.5,360]}},
+      {"id":7,"workspace_id":10,"is_floating":true,"layout":{"pos_in_scrolling_layout":null}}]}}""")
+    )
+    assertEquals(snapshot.windows.head.layout, WindowLayout(Some(1 -> 2), Some(420.5 -> 360.0)))
+    assert(snapshot.windows(1).floating)
+    val changed = snapshot.update(ujson.read("""{"WindowLayoutsChanged":{"changes":[
+      [9,{"pos_in_scrolling_layout":[2,1],"tile_size":[720,360]}],
+      [7,{"tile_size":[-1,0],"pos_in_scrolling_layout":null}],
+      [99,{}]]}}"""))
+    assertEquals(changed.windows(1).layout, WindowLayout())
+    val renamed = changed.update(
+      ujson.read(
+        """{"WindowOpenedOrChanged":{"window":{"id":9,"title":"Notes"}}}"""
+      )
+    )
+    assertEquals(renamed.windows.head.layout, WindowLayout(Some(2 -> 1), Some(720.0 -> 360.0)))
+    assertEquals(renamed.windows.head.workspace, Some(10L))
+    val detached = renamed.update(
+      ujson.read(
+        """{"WindowOpenedOrChanged":{"window":{"id":9,"workspace_id":null,"layout":null}}}"""
+      )
+    )
+    assertEquals(detached.windows.head.workspace, None)
+    assertEquals(detached.windows.head.layout, WindowLayout())
+  }
+
   test("focus timestamps survive title changes and update with nanosecond precision") {
     val snapshot = initial.update(ujson.read("""{"WindowsChanged":{"windows":[
       {"id":7,"focus_timestamp":{"secs":12,"nanos":913}},

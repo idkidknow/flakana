@@ -6,6 +6,7 @@ import waike.graphics.Color
 
 /** One codec validates a field across TOML, saved preferences and the editor. */
 object Fields {
+  private[config] val retired = Set("modules.dock_limit", "modules.dock_running")
   private def lower(a: Any): String = a.toString.toLowerCase(Locale.ROOT)
   private val boolean = Codec[Boolean](ujson.Bool(_), _.bool, _ => true, "true or false")
   private def number(bounds: Range.Inclusive): Codec[Int] =
@@ -55,10 +56,16 @@ object Fields {
   private val groupsCodec = Codec[Groups](
     g => Obj.from(Group.values.iterator.map(r => lower(r) -> strings(g(r).map(lower)))),
     json => {
-      def modules(region: String) =
-        list(json(region)).map(v => Module.values.find(_.toString.equalsIgnoreCase(v)).get)
       require(json.obj.size == 3)
-      Groups(modules("start"), modules("center"), modules("end"))
+      val groups = Group.values.toVector.map(r => list(json(lower(r))))
+      // Preserve the position of the only module in a dock-only bar.
+      val onlyDock = groups.flatten.map(lower) == Vector("dock")
+      def modules(region: Group) =
+        groups(region.ordinal).flatMap {
+          case v if v.equalsIgnoreCase("dock") => Option.when(onlyDock)(Module.Workspaces)
+          case v => Some(Module.values.find(_.toString.equalsIgnoreCase(v)).get)
+        }
+      Groups(modules(Group.Start), modules(Group.Center), modules(Group.End))
     },
     _.valid,
     "start, center and end with at least one module and no duplicates",
@@ -225,7 +232,7 @@ object Fields {
     field("gui.remember", boolean)(_.gui.remember)((s, v) => s.copy(gui = s.gui.copy(remember = v)))
   private val fixedCodec = Codec[Set[String]](
     keys => strings(keys.toVector.sorted),
-    v => list(v).toSet,
+    v => list(v).toSet -- retired,
     _.subsetOf(lockable),
     "known setting keys or groups",
   )
@@ -443,14 +450,10 @@ object Fields {
       )
     val light: Field[Boolean] =
       bar("modules.show_light", boolean)(_.showLight)((b, a) => b.copy(showLight = a))
-    val limit: Field[Int] =
-      bar("modules.dock_limit", number(Limits.limit))(_.dockLimit)((b, a) => b.copy(dockLimit = a))
     val menuTab: Field[MenuTab] =
       bar("modules.menu_tab", enumeration(MenuTab.values))(_.menuTab)((b, a) => b.copy(menuTab = a))
     val windowIcon: Field[Boolean] =
       bar("modules.window_icon", boolean)(_.windowIcon)((b, a) => b.copy(windowIcon = a))
-    val dockRunning: Field[Boolean] =
-      bar("modules.dock_running", boolean)(_.dockRunning)((b, a) => b.copy(dockRunning = a))
     val clock12H: Field[Boolean] =
       bar("modules.clock_12h", boolean)(_.clock12H)((b, a) => b.copy(clock12H = a))
     val mediaCover: Field[Boolean] =
@@ -505,7 +508,6 @@ object Fields {
       case Module.Launcher => Vector(menuTab)
       case Module.Workspaces => Vector(workspace, empty)
       case Module.Windows => Vector(windowIcon)
-      case Module.Dock => Vector(limit, dockRunning)
       case Module.Clock => Vector(date, clock12H)
       case Module.Media => Vector(mediaCover)
       case Module.Stats => Vector(statsNumbers)

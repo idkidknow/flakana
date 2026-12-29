@@ -52,7 +52,7 @@ enum ToastPosition { case Auto, TopLeft, TopRight, BottomLeft, BottomRight }
 enum OsdPosition { case Top, Center, Bottom }
 enum ClockDate { case Day, MonthDay, None }
 enum Module {
-  case Launcher, Workspaces, Windows, Dock, Clock, Media, Stats, Tray, Notifications, Status,
+  case Launcher, Workspaces, Windows, Clock, Media, Stats, Tray, Notifications, Status,
     Session
 }
 
@@ -77,11 +77,9 @@ final case class Bar(
     workspaceStyle: WorkspaceStyle = WorkspaceStyle.Numbers,
     showLight: Boolean = true,
     hideFullBattery: Boolean = false,
-    dockLimit: Int = 5,
     clockDate: ClockDate = ClockDate.Day,
     menuTab: MenuTab = MenuTab.Home,
     windowIcon: Boolean = false,
-    dockRunning: Boolean = true,
     clock12H: Boolean = false,
     mediaCover: Boolean = true,
     statsNumbers: Boolean = false,
@@ -209,7 +207,6 @@ private[waike] object Limits {
   val opacity = 40 to 100
   val width = 44 to 84
   val margin = 0 to 40
-  val limit = 1 to 10
   val refresh = 2 to 120
   val idleSeconds = 0 to 7200
   val focus = 1 to 180

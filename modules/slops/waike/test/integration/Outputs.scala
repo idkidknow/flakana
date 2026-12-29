@@ -44,26 +44,53 @@ final class Outputs(session: Session) {
         "is_focused" -> focused,
         "active_window_id" -> window,
       )
-    private def window(id: Int, workspace: Int, focused: Boolean) =
-      Obj(
-        "id" -> id,
-        "title" -> s"Window $id",
-        "app_id" -> "termi",
-        "workspace_id" -> workspace,
-        "is_focused" -> focused,
-      )
+    private def window(
+        id: Int,
+        workspace: Int,
+        app: String,
+        title: String,
+        col: Int,
+        row: Int = 1,
+        width: Int = 640,
+    ) = Obj(
+      "id" -> id,
+      "title" -> title,
+      "app_id" -> app,
+      "workspace_id" -> workspace,
+      "is_focused" -> (id == 11),
+      "layout" -> Obj("pos_in_scrolling_layout" -> Arr(col, row), "tile_size" -> Arr(width, 480)),
+    )
     publish(
       "WorkspacesChanged",
       Obj(
         "workspaces" -> Arr(
-          space(401, primary, 1, 11, true),
-          space(402, primary, 2, ujson.Null),
+          space(403, primary, 1, ujson.Null),
+          space(404, primary, 2, ujson.Null),
+          space(401, primary, 3, 11, true),
+          space(405, primary, 4, ujson.Null),
+          space(402, primary, 5, ujson.Null),
           space(901, secondary, 1, ujson.Null),
           space(902, secondary, 2, 22),
         )
       ),
     )
-    publish("WindowsChanged", Obj("windows" -> Arr(window(11, 401, true), window(22, 902, false))))
+    publish(
+      "WindowsChanged",
+      Obj(
+        "windows" -> Arr(
+          window(11, 401, "termi", "Window 11", 3, width = 880),
+          window(22, 902, "termi", "Window 22", 1),
+          window(12, 401, "notes", "Logs", 2, 2, 480),
+          window(13, 401, "browser", "GitHub", 1, width = 720),
+          window(14, 401, "notes", "Waike", 2, 1, 480),
+          window(15, 404, "files", "Projects", 1),
+          window(16, 404, "notes", "Outline", 2),
+          window(17, 405, "browser", "Mail", 1),
+          window(18, 405, "files", "Pictures", 2),
+          window(19, 403, "browser", "Reading", 1),
+        )
+      ),
+    )
 
     private val workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
     private def serve(conn: SocketChannel): Unit = Using.resource(conn) { channel =>
@@ -117,29 +144,85 @@ final class Outputs(session: Session) {
       config.replace(
         "[bar]",
         """[bar.modules]
+start = ["launcher"]
+center = ["workspaces"]
+end = ["notifications", "clock", "session"]
+[outputs.HEADLESS-2.bar.modules]
 start = ["launcher", "workspaces"]
-center = ["dock"]
+center = []
 end = ["notifications", "clock", "session"]""",
       ),
     )
     val marker = root / "new-instance"
+    def icon(name: String, color: String, path: String) = {
+      val file = root / s"$name.svg"
+      os.write(
+        file,
+        s"""<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+        <rect x="2" y="3" width="36" height="34" rx="9" fill="$color"/>
+        <path d="$path" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>""",
+      )
+      file
+    }
+    val icons = List(
+      ("browser", "#ff693a", "M20 10a10 10 0 1 1-.01 0M10 20h20M20 10q-8 10 0 20q8-10 0-20"),
+      ("notes", "#966cfa", "M12 13h16M12 20h16M12 27h10"),
+      ("files", "#1687ce", "M10 15h9l3 3h8v10H10z"),
+    ).map { (id, color, path) =>
+      val file = apps / s"$id.desktop"
+      os.write(
+        file,
+        s"""[Desktop Entry]
+Type=Application
+Name=${id.capitalize}
+Icon=${icon(id, color, path)}
+Exec=${run("which", "true")}
+""",
+      )
+      file
+    }
     val entry = apps / "termi.desktop"
     os.write(
       entry,
       s"""[Desktop Entry]
 Type=Application
 Name=Termi
+Icon=${icon("termi", "#2467aa", "M11 13l7 7-7 7M21 27h8")}
 Exec=${run("which", "touch")} $marker
 """,
     )
     Using.Manager { use =>
       val feed = use(new Feed())
       use(startWith(env.updated("NIRI_SOCKET", feed.socket.toString), "dual", bin))
-      eventually("workspace on primary")(frame().near(27, 80, accent))
+      eventually("workspace on primary")(frame().near(27, 450, accent))
       eventually("active but unfocused workspace")(frame(secondary).near(1121, 103, lavender))
-      click(34, 450)
-      feed.expect(Obj("FocusWindow" -> Obj("id" -> 11)))
-      click(1440 + 1128, 360)
+      val outside = frame().rgb(100, 410)
+      move(34, 450)
+      eventually("workspace preview")(frame().near(100, 410, 0x3e373e, 6))
+      snapshot("workspace-preview")
+      move(200, 440)
+      move(200, 350)
+      eventually("dwell expands neighboring workspaces")(frame().near(100, 230, 0x3e373e, 6))
+      snapshot("workspace-map")
+      click(315, 485)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 12)))
+      eventually("map releases pointer")(frame().near(100, 410, outside))
+      move(34, 450)
+      eventually("workspace preview reopens")(frame().near(100, 410, 0x3e373e, 6))
+      click(545, 300)
+      eventually("expand button")(frame().near(100, 230, 0x3e373e, 6))
+      click(550, 180)
+      eventually("collapse button")(!frame().near(100, 230, 0x3e373e, 6))
+      move(850, 450)
+      eventually("moving away dismisses the preview")(frame().near(100, 410, outside))
+      click(34, 450, 2)
+      eventually("middle click opens the full map")(frame().near(100, 230, 0x3e373e, 6))
+      click(130, 640)
+      feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 402))))
+      move(1440 + 1128, 103)
+      eventually("right-hand preview")(frame(secondary).near(670, 155, 0x253549, 12))
+      snapshot("workspace-right", secondary)
+      click(1440 + 840, 175)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
       click(1440 + 1128, 103)
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 902))))
@@ -156,8 +239,8 @@ Exec=${run("which", "touch")} $marker
       feed.publish("WorkspaceActivated", Obj("id" -> 902, "focused" -> true))
       feed.publish("WindowFocusChanged", Obj("id" -> 22))
       eventually("secondary focused")(frame(secondary).near(1121, 103, accent))
-      eventually("primary stays active")(frame().near(27, 80, lavender))
-      move(34, 450)
+      eventually("primary stays active")(frame().near(27, 450, lavender))
+      move(34, 350)
       val left = frame().rgb(150, 460)
       run(bin, "--toggle", "calendar")
       eventually("niri focus takes precedence over pointer")(
@@ -173,8 +256,9 @@ Exec=${run("which", "touch")} $marker
       eventually("secondary restored")(frame(secondary).near(1121, 103, accent))
     }.get
     os.remove(entry)
+    icons.foreach(os.remove(_))
     os.write.over(settings, config)
-    println("PASS  local dock IDs, cross-screen search, output focus and hot-unplug fallback")
+    println("PASS  workspace map, cross-screen search, output focus and hot-unplug fallback")
   }
 
   def niri(): Unit = {
@@ -207,6 +291,12 @@ workspace "Code"
       use(startWith(nested, "niri-shell", bin))
       eventually("niri layer")(layers.get("waike-bar").contains("None"))
       eventually("workspace capsule")(frame().near(27, 80, accent))
+      move(34, 80)
+      eventually("workspace map leaves keyboard focus with niri")(
+        layers.get("waike-workspace-map").contains("None") && !grabbed
+      )
+      move(900, 450)
+      eventually("workspace map dismisses on leave")(!layers.contains("waike-workspace-map"))
       click(34, 110)
       eventually("niri action")(
         msg("workspaces").exists(w => w("is_focused").bool && w("idx").num == 2)

@@ -405,10 +405,8 @@ class PreferencesSuite extends FunSuite {
       left.date.set(_, ClockDate.MonthDay),
       left.battery.set(_, true),
       left.light.set(_, false),
-      left.limit.set(_, 10),
       left.menuTab.set(_, MenuTab.Tools),
       left.windowIcon.set(_, true),
-      left.dockRunning.set(_, false),
       left.clock12H.set(_, true),
       left.mediaCover.set(_, false),
       left.statsNumbers.set(_, true),
@@ -434,7 +432,7 @@ class PreferencesSuite extends FunSuite {
       left.wallpaperMinutes.set(_, 20),
       left.wallpaperTransitions
         .set(_, Transitions(Set(Transition.Glass, Transition.Zephyr, Transition.Silk))),
-      left.groups.set(_, Groups.of(bar).place(Module.Dock, Group.Center)),
+      left.groups.set(_, Groups.of(bar).place(Module.Workspaces, Group.Center)),
       left.wallpaper.set(_, Background.Dunes),
     )
     def edit(p: Preferences) =
@@ -525,11 +523,20 @@ class PreferencesSuite extends FunSuite {
     assertEquals(Settings.parse(text), p.settings)
   }
 
+  test("retired modules do not invalidate a saved bar order against its previous baseline") {
+    val updated = left.groups.set(initial, Groups.of(bar).place(Module.Clock, Group.Start))
+    val data = ujson.read(PreferenceStore.encode(file, updated))
+    val groups = data("outputs")(left.name)("bar.modules")
+    groups("base")("center").arr += ujson.Str("dock")
+    groups("value")("end").arr += ujson.Str("dock")
+    assertEquals(PreferenceStore.decode(file, base, ujson.write(data)), updated)
+  }
+
   test("exact setting names win over module and section keyword matches") {
     def first(text: String) = Catalog.search(opening.copy(filter = text)).head.field.key
     assertEquals(first("Notifications"), "notifications.enabled")
     assertEquals(first("系统托盘"), "services.tray")
-    assertEquals(first("应用栏图标上限"), "modules.dock_limit")
+    assertEquals(first("常驻图标上限"), "modules.tray_limit")
   }
 
   test("per-connector locks intersect global locks during editing, copying and restoring state") {
