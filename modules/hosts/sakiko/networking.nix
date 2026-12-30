@@ -10,6 +10,7 @@
       networking.useDHCP = false;
 
       networking.networkmanager.enable = true;
+      networking.networkmanager.wifi.powersave = false;
       users.users.idkana.extraGroups = [ "networkmanager" ];
     };
 }
