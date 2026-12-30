@@ -4,7 +4,7 @@ import cats.effect.{ExitCode, IO, IOApp}
 import cats.syntax.all.*
 import java.nio.file.Path
 import scala.concurrent.ExecutionContext
-import waike.config.{PreferenceStore, Settings}
+import waike.config.{PreferenceStore, Preferences, Settings}
 import waike.desktop.{LocalClock, PowerManager, SystemInfo}
 import waike.desktop.bus.DesktopBus
 import waike.graphics.Size
@@ -14,15 +14,14 @@ import waike.shell.{Model, Preview, Session, Timer}
 object Main extends IOApp {
   override protected def computeWorkerThreadCount = 2
 
-  private def start(path: Path, initial: Settings, worker: ExecutionContext): IO[Unit] = {
+  private def start(path: Path, prefs: Preferences, worker: ExecutionContext): IO[Unit] = {
     // Preserve the D-Bus connection (including live notification IDs) when
     // replacing the graphics and polling resources after a config change.
     val services = for {
-      prefs <- cats.effect.Resource.eval(PreferenceStore.load(path, initial))
       bus <- DesktopBus.open
       power <- PowerManager.open(path, prefs.settings, worker)
-    } yield (prefs, bus, power)
-    services.use { (prefs, bus, power) =>
+    } yield (bus, power)
+    services.use { (bus, power) =>
       def serve(model: Model): IO[Unit] = {
         val options = model.settings.services
         val display = for {
@@ -53,7 +52,8 @@ object Main extends IOApp {
             prefs.settings,
             clock,
             Timer(prefs.settings.services.focusMinutes * 60),
-            baseConfig = Some(initial),
+            baseConfig = Some(prefs.base),
+            declared = prefs.declared,
             configPath = Some(path.toAbsolutePath.normalize.toString),
             statePath = Some(PreferenceStore.location(path).toString),
           )
@@ -96,7 +96,7 @@ object Main extends IOApp {
       }
     case Operation.Start =>
       for {
-        config <- Settings.load(cli.config, optional = cli.file.isEmpty)
+        config <- PreferenceStore.open(cli.config, optional = cli.file.isEmpty)
         worker <- IO.executionContext
         _ <- start(cli.config, config, worker).evalOn(MainThread)
       } yield ()

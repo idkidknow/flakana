@@ -5,7 +5,7 @@ import cats.effect.std.NonEmptyHotswap
 import cats.syntax.all.*
 import waike.config.{Background, Bar, Side, Transitions}
 import waike.graphics.*
-import waike.shell.preferences.SettingsPanel
+import waike.shell.preferences.{Edit, SettingsPanel}
 import waike.shell.*
 import waike.ui.{Key, PointerButton}
 
@@ -127,7 +127,9 @@ private final class Monitor(
         )
       ) IO.unit
       else if (layer.role == Role.Sheet && down && !overRail && !overSheet)
-        emit(Some(Message.Close))
+        if (session.model.editor.exists(_.fieldMenu.nonEmpty))
+          emit(Some(Message.Configure(Edit.DismissField)))
+        else emit(Some(Message.Close))
       else emit(screen.button(button, down), select, activate)
     }
   }

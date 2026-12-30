@@ -17,11 +17,15 @@ class SettingsUISuite extends FunSuite {
       text.codePointCount(0, text.length) * font.size * .6f
   }
 
-  private class Harness(size: Size = full, cfg: Settings = base) {
+  private class Harness(
+      size: Size = full,
+      cfg: Settings = base,
+      declared: Set[String] = Set.empty,
+  ) {
     val screen = new Screen(left, cfg.display(left), cfg.theme, Fixed)
     val sheet = screen.sheet
     var time = 0L
-    var state = Preview.sample(cfg, left, None)
+    var state = Preview.sample(cfg, left, None).copy(declared = declared)
     var effects = List.empty[Effect]
     def editor: Editor = state.editor.get
     def layout(): Unit = screen.update(state, size, size, Size(376, 100), time)
@@ -1026,6 +1030,125 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Enter)
     typeValue("未来应用")
     assert(h.state.settings.services.muted("未来应用"))
+  }
+
+  test(
+    "display labels open a contextual menu without adding a tab stop or stealing switch clicks"
+  ) {
+    val h = new Harness()
+    h.click("page-bar")
+    val field = Fields.output(left).reserve
+    val label = h.bounds("label-bar.reserve")
+    h.sheet.move(Point(label.x + 8, label.cy))
+    h.sheet.press(PointerButton.Primary)
+    h.sheet.release(PointerButton.Primary).foreach(h.emit)
+    assertEquals(h.editor.fieldMenu.map(_.field.key), Some(field.key))
+    assert(h.editor.overrides.isEmpty)
+    h.click("field-pin")
+    assert(!field.inherited(h.editor.values))
+    assertEquals(field.get(h.editor.values), base.bar.reserve)
+    h.click("label-bar.reserve")
+    assertEquals(field.get(h.editor.values), !base.bar.reserve)
+    h.click("label-bar.reserve", PointerButton.Secondary)
+    assertEquals(h.sheet.focused, Some("field-pin"))
+    assert(h.sheet.bounds("field-restore").isEmpty)
+    h.click("page-general")
+    assert(h.editor.isPage(Page.Bar) && h.editor.fieldMenu.isEmpty)
+    h.click("label-bar.reserve", PointerButton.Secondary)
+    h.click("field-follow")
+    assert(h.editor.overrides.isEmpty)
+    h.key(Key.Undo)
+    assertEquals(field.get(h.editor.values), !base.bar.reserve)
+  }
+
+  test("context key works from slider children, confines focus, clamps to the sheet and returns") {
+    for (size <- Vector(full, Size(320, 360))) {
+      val h = new Harness(size)
+      h.find("bar.width")
+      h.sheet.requestFocus("more-bar.width", showRing = true)
+      h.key(Key.ContextMenu)
+      assertEquals(h.sheet.focused, Some("field-follow"))
+      val r = h.bounds("field-menu")
+      assert(
+        r.x >= 0 && r.y >= 0 && r.right <= h.screen.panelBounds.w && r.bottom <= h.screen.panelBounds.h
+      )
+      h.sheet.advance(h.time)
+      assertNotEquals(h.sheet.paintedBounds("field-menu"), Some(r))
+      h.sheet.advance(h.time + 400000000L)
+      assertEquals(h.sheet.paintedBounds("field-menu"), Some(r))
+      h.key(Key.Tab(true))
+      assertEquals(h.sheet.focused, Some("field-pin"))
+      h.key(Key.Enter)
+      assertEquals(h.sheet.focused, Some("more-bar.width"))
+      assert(!Fields.output(left).width.inherited(h.editor.values))
+      h.key(Key.ContextMenu)
+      h.key(Key.Escape)
+      assertEquals(h.sheet.focused, Some("more-bar.width"))
+      assert(h.editor.isPage(Page.Bar))
+      h.key(Key.Undo)
+      assert(h.editor.overrides.isEmpty)
+    }
+  }
+
+  test("display restore follows the live default or restores an explicit TOML override") {
+    val h = new Harness(full, base.copy(language = Language.Chinese))
+    h.click("page-bar")
+    h.edit(Edit.Change(Fields.defaults.width, 64))
+    h.edit(Edit.Change(Fields.output(left).width, 72))
+    def restoreHint = {
+      val r = h.bounds("reset-bar.width")
+      h.sheet.move(Point(r.cx, r.cy))
+      h.sheet.tooltip.get._1.title
+    }
+    assert(restoreHint.contains("64 px"))
+    h.click("reset-bar.width")
+    assertEquals(h.state.bar(left).width, 64)
+    assert(Fields.output(left).width.inherited(h.editor.values))
+    h.click("output-" + right)
+    h.click("label-bar.width", PointerButton.Secondary)
+    h.click("field-follow")
+    assertEquals(h.state.bar(right).width, 64)
+    assert(restoreHint.contains("47 px"))
+    h.click("label-bar.width", PointerButton.Secondary)
+    h.click("field-restore")
+    assertEquals(h.state.bar(right).width, 47)
+    assert(!Fields.output(right).width.inherited(h.editor.values))
+  }
+
+  test("settings dwell reveals source and gestures, display locks link to the matching rule") {
+    val cfg = base.copy(
+      language = Language.Chinese,
+      gui = GuiSettings(outputs = Map(left -> Set("bar.side"))),
+    )
+    val h = new Harness(full, cfg, declared = Set("bar.width"))
+    h.click("page-bar")
+    val b = h.bounds("label-bar.width")
+    val s = h.screen
+    s.pointer(h.sheet, Point(b.cx, b.cy), h.time)
+    val tip = h.sheet.tooltip.get._1
+    assertEquals(tip.title, "宽度 · 跟随默认值")
+    assert(
+      tip.gestures.contains("bar.width") && tip.gestures.contains("TOML") && tip.gestures.contains(
+        "右键"
+      )
+    )
+    s.showHint(s.hintDeadline)
+    assertEquals(s.hintDetail, 0f)
+    val expand = s.hintDeadline
+    assert(expand < Long.MaxValue)
+    s.showHint(expand)
+    s.showHint(expand + 500000000L)
+    assertEquals(s.hintDetail, 1f)
+    h.click("label-bar.side", PointerButton.Secondary)
+    assert(h.editor.fieldMenu.isEmpty)
+    assert(h.sheet.tooltip.exists(_._1.gestures.contains("gui.outputs.DP-1")))
+    h.click("locked-bar.side")
+    assertEquals(h.sheet.focused, Some("lock-bar.side"))
+    assert(h.editor.overrides.isEmpty)
+    h.key(Key.Escape)
+    h.edit(Edit.Screen(""))
+    h.click("label-bar.width", PointerButton.Secondary)
+    assert(h.editor.fieldMenu.isEmpty)
   }
 
   test("offline display, inherited defaults, locks and full export are available in the panel") {

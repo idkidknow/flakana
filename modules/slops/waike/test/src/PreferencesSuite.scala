@@ -456,6 +456,37 @@ class PreferencesSuite extends FunSuite {
     assertEquals(load(complete, cfg), locked)
   }
 
+  test("file declarations survive when a value equals the built-in or display default") {
+    val p = ConfigFile.parse(s"""[bar]
+width = ${bar.width}
+[outputs.DP-1.bar]
+width = ${bar.width}
+margin = 7
+""")
+    assertEquals(p.declared, Set("bar.width"))
+    assertEquals(p.configured.declared, p.declared)
+    assert(!left.width.inherited(p))
+    assert(right.width.inherited(p))
+    assert(p.differences(p.configured).isEmpty)
+  }
+
+  test("editing back to an equal default keeps a display independent across save and undo") {
+    val changed = left.width.set(initial, 71)
+    val same = left.width.set(changed, bar.width)
+    assert(!left.width.inherited(same))
+    assertEquals(load(same), same)
+    val revised = base.copy(bar = bar.copy(width = 64))
+    assertEquals(load(same, revised), Preferences.from(revised))
+    val declared = Settings.parse("[outputs.DP-1.bar]\nwidth=64")
+    assertEquals(load(same, declared), Preferences.from(declared))
+    assertEquals(Fields.defaults.width.set(same, 56).bar(left.name).width, bar.width)
+    assertEquals(left.width.inherit(same), initial)
+    val editor = send(opening, Inherit(left.width, false))
+    assertEquals(editor.values, same)
+    assertEquals(send(editor, Undo).values, initial)
+    assertEquals(send(send(editor, Undo), Redo).values, same)
+  }
+
   test("default edits propagate only to inherited values, including offline connectors") {
     val cfg = Settings.parse("[outputs.\"Studio.2\".bar]\nwidth=52\nside='right'")
     val start = Preferences.from(cfg)

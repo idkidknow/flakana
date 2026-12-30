@@ -79,6 +79,11 @@ private[waike] object PreferenceStore {
     }
   }
 
+  def open(config: Path, optional: Boolean): IO[Preferences] =
+    Settings.loadFile(config, optional).flatMap { file =>
+      load(config, file.settings).map(_.copy(declared = file.declared))
+    }
+
   def load(config: Path, base: Settings): IO[Preferences] =
     IO.blocking {
       val source = location(config)

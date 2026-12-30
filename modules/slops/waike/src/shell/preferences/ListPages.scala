@@ -185,8 +185,8 @@ private[preferences] final class ListPages(form: Form) {
     val bodyView = group(ordered.map(line)*).keyed(field.key)
     column(7)(
       displays(words("Display", "屏幕")),
-      heading,
-      scroll(column()(bodyView)),
+      context(field, heading),
+      scroll(column()(context(field, bodyView))),
     ).grow()
   }
 

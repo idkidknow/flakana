@@ -19,6 +19,10 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
   private val favorites = Arr("fixture.desktop", "probe.desktop")
   private def ready = frame().near(34, 21, accent) && frame(secondary).near(1114, 21, accent)
   private def snap(name: String): Unit = snapshot(s"settings-$name")
+  private def fieldMenu(): Unit = {
+    run("wtype", "-s", "120", "-M", "shift", "-k", "F10", "-m", "shift")
+    ()
+  }
   private def drag(x: Int, start: Int, stop: Int): Unit = {
     move(x, start)
     pause(80)
@@ -87,6 +91,14 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
       find("notifications.toast_seconds")
       snap("notifications")
       checkImages()
+      eventually("selecting the same transition explicitly keeps it independent") {
+        outputs.obj.get(primary).flatMap(value(_, "wallpaper.transitions")).contains(Arr("ink"))
+      }
+      find("wallpaper.transitions")
+      fieldMenu()
+      key("Up")
+      key("Return")
+      eventually("follow the default transitions again")(!outputs.obj.contains(primary))
       find("theme.radius")
       key("Right")
       eventually("auto-save radius")(value(local, "theme.radius").exists(_.num == 23))
@@ -116,6 +128,16 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
       }
       ctrl("z")
       eventually("resize kept keyboard focus")(!outputs.obj.contains(primary) && visible())
+      find("bar.width")
+      fieldMenu()
+      snap("inheritance")
+      key("Down")
+      key("Return")
+      eventually("pinning a default persists without changing the width") {
+        outputs.obj.get(primary).flatMap(value(_, "bar.width")).exists(_.num == 52)
+      }
+      ctrl("z")
+      eventually("undo returns to inheritance")(!outputs.obj.contains(primary))
       click(789, 190) // Select HEADLESS-2 before editing the locked side.
       snap("bar")
       find("bar.width")
@@ -424,7 +446,10 @@ duration_ms = 2500
       find("bar.enabled")
       key("Return")
       key("Escape")
-      eventually("primary re-enabled")(!outputs.obj.contains(primary))
+      eventually("primary re-enabled independently") {
+        outputs.obj.get(primary).flatMap(value(_, "bar.enabled")).exists(_.bool) &&
+        frame().near(34, 21, accent)
+      }
       sway(s"output $secondary enable")
       eventually("both displays ready")(ready)
       assert(os.read(plugged) == config)

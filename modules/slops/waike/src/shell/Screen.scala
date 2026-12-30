@@ -226,7 +226,7 @@ private[waike] final class Screen(
           frame.size
         }
         val switching = last.exists(p => p.panel != popup.panel || p.confirm != popup.confirm)
-        if (switching) hideHint()
+        if (switching || (settings && state.editor.exists(_.fieldMenu.nonEmpty))) hideHint()
         if (!theme.motion || resized || progress != 1) settleFrame()
         else if (switching) {
           val far = (frame.cy - previousFrame.cy).abs > 240
@@ -337,7 +337,7 @@ private[waike] final class Screen(
       val anchor = h.anchor.offset(origin.x, origin.y)
       c.saved {
         c.translate(0, (if (anchor.y >= drawn.y + 52) 4 else -4) * (1 - hintAmount))
-        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, panelTheme, h.tip.title, anchor))
+        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, panelTheme, h.tip, anchor, hintDetail))
       }
     }
   }
@@ -408,7 +408,7 @@ private[waike] final class Screen(
     if (next.map(tipKey(scene, _)) != dwell.map(_.key)) {
       dwell = next.map { tip =>
         val expand =
-          if (scene == rail && tip.gestures.nonEmpty) now + gestureDelay else Long.MaxValue
+          if (tip.gestures.nonEmpty) now + gestureDelay else Long.MaxValue
         Dwell(tipKey(scene, tip), now + hintDelay, expand)
       }
     }

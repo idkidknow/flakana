@@ -258,9 +258,8 @@ private[waike] final class Session private (
   private def receive(event: BusEvent): IO[Unit] = IO.defer {
     event match {
       case BusEvent.Command("reload", _) =>
-        flush *> Settings
-          .load(path, optional = path == Settings.defaultPath)
-          .flatMap(PreferenceStore.load(path, _))
+        flush *> PreferenceStore
+          .open(path, optional = path == Settings.defaultPath)
           .attempt
           .flatMap {
             case Left(error) => failure("Configuration unchanged", error) *> IO.raiseError(error)

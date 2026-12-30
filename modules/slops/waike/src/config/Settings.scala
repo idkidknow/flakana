@@ -233,17 +233,19 @@ object Settings {
     dir.resolve("waike/config.toml")
   }
 
-  def load(path: Path, optional: Boolean): IO[Settings] = IO.blocking {
-    if (optional && Files.notExists(path)) Settings()
+  def load(path: Path, optional: Boolean): IO[Settings] = loadFile(path, optional).map(_.settings)
+
+  private[config] def loadFile(path: Path, optional: Boolean): IO[Preferences] = IO.blocking {
+    if (optional && Files.notExists(path)) Preferences.from(Settings())
     else
       try {
         require(Files.isRegularFile(path), "expected a regular file")
         val content = UTF_8.newDecoder().decode(ByteBuffer.wrap(Files.readAllBytes(path))).toString
-        parse(content)
+        ConfigFile.parse(content)
       } catch {
         case NonFatal(e) => throw new IllegalArgumentException(s"$path: ${e.getMessage}")
       }
   }
 
-  def parse(input: String): Settings = ConfigFile.parse(input)
+  def parse(input: String): Settings = ConfigFile.parse(input).settings
 }

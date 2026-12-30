@@ -9,6 +9,8 @@ import waike.shell.preferences.Edit.*
 
 private[waike] object SettingsPanel {
   def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
+    case Key.Escape | Key.ContextMenu if editor.fieldMenu.nonEmpty => Some(DismissField)
+    case _ if editor.fieldMenu.nonEmpty && key != Key.Undo && key != Key.Redo => None
     case Key.Enter if editing && editor.pane.isInstanceOf[Pane.Input] => Some(Submit)
     case Key.Undo | Key.Redo
         if editor.pane.isInstanceOf[Pane.Input] || editor.pane.isInstanceOf[Pane.Command] =>
@@ -65,6 +67,19 @@ private[waike] object SettingsPanel {
       wallpaper: Background,
   ): Unit = {
     val prefs = editor.values
+    editor.fieldMenu match {
+      case Some(menu) =>
+        if (previous.flatMap(_.fieldMenu).isEmpty) {
+          val active = if (menu.field.inherited(prefs)) "field-follow" else "field-pin"
+          sheet.requestFocus(active, showRing = menu.anchor.keyboardFocus.nonEmpty)
+        }
+        return
+      case None =>
+        for (menu <- previous.flatMap(_.fieldMenu); id <- menu.anchor.keyboardFocus) {
+          sheet.requestFocus(id, showRing = true)
+          if (sheet.focused.isEmpty) sheet.requestFocus("edit-" + menu.field.key, showRing = true)
+        }
+    }
     if (
       editor.isPage(Page.Wallpaper) && sheet.bounds("playlist-" + editor.output).nonEmpty &&
       previous.forall(p =>
@@ -133,6 +148,7 @@ private[waike] object SettingsPanel {
       sheet.requestFocus("browse-wallpapers", showRing = true)
     } else if (editor.reveal != previous.flatMap(_.reveal)) editor.reveal.foreach { name =>
       val focus = name match {
+        case key if key.startsWith("lock-") => key
         case "wallpaper.source" => "wallpaper-next"
         case "theme.palettes" => "customize-palette"
         case "theme.preset" =>
@@ -148,7 +164,8 @@ private[waike] object SettingsPanel {
         case _ => "edit-" + name
       }
       sheet.reveal(if (name == "bar.modules") focus else name)
-      sheet.requestFocus(focus, showRing = true)
+      val target = if (sheet.bounds("locked-" + name).nonEmpty) "locked-" + name else focus
+      sheet.requestFocus(target, showRing = true)
     }
   }
 }
@@ -431,6 +448,8 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       )
       .grow()
     val panes = if (split) row(separation)(outline, page) else row()(page)
-    panes.pad(edge, vertical).map(Message.Configure.apply)
+    val body = panes.pad(edge, vertical).readOnly(editor.fieldMenu.nonEmpty)
+    val overlay = editor.fieldMenu.map(menu => new FieldPopup(form, menu).view(Size(width, height)))
+    stack((Vector(body) ++ overlay)*).map(Message.Configure.apply)
   }
 }

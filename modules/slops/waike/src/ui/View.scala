@@ -7,7 +7,7 @@ enum Key {
   case Enter, Escape, SwitchTab, Left, Right, Up, Down, Home, End, Backspace, Delete, Clear,
     DeleteWord
   case SelectAll, Copy, Cut, Paste, PageUp, PageDown, Preferences, Find, Undo, Redo
-  case ShiftEnter, AltUp, AltDown
+  case ShiftEnter, AltUp, AltDown, ContextMenu
   case Move(to: Motion, extend: Boolean)
   case Text(value: String)
   case DeleteAround(beforeBytes: Int, afterBytes: Int)
@@ -40,7 +40,7 @@ private[ui] object Layout {
   }
 }
 
-private[ui] final case class Page(depth: Int, order: Int, vertical: Boolean)
+private[ui] final case class Page(depth: Int, order: Int, vertical: Boolean, enterY: Float = 0)
 private[ui] final case class Cursor(index: Int, color: Color)
 
 private[ui] final case class Geometry(
@@ -83,6 +83,7 @@ private[ui] final case class RangeInput[+A](
 )
 
 final case class Tooltip(title: String, gestures: String = "")
+final case class MenuAnchor(point: Point, keyboardFocus: Option[String] = None)
 
 private[ui] final case class Events[+A](
     click: Option[A] = None,
@@ -95,6 +96,8 @@ private[ui] final case class Events[+A](
     tip: Option[Tooltip] = None,
     source: Option[DragSource[A]] = None,
     destination: Option[String] = None,
+    context: Option[MenuAnchor => A] = None,
+    pointerClick: Option[(Rect, Point) => Option[A]] = None,
 ) {
   def map[B](f: A => B): Events[B] = Events(
     click.map(f),
@@ -107,11 +110,14 @@ private[ui] final case class Events[+A](
     tip,
     source.map(s => s.copy(onDrop = (id, pos) => s.onDrop(id, pos).map(f))),
     destination,
+    context.map(_.andThen(f)),
+    pointerClick.map(click => (r, p) => click(r, p).map(f)),
   )
 
   def focusable = click.isDefined || range.isDefined || editor.isDefined
   def interactive =
-    focusable || secondary.isDefined || middle.isDefined || tip.nonEmpty || source.nonEmpty
+    focusable || secondary.isDefined || middle.isDefined || tip.nonEmpty || source.nonEmpty ||
+      context.nonEmpty || pointerClick.nonEmpty
 }
 
 private[ui] object Events {
@@ -185,6 +191,8 @@ final case class View[+A] private[ui] (
   def pressable: View[A] = copy(geometry = geometry.copy(pressable = true))
   def page(depth: Int, order: Int, vertical: Boolean = false): View[A] =
     copy(geometry = geometry.copy(page = Some(Page(depth, order, vertical))))
+  def appearFrom(dy: Float): View[A] =
+    copy(geometry = geometry.copy(page = Some(Page(0, 0, vertical = false, enterY = dy))))
   def selection(index: Int, color: Color): View[A] =
     copy(geometry = geometry.copy(cursor = Some(Cursor(index, color))))
 
@@ -198,6 +206,14 @@ final case class View[+A] private[ui] (
     copy(events = events.copy(tip = Option.when(text.nonEmpty)(Tooltip(text, gestures))))
   def onClick[B >: A](action: B): View[B] = copy(events = events.copy(click = Some(action)))
   def onSecondary[B >: A](action: B): View[B] = copy(events = events.copy(secondary = Some(action)))
+
+  /** Open at the pointer or at the focused control inside this group. */
+  def onContext[B >: A](open: MenuAnchor => B): View[B] =
+    copy(events = events.copy(context = Some(open)))
+
+  /** Resolve a pointer shortcut for both cursor feedback and clicks, without an extra tab stop. */
+  def pointerAction[B >: A](pick: (Rect, Point) => Option[B]): View[B] =
+    copy(events = events.copy(pointerClick = Some(pick)))
   def onMiddle[B >: A](action: B): View[B] = copy(events = events.copy(middle = Some(action)))
 
   /** Pair a handle with dropTarget rows in this scene. A small movement is still a click. Return

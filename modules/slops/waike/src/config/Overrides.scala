@@ -35,7 +35,9 @@ private[config] object ConfigFile {
     entries.keySet.diff(schema.map(_.key).toSet).headOption.foreach { key =>
       throw new IllegalArgumentException(s"unknown setting '$prefix$key'")
     }
-    schema.foldLeft(start) { (p, f) =>
+    // A declaration equal to a built-in value still belongs to the file.
+    val initial = if (prefix.isEmpty) start.copy(declared = entries.keySet) else start
+    schema.foldLeft(initial) { (p, f) =>
       entries.get(f.key).fold(p) { data =>
         try f.read(p, value(data))
         catch {
@@ -50,18 +52,18 @@ private[config] object ConfigFile {
     }
   }
 
-  def parse(input: String): Settings = {
+  def parse(input: String): Preferences = {
     val root =
       TomlParser.parse(input).fold(error => throw new IllegalArgumentException(error), _.root)
     val global =
       read(Preferences.from(Settings()), "", root - "outputs", Fields.global ++ Fields.defaults.all)
     val profiles = root.get("outputs").fold(Map.empty[String, TomlValue])(table("outputs", _))
-    profiles
+    val parsed = profiles
       .foldLeft(global) { case (p, (name, data)) =>
         require(Fields.connector(name), s"outputs.$name: expected a connector name")
         read(p, s"outputs.$name.", table(s"outputs.$name", data), Fields.output(name).all)
       }
-      .settings
+    parsed.copy(base = parsed.settings)
   }
 }
 

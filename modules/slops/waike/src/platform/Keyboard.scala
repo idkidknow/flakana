@@ -84,6 +84,8 @@ private final class Keyboard {
         case 0xff54 if active(c"Mod1") && !control && !shift => Some(Key.AltDown)
         case _ if active(c"Mod1") => None
         case 0xff1b => Some(Key.Escape)
+        case 0xffc7 if shift && !control => Some(Key.ContextMenu)
+        case 0xff67 if !shift && !control => Some(Key.ContextMenu)
         case 0xff09 | 0xfe20 if control => Some(Key.SwitchTab)
         case 0xff09 | 0xfe20 => Some(Key.Tab(active(c"Shift")))
         case 0xff0d | 0xff8d => Some(if (shift && !control) Key.ShiftEnter else Key.Enter)

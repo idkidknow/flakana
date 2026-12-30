@@ -140,6 +140,10 @@ terminal = ["foot"]
 
 Waike treats TOML as read-only. In Settings, **Ctrl+F** finds labels or TOML keys. Most edits apply immediately. **Esc** discards an unfinished form. **Ctrl+Z** and **Ctrl+Y** undo and redo changes.
 
+Hover over a setting name to see its TOML key and source. With a specific display selected, click the chain icon that appears on hover, right-click the setting or press **Shift+F10** to choose **Follow defaults** or **Independent**. Narrow layouts hide the leading icons and keep both right-click and keyboard access. **Display profiles** lists all overrides together.
+
+Editing a display value makes it independent. Even if you set it back to the same value as the default, later edits to the default in Settings leave it alone. **Follow defaults** applies the current default immediately. **Restore** reinstates the display value or inheritance specified by the TOML file. Click a lock to locate its rule.
+
 Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/waike/`). Each absolute config path has a separate `preferences-<id>.json`. Switching the target of a Home Manager symlink preserves this identity. On reload, a changed TOML value supersedes the local edit for that field. Other edits survive.
 
 - **Local changes** shows overrides and lets you reset them. **Ctrl+C** copies a TOML fragment to merge by section. **General → Full configuration** copies a standalone file. Both exports and the state file can contain command arguments. Keep secrets out of commands.

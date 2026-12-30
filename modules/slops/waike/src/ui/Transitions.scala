@@ -3,9 +3,9 @@ package waike.ui
 /** Slide only the replaced pane. Edits within the current page leave it still. */
 private[ui] final class PageMotion(initial: Page) {
   private var current = initial
-  private val reveal = new Spring(1)
+  private val reveal = new Spring(if (initial.enterY == 0) 1 else 0)
   private var x = 0f
-  private var y = 0f
+  private var y = initial.enterY
   def dx = x * (1 - reveal.value)
   def dy = y * (1 - reveal.value)
   def opacity = reveal.value

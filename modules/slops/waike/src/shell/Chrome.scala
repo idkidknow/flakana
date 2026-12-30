@@ -107,16 +107,44 @@ private[waike] object Chrome {
     }
   }
 
-  def bubble(c: Canvas, area: Rect, theme: Theme, text: String, anchor: Rect): Unit = {
+  def bubble(
+      c: Canvas,
+      area: Rect,
+      theme: Theme,
+      tip: Tooltip,
+      anchor: Rect,
+      detail: Float,
+  ): Unit = {
     val font = Font(12, 550)
-    val width = (c.width(text, font) + 24).min(250).min((area.w - 20).max(1))
+    val small = Font(11.5f, 500)
+    val lines = tip.gestures.linesIterator.toVector
+    val limit = (area.w - 20).max(1)
+    val base = (c.width(tip.title, font) + 24).min(250).min(limit)
+    val full =
+      lines.foldLeft(base)((w, line) => w.max(c.width(line, small) + 28)).min(310).min(limit)
+    val width = base + (full - base) * detail
+    val extra = if (lines.isEmpty) 0 else 12 + lines.size * 18
+    val height = 32 + extra * detail
     val x = (anchor.cx - width / 2).max(area.x + 10).min(area.right - width - 10)
-    val y = if (anchor.y >= area.y + 52) anchor.y - 40 else anchor.bottom + 8
-    val rect = Rect(x, y, width, 32)
+    // Choose the side using the expanded size so the bubble never flips during the dwell.
+    val above = anchor.y >= area.y + 52 + extra
+    val y = if (above) anchor.y - height - 8 else anchor.bottom + 8
+    val rect = Rect(x, y.min(area.bottom - height - 8).max(area.y + 8), width, height)
     val p = theme.colors
     c.shadow(5) { c.rect(rect.offset(0, 3), Color.Black.opacity(.3f), 12) }
     c.rect(rect, p.surface, 12)
     c.rect(rect.inset(.5f), p.line, 12, 1)
-    c.text(text, rect.inset(6), font, p.text, Align.Center)
+    c.saved {
+      c.roundClip(rect, 12)
+      c.text(tip.title, rect.copy(h = 32).inset(6), font, p.text, Align.Center)
+      if (detail > 0 && lines.nonEmpty) {
+        c.line(x + 12, rect.y + 32, rect.right - 12, rect.y + 32, p.line.fade(detail), 1)
+        val alpha = (2 * detail - 1).max(0)
+        lines.zipWithIndex.foreach { (line, i) =>
+          val r = Rect(x + 13, rect.y + 37 + 18 * i, full - 26, 18)
+          c.text(line, r, small, p.muted.fade(alpha))
+        }
+      }
+    }
   }
 }

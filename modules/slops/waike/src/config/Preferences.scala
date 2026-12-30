@@ -8,13 +8,22 @@ final case class GuiSettings(
     fixed: Set[String] = Set.empty,
     outputs: Map[String, Set[String]] = Map.empty,
 ) {
-  def locked(key: String, output: Option[String] = None): Boolean = {
+  def lockRule(key: String, output: Option[String]): Option[LockRule] = {
     val section = key.takeWhile(_ != '.')
-    def contains(keys: Set[String]) = keys.contains(key) || keys.contains(section)
-    contains(fixed) || output.flatMap(outputs.get).exists(contains) ||
-    (key == "theme.palettes" && fixed("theme.preset"))
+    def find(keys: Set[String], scope: Option[String]): Option[LockRule] =
+      if (keys(section)) Some(LockRule(section, scope))
+      else if (keys(key)) Some(LockRule(key, scope))
+      else None
+    find(fixed, None)
+      .orElse(output.flatMap(outputs.get).flatMap(find(_, output)))
+      .orElse(
+        Option
+          .when(key == "theme.palettes" && fixed("theme.preset"))(LockRule("theme.preset", None))
+      )
   }
+  def locked(key: String, output: Option[String] = None): Boolean = lockRule(key, output).nonEmpty
 }
+final case class LockRule(key: String, output: Option[String])
 
 /** Save all three groups together so a TOML edit cannot duplicate a module across groups. */
 enum Group {
@@ -57,8 +66,12 @@ object Groups {
 }
 
 /** Resets read from the TOML baseline even when the effective settings include local edits. */
-final case class Preferences(base: Settings, settings: Settings) {
-  lazy val configured: Preferences = Preferences.from(base)
+final case class Preferences(
+    base: Settings,
+    settings: Settings,
+    declared: Set[String] = Set.empty,
+) {
+  lazy val configured: Preferences = copy(settings = base)
   def bar(name: String): Bar = settings.display(name)
   def allOutputs: Set[String] = base.outputs.keySet ++ settings.outputs.keySet
   def differences(other: Preferences): Vector[Field[?]] = {
@@ -136,14 +149,9 @@ final class Field[A] private[config] (
     if (locked(p)) p else follow.fold(p)(_(p))
   def pin(p: Preferences): Preferences =
     if (locked(p) || !inherited(p)) p else write(p, get(p))
+  // Matching the default is still an independent choice. Only inherit/reset removes the pin.
   def set(p: Preferences, value: A): Preferences =
-    if (locked(p) || value == get(p) || !accepts(value)) p
-    else if (
-      output
-        .exists(_.nonEmpty) && inherited(p.configured) && default.exists(_(p.settings.bar) == value)
-    )
-      inherit(p)
-    else write(p, value)
+    if (locked(p) || value == get(p) || !accepts(value)) p else write(p, value)
   def differs(a: Preferences, b: Preferences): Boolean =
     if (inherited(a)) !inherited(b) else inherited(b) || get(a) != get(b)
   def changed(p: Preferences): Boolean = differs(p, p.configured)

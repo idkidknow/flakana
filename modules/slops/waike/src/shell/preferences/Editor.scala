@@ -1,13 +1,14 @@
 package waike.shell.preferences
 
 import java.util.Locale
-import waike.ui.SliderGesture
+import waike.ui.{MenuAnchor, SliderGesture}
 import waike.shell.Gauge
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
   Field,
   Fields,
+  LockRule,
   FolderListing,
   Module,
   NotificationRule,
@@ -63,6 +64,7 @@ enum CopyTarget {
 }
 
 final case class CopyFeedback(target: CopyTarget, ok: Boolean, until: Long)
+final case class FieldMenu(field: Field[?], anchor: MenuAnchor)
 
 enum Edit {
   case Copy(target: CopyTarget)
@@ -74,6 +76,9 @@ enum Edit {
   case Screen(name: String)
   case Profiles, Submit
   case Locks(display: Option[String])
+  case LocateLock(rule: LockRule)
+  case OpenField(menu: FieldMenu)
+  case DismissField
   case Inherit(field: Field[?], follow: Boolean)
   case Input(target: InputTarget)
   case Type(text: String)
@@ -121,6 +126,7 @@ final case class Editor(
     output: String,
     page: Page = Page.Appearance,
     pane: Pane = Pane.Details,
+    fieldMenu: Option[FieldMenu] = None,
     highlighted: Option[String] = None,
     filter: String = "",
     appFilter: String = "",
@@ -339,6 +345,12 @@ final case class Editor(
       }
     }
     val nextEditor = event match {
+      case OpenField(menu)
+          if menu.field.output.contains(output) && output.nonEmpty &&
+            !menu.field.locked(values) =>
+        copy(fieldMenu = Some(menu), merging = None)
+      case LocateLock(rule) =>
+        copy(pane = Pane.Locks(rule.output), reveal = Some("lock-" + rule.key))
       case Profiles => copy(pane = Pane.Profiles, reveal = None)
       case Locks(n) => copy(pane = Pane.Locks(n), reveal = None)
       case Inherit(f, follow) =>
@@ -543,7 +555,8 @@ final case class Editor(
         copy(appFilter = "", highlighted = None)
       case _ => this
     }
-    if (
+    if (fieldMenu.nonEmpty) nextEditor.copy(fieldMenu = None)
+    else if (
       nextEditor.pane == Pane.Effects &&
       (pane != Pane.Effects || nextEditor.values != values || event == ReplayTransition)
     ) preview(nextEditor)

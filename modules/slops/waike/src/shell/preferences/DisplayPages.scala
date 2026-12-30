@@ -65,7 +65,7 @@ private[preferences] final class DisplayPages(form: Form) {
         arrow("next", Icons.right, words("Next wallpaper", "下一张壁纸"), 1),
       ).height(34),
     ).pad(Insets(17, 0, 12, 12))
-    stack(image, controls).height(h).keyed(display.wallpaper.key)
+    context(display.wallpaper, stack(image, controls).height(h).keyed(display.wallpaper.key))
   }
 
   def wallpapers: View[Edit] = {

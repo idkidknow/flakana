@@ -224,6 +224,7 @@ final case class Model(
     playhead: Long = 0,
     saveError: Option[String] = None,
     baseConfig: Option[Settings] = None,
+    declared: Set[String] = Set.empty,
     connected: Vector[String] = Vector.empty,
     configPath: Option[String] = None,
     statePath: Option[String] = None,
@@ -231,7 +232,7 @@ final case class Model(
     slides: Map[String, Slide] = Map.empty,
 ) {
   lazy val preferences: Preferences =
-    Preferences(baseConfig.getOrElse(settings), settings)
+    Preferences(baseConfig.getOrElse(settings), settings, declared)
   lazy val editor: Option[Editor] = popup.filter(_.panel == Panel.Settings).map { p =>
     p.editor.getOrElse(Editor.start(preferences, p.output)).withApps(apps)
   }
@@ -333,6 +334,7 @@ final case class Model(
     copy(
       settings = prefs.settings,
       baseConfig = Some(prefs.base),
+      declared = prefs.declared,
       popup = None,
       apps = nextApps,
       timer = nextTimer,

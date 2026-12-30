@@ -42,7 +42,10 @@ final class Scene[A](
   def overEditor: Boolean = hot.exists(_.events.editor.nonEmpty)
   def focused: Option[String] = focus.map(_.id)
   def hovered: Option[String] = hot.map(_.id)
-  def overButton: Boolean = hot.exists(n => n.events.click.nonEmpty || n.events.range.nonEmpty)
+  def overButton: Boolean = hot.exists(n =>
+    n.events.click.nonEmpty || n.events.range.nonEmpty ||
+      n.events.pointerClick.exists(click => point.exists(p => click(n.shown, p).isDefined))
+  )
   def overHandle: Boolean = hot.exists(_.events.source.nonEmpty)
   def reordering: Boolean = reorder.exists(_.active)
   def capturing: Boolean = held.isDefined || drag.isDefined || reordering
@@ -189,7 +192,10 @@ final class Scene[A](
     keyboard = false
     val target = button match {
       case PointerButton.Primary => hot
-      case PointerButton.Secondary => point.flatMap(p => root.hit(p, _.events.secondary.nonEmpty))
+      case PointerButton.Secondary =>
+        point.flatMap(p =>
+          root.hit(p, n => n.events.secondary.nonEmpty || n.events.context.nonEmpty)
+        )
       case PointerButton.Middle => point.flatMap(p => root.hit(p, _.events.middle.nonEmpty))
     }
     if (button == PointerButton.Primary)
@@ -247,8 +253,14 @@ final class Scene[A](
     dirty = true
     commit.orElse(clicked.flatMap { n =>
       button match {
-        case PointerButton.Primary => n.events.click
-        case PointerButton.Secondary => n.events.secondary
+        case PointerButton.Primary =>
+          n.events.click.orElse(
+            n.events.pointerClick.flatMap(click => point.flatMap(click(n.shown, _)))
+          )
+        case PointerButton.Secondary =>
+          n.events.secondary.orElse(
+            n.events.context.flatMap(open => point.map(p => open(MenuAnchor(p))))
+          )
         case PointerButton.Middle => n.events.middle
       }
     })
@@ -334,6 +346,18 @@ final class Scene[A](
   }
 
   def key(key: Key): Option[A] = key match {
+    case Key.ContextMenu =>
+      focus.flatMap { n =>
+        root.all
+          .filter(_.events.context.nonEmpty)
+          .filter(_.all.contains(n))
+          .flatMap(_.events.context)
+          .toVector
+          .lastOption
+          .map { open =>
+            open(MenuAnchor(Point(n.shown.x, n.shown.bottom), Some(n.id)))
+          }
+      }
     case Key.Escape if reorder.nonEmpty =>
       cancelReorder()
       None

@@ -83,9 +83,8 @@ private[preferences] final class PlaylistPage(form: Form) {
     val footer =
       if (tiny) column(7)(caption, controls).height(86)
       else row(12)(caption, controls).height(43)
-    stack(backdrop, column()(space, footer).pad(14, 12))
-      .height(h)
-      .keyed(display.wallpaperPlaying.key)
+    val controlsView = stack(backdrop, column()(space, footer).pad(14, 12)).height(h)
+    context(display.wallpaperPlaying, controlsView.keyed(display.wallpaperPlaying.key))
   }
 
   private def options: View[Edit] = {
@@ -106,7 +105,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       if (narrow || pool.selected.isEmpty) box(0, 0) else label(duration, small, p.muted),
       choose.width(if (tiny) 119 else 155),
     ).height(53).pad(inset, 0).keyed(display.wallpaperTransitions.key)
-    group(order, interval, settingRow)
+    group(order, interval, context(display.wallpaperTransitions, settingRow))
   }
 
   private def addRow: View[Edit] = {
@@ -129,7 +128,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       mark(display.wallpaperPlaylist, false),
       space,
     ).grow()
-    row(6)(
+    val controls = row(6)(
       titleRow,
       symbol(
         "add-path",
@@ -149,6 +148,7 @@ private[preferences] final class PlaylistPage(form: Form) {
         BrowseFolder(editor.folderText match { case "" => "~"; case path => path }),
       ),
     ).height(36).keyed(display.wallpaperPlaylist.key)
+    context(display.wallpaperPlaylist, controls)
   }
 
   private def track(image: Background, i: Int): View[Edit] = {

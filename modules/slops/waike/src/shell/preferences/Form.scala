@@ -3,7 +3,7 @@ package waike.shell.preferences
 import waike.config.{Field, Fields}
 import waike.graphics.*
 import waike.shell.{Icons, Model}
-import waike.ui.{Insets, Widgets, View}
+import waike.ui.{Insets, MenuAnchor, Widgets, View}
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
@@ -30,7 +30,6 @@ private[preferences] final class Form(
   val strong = Font(15, 650)
   val gap = if (narrow || short) 12f else 16f
   val inset = if (narrow) 10f else 16f
-  val fixed = words("Locked · General", "已锁定 · 通用")
   val preview = new LookPreview(words, widgets, prefs)
 
   def symbol(
@@ -141,13 +140,15 @@ private[preferences] final class Form(
       .grow()
 
   def mark(field: Field[?], reserve: Boolean = true): View[Edit] = {
-    if (field.locked(prefs))
-      stack(icon(Icons.lock, 15, p.muted)).size(28, 28).tip(fixed + " · " + field.key)
+    val info = new FieldInfo(field, prefs, words)
+    if (info.lock.nonEmpty)
+      symbol("locked-" + field.key, Icons.lock, LocateLock(info.lock.get), info.lockReason, 28)
     else if (field.changed(prefs)) {
-      val title = words("Restore", "还原为") + " " + Catalog.format(field, prefs.configured, words)
+      val failed = state.saveError.nonEmpty && !editor.temporary(field)
+      val title = info.resetLabel + " · " + info.resetValue
       val suffix =
         if (editor.page == Page.Review) field.output.fold("")(name => "/" + name) else ""
-      symbol(
+      val reset = symbol(
         "reset-" + field.key + suffix,
         Icons.reset,
         Restore(field),
@@ -156,13 +157,30 @@ private[preferences] final class Form(
         p.accent,
         p.accent.opacity(.09f),
       )
+      if (!failed) reset
+      else
+        reset
+          .tip(title, words("Local settings not saved", "本地设置保存失败"))
+          .behind((c, r, _) => c.circle(r.right - 3, r.y + 3, 3, p.danger))
     } else box(0, 0).size(if (reserve) 28 else 0, 0)
   }
 
   def title(field: Field[?]): String = Catalog.title(field)(words)
 
-  def fieldLabel(field: Field[?], detail: String = "", caption: String = ""): View[Nothing] = {
+  def context(field: Field[?], item: View[Edit]): View[Edit] =
+    if (field.output.exists(_.nonEmpty) && !field.locked(prefs))
+      item.onContext(anchor => OpenField(FieldMenu(field, anchor)))
+    else item
+
+  def fieldLabel(
+      field: Field[?],
+      detail: String = "",
+      caption: String = "",
+      toggle: Option[Edit] = None,
+  ): View[Edit] = {
     val name = if (caption.nonEmpty) caption else title(field)
+    val info = new FieldInfo(field, prefs, words)
+    val tip = info.tooltip(name)
     val text =
       if (detail.isEmpty && tiny) paragraph(name, body, p.text)
       else if (detail.isEmpty) label(name, body, p.text)
@@ -170,8 +188,30 @@ private[preferences] final class Form(
         val help = if (tiny) paragraph(detail, small, p.muted) else label(detail, small, p.muted)
         column(2)(label(name, body, p.text), help).wrapHeight
       }
-    if (narrow) text.grow()
-    else row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow()).grow()
+    val hasIcon = !narrow && info.editable
+    val content =
+      if (narrow) text.grow()
+      else if (!hasIcon) row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow()).grow()
+      else {
+        val glyph = Catalog.title(field).icon
+        val chain = if (info.inherited) Icons.chain else Icons.unchain
+        val open = editor.fieldMenu.exists(_.field.matches(field))
+        row()(box(28, 28), text.grow()).grow().value(if (open) 1 else 0).behind { (c, r, s) =>
+          val t = s.hover.max(s.value)
+          val x = r.x + 8.5f
+          def square(size: Float) = Rect(x - size / 2, r.cy - size / 2, size, size)
+          c.rect(square(27), p.accent.opacity(.11f * t), 9)
+          if (t < 1) c.icon(glyph, square(17 - 5 * t), p.muted.fade(1 - t))
+          if (t > 0) c.icon(chain, square(12 + 6 * t), p.accent.fade(t))
+        }
+      }
+    val labelView = content.keyed("label-" + field.key).tip(tip.title, tip.gestures)
+    if (!hasIcon && toggle.isEmpty) labelView
+    else
+      labelView.pointerAction { (r, point) =>
+        if (hasIcon && point.x < r.x + 23) Some(OpenField(FieldMenu(field, MenuAnchor(point))))
+        else toggle
+      }
   }
 
   def setting(
@@ -191,7 +231,7 @@ private[preferences] final class Form(
           enabled,
         ).pad(Insets(inset, 6, inset, 10))
       else row(8)(leading, reset, enabled).pad(inset, 0).height(if (detail.nonEmpty) 64 else 55)
-    item.keyed(field.key)
+    context(field, item.keyed(field.key))
   }
 
   def toggle(
@@ -210,9 +250,11 @@ private[preferences] final class Form(
         caption = caption,
       )
     else {
-      val content = row(8)(fieldLabel(field, detail, caption), mark(field), track).pad(inset, 0)
-      val button = widgets.button("edit-" + field.key, Change(field, !value))(content)
-      stack(button).height(if (detail.nonEmpty) 64 else 55).keyed(field.key)
+      val action = Change(field, !value)
+      val content =
+        row(8)(fieldLabel(field, detail, caption, Some(action)), mark(field), track).pad(inset, 0)
+      val button = widgets.button("edit-" + field.key, action)(content)
+      context(field, stack(button).height(if (detail.nonEmpty) 64 else 55).keyed(field.key))
     }
   }
 
