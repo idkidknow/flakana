@@ -289,7 +289,15 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
     assert(read(saved)("settings") == Obj())
     eventually("reset applied on both outputs")(ready && visible())
     find("commands.files")
-    key("Return")
+    // Hover the last few pixels of Lock screen, beyond the chevron.
+    move(852, 458)
+    eventually("command hover reaches both edges and stops at the next row") {
+      val image = frame()
+      val fill = image.rgb(600, 458)
+      image.near(300, 458, fill, 2) && image.near(852, 458, fill, 2) &&
+      !image.near(600, 504, fill, 10)
+    }
+    snap("command-hover")
     key("Return")
     run("wtype", "-s", "100", "open")
     click(840, 188)

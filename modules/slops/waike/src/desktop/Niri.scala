@@ -133,6 +133,9 @@ enum Action {
 }
 
 object Niri {
+  final case class ProgramUnavailable(program: String)
+      extends java.io.IOException(s"command not found or not executable: $program")
+
   private[desktop] def number(data: Value, field: String): Option[Long] =
     data.obj.get(field).flatMap(_.numOpt).map(_.toLong)
   private def string(data: Value, field: String): String =
@@ -219,7 +222,7 @@ object Niri {
         else path.split(':').iterator.filter(_.nonEmpty).map(Path.of(_, command))
       val executable = paths
         .find(p => Files.isRegularFile(p) && Files.isExecutable(p))
-        .getOrElse(throw new java.io.IOException(s"command not found: $command"))
+        .getOrElse(throw ProgramUnavailable(command))
       Action.Spawn(executable.toAbsolutePath.toString :: args)
     case other => other
   }

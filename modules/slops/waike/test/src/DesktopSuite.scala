@@ -180,7 +180,11 @@ class DesktopSuite extends FunSuite {
         assertEquals(args, List("a b", "$HOME"))
       case _ => fail("expected a resolved command")
     }
-    intercept[java.io.IOException](Niri.resolve(Action.Spawn(List("waike-not-installed")), path))
+    val error = intercept[Niri.ProgramUnavailable] {
+      Niri.resolve(Action.Spawn(List("waike-not-installed", "private argument")), path)
+    }
+    assertEquals(error.program, "waike-not-installed")
+    assert(!error.getMessage.contains("private argument"))
   }
 
   test("system battery excludes peripherals, missing packs and invalid charge data") {

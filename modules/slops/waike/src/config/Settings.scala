@@ -171,7 +171,7 @@ final case class Shortcut(
 )
 
 final case class Commands(
-    terminal: List[String] = List("termi"),
+    terminal: List[String] = Nil,
     files: List[String] = List("xdg-open", "~"),
     lock: List[String] = List("waike", "--lock"),
     suspend: List[String] = List("logind"),

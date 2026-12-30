@@ -26,11 +26,14 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
       action: A,
       background: Color = Color.Transparent,
       curve: Float = radius,
+      fillRow: Boolean = false,
   )(child: View[A]): View[A] =
     stack(child).keyed(id).onClick(action).pressable.behind { (c, r, s) =>
       val highlight = s.hover * .09f + s.depression.max(0) * .08f
-      c.rect(r, background, curve)
-      c.rect(r, text.opacity(highlight), curve)
+      // A grouped row takes its outer corners from the card but keeps its own focus ring.
+      val fillRadius = if (fillRow) 0f else curve
+      c.rect(r, background, fillRadius)
+      c.rect(r, text.opacity(highlight), fillRadius)
       if (s.focusVisible) c.rect(r.inset(1), accent, curve, 1.5f)
     }
 
@@ -123,7 +126,7 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
     val editor = Editor(content, font, change, secret, maxLength)
     val visible = editor.display
     val field = paint(160, 42) { (c, r, s) =>
-      val inner = r.inset(4)
+      val inner = s.padding.inside(r)
       c.saved {
         c.clip(inner)
         val composing = s.preedit.nonEmpty

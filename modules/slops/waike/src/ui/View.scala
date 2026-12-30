@@ -133,6 +133,7 @@ final case class Visual(
     value: Float,
     caret: Int,
     anchor: Int,
+    padding: Insets,
     preedit: Preedit = Preedit.empty,
     depression: Float = 0f,
 )

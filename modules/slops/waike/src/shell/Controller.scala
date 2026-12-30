@@ -1,7 +1,7 @@
 package waike.shell
 
 import waike.config.{Preferences, Fields, Overrides}
-import waike.shell.preferences.{CopyTarget, Edit, Editor, Page}
+import waike.shell.preferences.{CommandDraft, CopyTarget, Edit, Editor, Page}
 import waike.desktop.{Action, AudioDevice, Control, Desktop, SystemInfo, WifiCommand}
 import waike.desktop.bus.{BusAction, BusEvent, CloseReason}
 
@@ -253,6 +253,19 @@ private[waike] object Controller {
           p.copy(selected = if (count == 0) 0 else Math.floorMod(i, count))
         }
       case Launch(id) => Update(closed, List(Activate(id)))
+      case SetupTerminal =>
+        val opened = open(state, output, Panel.Settings)
+        val editor = Editor.start(state.preferences, output, Page.Actions)
+        val field = Fields.terminal
+        val next =
+          if (field.locked(state.preferences)) editor.copy(reveal = Some(field.key))
+          else
+            editor.update(
+              Edit.Command(CommandDraft.action(field, state.preferences)),
+              state.connected,
+              now,
+            )
+        opened.copy(model = opened.model.withEditor(next))
       case Run(Nil) => Update(state)
       case Run(args) =>
         val home = sys.env.getOrElse("HOME", ".")

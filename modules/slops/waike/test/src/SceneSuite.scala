@@ -186,6 +186,22 @@ class SceneSuite extends FunSuite {
     assertEquals(scene.key(Key.Text("a" * 255 + "🎨")), Some("a" * 255))
   }
 
+  test("padded text fields share mouse, scrolling and input method coordinates") {
+    val scene = new Scene[String](Fixed)
+    val field = controls.textField("program", "abcdefghijk", "", Font(10))(identity)
+    scene.update(field.pad(12, 0), Size(120, 40))
+    scene.requestFocus("program")
+    assertEquals(scene.editor.map(_.cursor.x), Some(106f))
+    scene.key(Key.Home)
+    assertEquals(scene.editor.map(_.cursor.x), Some(12f))
+    scene.move(Point(22, 20))
+    scene.press(primary)
+    scene.move(Point(42, 20))
+    scene.release(primary)
+    assertEquals(scene.selectedText, Some("bc"))
+    assertEquals(scene.editor.map(_.cursor.x), Some(42f))
+  }
+
   test("mouse selection and invalid UTF-8 delete ranges") {
     val scene = new Scene[String](Fixed)
     scene.update(controls.textField("query", "a🍵bc", "", Font(10))(identity), size)

@@ -1196,6 +1196,103 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.editor.index.positions.get(missing), Some(0))
   }
 
+  test("command rows accept hover and clicks all the way to the card edges") {
+    for (size <- List(full, Size(420, 480), Size(320, 360))) {
+      val h = new Harness(size)
+      h.edit(Edit.Section(Page.Actions))
+      for (f <- Fields.commands) {
+        val id = "edit-" + f.key
+        h.sheet.reveal(id)
+        val r = h.bounds(f.key)
+        assertEquals(h.bounds(id), r)
+        for (x <- List(r.x + 1, r.right - 1)) {
+          h.sheet.move(Point(x, r.cy))
+          assertEquals(h.sheet.hovered, Some(id), s"$size $id at $x")
+        }
+      }
+      h.sheet.press(PointerButton.Primary).foreach(h.emit)
+      h.sheet.release(PointerButton.Primary).foreach(h.emit)
+      assert(h.editor.pane.isInstanceOf[Pane.Command])
+    }
+  }
+
+  test("command and shortcut controls own their clicks independently of the row") {
+    val items = Vector(Shortcut("One", List("one")), Shortcut("Two", List("two")))
+    val h = new Harness(cfg =
+      base.copy(shortcuts = items, gui = GuiSettings(fixed = Set("commands.files")))
+    )
+    h.edit(Edit.Section(Page.Actions))
+    h.edit(Edit.Change(Fields.terminal, List("foot")))
+    assertEquals(h.bounds("edit-commands.terminal"), h.bounds("commands.terminal"))
+    h.click("reset-commands.terminal")
+    assertEquals(h.state.settings.commands.terminal, Nil)
+    h.click("edit-commands.files")
+    assert(h.editor.isPage(Page.Actions))
+    h.click("up-shortcut-0")
+    h.click("down-shortcut-1")
+    assert(h.editor.isPage(Page.Actions))
+    assertEquals(h.state.settings.shortcuts, items)
+    h.click("delete-shortcut-0")
+    assertEquals(h.state.settings.shortcuts, items.tail)
+    assert(h.editor.isPage(Page.Actions))
+    h.click("locked-commands.files")
+    assert(h.editor.pane.isInstanceOf[Pane.Locks])
+  }
+
+  test("empty terminal buttons lead directly to setup and never launch on save") {
+    assertEquals(base.commands.terminal, Nil)
+    for ((panel, prefix) <- List(Panel.Launcher -> "", Panel.Tools -> "tool-")) {
+      val h = new Harness(cfg = base.copy(commands = Commands(files = Nil)))
+      h.emit(Message.Show(panel))
+      assertEquals(h.sheet.bounds(prefix + "files"), None)
+      h.click(prefix + "terminal")
+      assertEquals(h.effects, List(Effect.RefreshApps))
+      assertEquals(h.editor.page, Page.Actions)
+      assertEquals(h.sheet.focused, Some("argument-0"))
+      h.key(Key.Text("foot"))
+      h.click("save-draft")
+      assert(h.effects.isEmpty)
+      assert(h.editor.isPage(Page.Actions))
+      assertEquals(h.state.settings.commands.terminal, List("foot"))
+      h.emit(Message.Show(panel))
+      h.click(prefix + "terminal")
+      assertEquals(h.effects, List(Effect.Niri(waike.desktop.Action.Spawn(List("foot")))))
+      assertEquals(h.state.popup, None)
+    }
+  }
+
+  test("a locked empty terminal points to the lock without opening an editable draft") {
+    val h = new Harness(cfg = base.copy(gui = GuiSettings(fixed = Set("commands.terminal"))))
+    h.emit(Message.Show(Panel.Launcher))
+    h.click("terminal")
+    assert(h.editor.isPage(Page.Actions))
+    assertEquals(h.sheet.focused, Some("locked-commands.terminal"))
+    assertEquals(h.sheet.bounds("argument-0"), None)
+    assertEquals(h.state.settings.commands.terminal, Nil)
+  }
+
+  test("clearing a terminal on a small screen leaves setup available and cancel keeps it empty") {
+    val h = new Harness(
+      Size(420, 480),
+      cfg = base.copy(commands = Commands(terminal = List("foot", "-s"))),
+    )
+    h.find("commands.terminal")
+    h.key(Key.Enter)
+    h.click("remove-argument-0")
+    h.click("save-draft")
+    assert(h.editor.pane.isInstanceOf[Pane.Command])
+    h.click("remove-argument-1")
+    h.click("save-draft")
+    assertEquals(h.state.settings.commands.terminal, Nil)
+    h.emit(Message.Show(Panel.Launcher))
+    h.click("terminal")
+    h.key(Key.Text("other"))
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.Actions))
+    assertEquals(h.state.settings.commands.terminal, Nil)
+    assert(h.effects.isEmpty)
+  }
+
   test("command drafts preserve literal arguments, cancel, clear and undo without execution") {
     val h = new Harness()
     h.find("commands.terminal")
@@ -1206,12 +1303,12 @@ class SettingsUISuite extends FunSuite {
     h.click("add-argument")
     h.key(Key.Text("a b"))
     h.click("add-argument")
-    assertEquals(h.state.settings.commands.terminal, List("termi"))
+    assertEquals(h.state.settings.commands.terminal, Nil)
     h.click("save-draft")
     assertEquals(h.state.settings.commands.terminal, List("my terminal", "a b", ""))
     assert(h.effects.isEmpty)
     h.key(Key.Undo)
-    assertEquals(h.state.settings.commands.terminal, List("termi"))
+    assertEquals(h.state.settings.commands.terminal, Nil)
     h.click("edit-commands.files")
     h.click("remove-argument-1")
     h.click("remove-argument-0")

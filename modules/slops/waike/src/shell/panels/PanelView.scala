@@ -33,6 +33,17 @@ private[waike] final class PanelView(
   private[panels] val body = Font(14, 550)
   private[panels] val strong = Font(15, 650)
 
+  private[panels] def quickLaunch: List[(String, String, String, Message)] = {
+    val commands = state.settings.commands
+    val terminal = if (commands.terminal.isEmpty) SetupTerminal else Run(commands.terminal)
+    ("terminal", words("Terminal", "终端"), Icons.terminal, terminal) ::
+      Option
+        .when(commands.files.nonEmpty)(
+          ("files", words("Files", "文件管理器"), Icons.files, Run(commands.files))
+        )
+        .toList
+  }
+
   private[panels] val compact = screen.w < 450
   private[panels] val pad = if (compact) 14f else 22f
   private val maxWidth =

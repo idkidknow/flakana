@@ -310,6 +310,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
           value,
           selection.caret,
           selection.anchor,
+          view.geometry.padding,
           if (current) preedit else Preedit.empty,
           depression,
         ),

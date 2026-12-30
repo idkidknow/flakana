@@ -71,12 +71,21 @@ private[preferences] final class Form(
         .tip(hint)
   }
 
-  def lineInput(id: String, text: String, hint: String)(update: String => Edit): View[Edit] =
-    widgets
+  def lineInput(id: String, text: String, hint: String, trailing: Option[View[Edit]] = None)(
+      update: String => Edit
+  ): View[Edit] = {
+    val field = widgets
       .textField(id, text, hint, body, maxLength = Fields.lineLimit)(update)
-      .pad(12, 0)
+      .pad(Insets(12, 0, if (trailing.isDefined) 40 else 12, 0))
       .height(40)
-      .surface(p.surface, 11, p.accent.opacity(.24f))
+      .behind { (c, r, s) =>
+        c.rect(r, p.surface, 11)
+        val edge = if (s.focused) p.accent else p.text.opacity(.12f + .12f * s.hover)
+        c.rect(r.inset(.75f), edge, 10, if (s.focused) 1.5f else 1f)
+      }
+    val controls = trailing.map(button => row()(space, button).pad(5, 0))
+    stack((field +: controls.toVector)*).height(40)
+  }
 
   def draftFooter(valid: Boolean): View[Edit] =
     row(8)(

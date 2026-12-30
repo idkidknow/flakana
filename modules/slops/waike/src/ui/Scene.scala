@@ -75,7 +75,7 @@ final class Scene[A](
 
   def editor: Option[TextInput] = focus.flatMap { n =>
     n.events.editor.filterNot(_.secret).map { field =>
-      val r = n.shown.inset(4)
+      val r = n.view.geometry.padding.inside(n.shown)
       val s = n.selection
       def bytes(end: Int) =
         field.value.take(end).getBytes(java.nio.charset.StandardCharsets.UTF_8).length

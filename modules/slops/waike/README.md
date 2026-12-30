@@ -132,7 +132,7 @@ terminal = ["foot"]
 ```
 
 - **Monitors** inherit `bar`, `modules` and `wallpaper` values until you override them. Quote names containing dots, as in `[outputs."HDMI.1".bar]`. Set all three module lists together, with at least one module overall and no duplicates.
-- **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. The default terminal is `termi`. Use `[]` to hide an action.
+- **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. The terminal command defaults to `[]`. While it is empty, the Terminal button opens its settings. For other actions, `[]` hides the button.
 - **Notifications** use the first matching rule. `quiet` keeps a message in the center, `block` drops it and `priority` bypasses Do Not Disturb.
 - **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. If pending changes cannot be saved or the TOML is invalid, the command returns an error and keeps the current settings and panels open. **General → Files** shows the error until the next successful reload, which closes panels and retains notification IDs.
 

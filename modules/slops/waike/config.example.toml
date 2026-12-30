@@ -102,10 +102,11 @@ suspend_seconds = 0
 lock_before_sleep = true
 
 # Use one array element per argument. No shell expansion except ~ and ~/.
-# [] hides the action. ["logind"] selects the corresponding login1 power method.
+# [] opens setup for the terminal and hides other actions.
+# ["logind"] selects the corresponding login1 power method.
 # To keep swaylock, set lock = ["swaylock"] and let Waike supply its ready fd.
 [commands]
-terminal = ["termi"]
+terminal = [] # e.g. ["foot"]
 files = ["xdg-open", "~"]
 lock = ["waike", "--lock"]
 suspend = ["logind"]

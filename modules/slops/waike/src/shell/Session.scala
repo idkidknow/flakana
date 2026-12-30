@@ -10,6 +10,7 @@ import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
 import waike.config.{PreferenceStore, Preferences, Services, Settings}
 import waike.desktop.{
+  Action,
   Applications,
   Application,
   Audio,
@@ -105,8 +106,16 @@ private[waike] final class Session private (
   }
 
   private def failure(title: String, error: Throwable): IO[Unit] = {
-    val text = Option(error.getMessage).getOrElse(error.toString)
-    IO(System.err.println(s"waike: $title: $text")) *> showFailure(title, text)
+    val detail = Option(error.getMessage).getOrElse(error.toString)
+    val message = error match {
+      case _: Niri.ProgramUnavailable =>
+        state.labels(
+          "Program not found or not executable. Check the command or path.",
+          "找不到程序或没有执行权限，请检查程序名或路径。",
+        )
+      case _ => detail
+    }
+    IO(System.err.println(s"waike: $title: $detail")) *> showFailure(title, message)
   }
 
   private def run(title: String, io: IO[Unit]): IO[Unit] =
@@ -221,8 +230,11 @@ private[waike] final class Session private (
     )
     applyPreferences(previous) *> capabilities.whenA(menu) *> result.effects.traverse_ {
       case Effect.SessionAction(p) => run(state.labels.power(p), power.perform(p))
+      case Effect.Niri(action @ Action.Spawn(program :: _)) =>
+        run(state.labels(s"Could not launch $program", s"无法启动 $program"), Niri.send(action))
       case Effect.Niri(action) => run("niri action failed", Niri.send(action))
-      case Effect.Activate(id) => run("Unable to open application", Applications.launch(id))
+      case Effect.Activate(id) =>
+        run(state.labels("Unable to open application", "无法打开应用"), Applications.launch(id))
       case Effect.RetrySave =>
         IO {
           state = state.copy(saves = state.saves.copy(error = None))
@@ -269,7 +281,6 @@ private[waike] final class Session private (
 
   def idle(action: waike.platform.IdleAction, valid: IO[Boolean]): IO[Unit] = {
     import waike.platform.IdleAction
-    import waike.desktop.Action
     val effect = action match {
       case IdleAction.Lock => power.perform(Power.Lock, false)
       case IdleAction.Off => Niri.send(Action.PowerOffMonitors)

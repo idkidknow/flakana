@@ -141,21 +141,8 @@ private final class SearchPanel(ctx: PanelView) {
     val list = matches
     val shortcuts =
       if (apps)
-        List(
-          ("terminal", Icons.terminal, state.settings.commands.terminal),
-          ("files", Icons.files, state.settings.commands.files),
-        ).collect {
-          case (id, path, args) if args.nonEmpty =>
-            widgets.iconButton(
-              id,
-              path,
-              Run(args),
-              words(id.capitalize, if (id == "terminal") "终端" else "文件管理器"),
-              palette.muted,
-              palette.surface,
-              30,
-              16,
-            )
+        quickLaunch.map { (id, title, path, msg) =>
+          widgets.iconButton(id, path, msg, title, palette.muted, palette.surface, 30, 16)
         }
       else Nil
     val settings = widgets.iconButton(

@@ -39,6 +39,11 @@ enum Destination {
   case Launcher(index: Option[Int])
 }
 
+object CommandDraft {
+  def action(field: Field[List[String]], prefs: Preferences): CommandDraft =
+    CommandDraft(Destination.Action(field), Shortcut("", field.get(prefs)))
+}
+
 final case class CommandDraft(target: Destination, item: Shortcut) {
   def launcher: Boolean = target.isInstanceOf[Destination.Launcher]
   def valid: Boolean = target match {

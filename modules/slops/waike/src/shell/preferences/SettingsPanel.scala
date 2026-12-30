@@ -162,13 +162,8 @@ private[waike] object SettingsPanel {
     } else if (editor.pane.isInstanceOf[Pane.Command]) {
       val d = editor.pane.asInstanceOf[Pane.Command].draft
       val old = previous.map(_.pane).collect { case Pane.Command(v) => v.item }
-      if (old.isEmpty)
-        sheet.requestFocus(
-          if (d.launcher) "shortcut-name"
-          else if (d.item.command.isEmpty) "add-argument"
-          else "argument-0"
-        )
-      else if (old.exists(_.command.size < d.item.command.size))
+      if (old.isEmpty) sheet.requestFocus(if (d.launcher) "shortcut-name" else "argument-0")
+      else if (old.exists(v => d.item.command.size > v.command.size.max(1)))
         sheet.requestFocus("argument-" + (d.item.command.size - 1))
       else if (old.exists(_.keywords.size < d.item.keywords.size))
         sheet.requestFocus("keyword-" + (d.item.keywords.size - 1))

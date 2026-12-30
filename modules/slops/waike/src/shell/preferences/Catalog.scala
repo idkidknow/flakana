@@ -359,6 +359,7 @@ private[waike] object Catalog {
     case _: Vector[?] if field == Fields.shortcuts =>
       val n = p.settings.shortcuts.size
       words(s"$n shortcuts", s"$n 个快捷方式")
+    case Nil if field == Fields.terminal => words("Not set", "未设置")
     case xs: List[?] => xs.headOption.fold(words("Hidden", "隐藏"))(_.toString)
     case xs: Set[?] => words(s"${xs.size} locked", s"锁定 ${xs.size} 项")
     case xs: Map[?, ?] => words(s"${xs.size} displays", s"${xs.size} 块屏幕")

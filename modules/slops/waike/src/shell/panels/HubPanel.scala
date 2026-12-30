@@ -72,13 +72,7 @@ private final class HubPanel(ctx: PanelView) {
       action("appearance", words("Appearance", "外观"), Icons.picture, Show(Panel.Appearance)),
       action("settings", words("Waike settings", "Waike 设置"), Icons.gear, Show(Panel.Settings)),
     )
-    val commands = state.settings.commands
-    val quick = Vector(
-      ("terminal", words("Terminal", "终端"), Icons.terminal, commands.terminal),
-      ("files", words("Files", "文件管理器"), Icons.files, commands.files),
-    ).collect {
-      case (id, title, path, argv) if argv.nonEmpty => action(id, title, path, Run(argv))
-    }
+    val quick = quickLaunch.map((id, title, path, msg) => action(id, title, path, msg))
     val custom = state.settings.shortcuts.zipWithIndex.map { (app, i) =>
       action("shortcut-" + i, app.name, Icons.code, Run(app.command))
     }
@@ -94,7 +88,7 @@ private final class HubPanel(ctx: PanelView) {
     }
     val entries = Vector(
       Some(group(words("Desktop", "桌面"), desktop)),
-      Option.when(quick.nonEmpty)(group(words("Quick launch", "快速打开"), quick)),
+      Some(group(words("Quick launch", "快速打开"), quick.toVector)),
       Option.when(custom.nonEmpty)(group(words("Shortcuts", "快捷方式"), custom)),
     ).flatten
     column(18)(entries*).scroll("hub-tools").fadeEdges(p.base).grow()

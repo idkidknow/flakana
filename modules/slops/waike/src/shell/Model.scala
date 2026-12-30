@@ -31,6 +31,7 @@ enum Message {
   case Select(index: Int)
   case ToggleWindows(group: String)
   case Launch(id: String)
+  case SetupTerminal
   case Run(args: List[String])
   case Perform(power: Power)
   case Confirm(action: Option[Power])
