@@ -4,7 +4,7 @@ import munit.FunSuite
 import waike.config.*
 import waike.graphics.*
 import waike.desktop.bus.{BusEvent, Notice}
-import waike.shell.preferences.{Edit, Editor, Page, SettingsPanel}
+import waike.shell.preferences.{Edit, Editor, Page, Pane, SettingsPanel}
 import waike.ui.{Key, PointerButton}
 
 class SettingsUISuite extends FunSuite {
@@ -67,7 +67,7 @@ class SettingsUISuite extends FunSuite {
       page <- Page.values
     ) {
       val h = new Harness(size)
-      h.edit(Edit.Navigate(page))
+      h.edit(Edit.Section(page))
       val frame = h.screen.panelBounds
       assert(frame.x >= 0 && frame.right <= size.w && frame.y >= 0 && frame.bottom <= size.h)
       val close = h.bounds("settings-close")
@@ -113,6 +113,137 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Redo)
     assertEquals(h.state.preferences, h.editor.values)
     assert(h.state.popup.nonEmpty)
+  }
+
+  test("Alt+Left retraces nested searches without touching the undo or redo stacks") {
+    val h = new Harness()
+    h.click("page-bar")
+    h.click("output-" + right)
+    h.sheet.requestFocus("edit-bar.width", showRing = true)
+    h.key(Key.Find)
+    h.key(Key.Text("modules."))
+    h.key(Key.PageDown)
+    h.key(Key.PageDown)
+    val selected = h.editor.highlighted.get
+    val before = h.bounds(selected)
+    h.key(Key.Enter)
+    val target = h.sheet.focused
+    assert(target.isDefined)
+    h.find("bar.width")
+    h.key(Key.Right)
+    h.key(Key.Undo)
+    h.key(Key.AltLeft)
+    assertEquals(h.editor.filter, "bar.width")
+    h.click("back")
+    assertEquals(h.sheet.focused, target)
+    h.key(Key.AltLeft)
+    assertEquals(h.editor.filter, "modules.")
+    assertEquals(h.editor.highlighted, Some(selected))
+    assertEquals(h.sheet.focused, Some("settings-filter"))
+    assertEquals(h.bounds(selected), before)
+    h.key(Key.Enter)
+    assertEquals(h.sheet.focused, target)
+    h.key(Key.AltLeft)
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.Bar))
+    assertEquals(h.editor.output, right)
+    assertEquals(h.sheet.focused, Some("edit-bar.width"))
+    h.key(Key.Redo)
+    assertEquals(h.state.bar(right).width, 48)
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.Bar))
+    assertEquals(h.sheet.bounds("back"), None)
+  }
+
+  test("Esc dismisses field menus and drafts, then exits directly from a module") {
+    val h = new Harness()
+    h.find("modules.tray_limit")
+    h.key(Key.Right)
+    h.key(Key.ContextMenu)
+    assert(h.editor.fieldMenu.isDefined)
+    h.key(Key.Escape)
+    assert(h.editor.fieldMenu.isEmpty)
+    h.click("value-modules.tray_limit")
+    h.key(Key.Text("7"))
+    h.key(Key.Escape)
+    assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
+    assertEquals(h.sheet.focused, Some("value-modules.tray_limit"))
+    h.key(Key.Escape)
+    assert(h.state.popup.isEmpty)
+    assertEquals(h.state.bar(left).trayLimit, 5)
+  }
+
+  test("a clicked search match remains selected and a compact sheet keeps its section menu") {
+    val h = new Harness(Size(420, 560))
+    h.key(Key.Find)
+    h.key(Key.Text("modules.tray"))
+    h.click("match-modules.tray_size")
+    h.click("back")
+    assertEquals(h.editor.highlighted, Some("match-modules.tray_size"))
+    assertEquals(h.sheet.focused, Some("settings-filter"))
+    h.key(Key.Enter)
+    assertEquals(h.sheet.focused, Some("edit-modules.tray_size"))
+    h.find("bar.width")
+    assert(h.bounds("back").right <= h.bounds("menu").x)
+    h.click("menu")
+    h.key(Key.Escape)
+    assert(h.editor.isPage(Page.Bar))
+    h.sheet.requestFocus("edit-bar.width", showRing = true)
+    h.key(Key.ContextMenu)
+    assert(h.editor.fieldMenu.isDefined)
+    h.click("settings-close")
+    assert(h.state.popup.isEmpty)
+  }
+
+  test("a module survives scope and lock changes, and selecting a section clears its trail") {
+    val h = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("modules.tray_limit"))))
+    h.click("page-modules")
+    h.click("customize-Tray")
+    h.click("display-profiles")
+    h.click("choose-display-" + right)
+    assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
+    h.click("locked-modules.tray_limit")
+    h.key(Key.Enter)
+    h.click("back")
+    assertEquals(h.editor.output, right)
+    assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
+    assertEquals(h.sheet.focused, Some("edit-modules.tray_limit"))
+    h.click("more-settings")
+    assert(h.editor.isPage(Page.Services))
+    h.key(Key.AltLeft)
+    assertEquals(h.sheet.focused, Some("more-settings"))
+    h.click("page-general")
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.General))
+    assertEquals(h.sheet.bounds("back"), None)
+    h.key(Key.Undo)
+    assert(h.sheet.bounds("back").isEmpty)
+    assert(Fields.output(right).trayLimit.locked(h.editor.values))
+  }
+
+  test("returning to Changes restores the display and the closest surviving row") {
+    val h = new Harness()
+    h.click("page-bar")
+    h.click("more-bar.width")
+    h.click("output-" + right)
+    h.click("more-bar.width")
+    h.click("page-review")
+    val row = "review-bar.width/" + left
+    h.click(row)
+    assertEquals(h.editor.output, left)
+    h.key(Key.AltLeft)
+    assertEquals(h.editor.output, right)
+    assertEquals(h.sheet.focused, Some(row))
+    h.key(Key.Enter)
+    h.click("reset-bar.width")
+    h.click("back")
+    assert(h.editor.isPage(Page.Review))
+    assertEquals(h.sheet.focused, Some("review-bar.width/" + right))
+    h.key(Key.Enter)
+    h.click("reset-bar.width")
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.Review))
+    assert(h.editor.overrides.isEmpty)
   }
 
   test("heading controls undo, redo and close on small and large screens") {
@@ -325,7 +456,7 @@ class SettingsUISuite extends FunSuite {
     h.click("more-modules.tray_limit")
     assertEquals(h.state.bar(left).trayLimit, 5)
     assertEquals(h.state.bar(right).trayLimit, 4)
-    h.key(Key.Escape)
+    h.key(Key.AltLeft)
     assert(h.editor.isPage(Page.Modules))
     h.find("modules.clock_12h")
     h.key(Key.Enter)
@@ -770,7 +901,7 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.editor.previewStyle, None)
     h.key(Key.Undo)
     assertEquals(h.editor.previewStyle, Some(Transition.Silver))
-    h.key(Key.Escape)
+    h.key(Key.AltLeft)
     h.click("edit-wallpaper.playing")
     assert(!h.state.bar(left).wallpaperPlaying)
     assertEquals(h.state.wallpaper(left), Background.Landscape)
@@ -809,7 +940,7 @@ class SettingsUISuite extends FunSuite {
     h.click("replay-transition")
     assertNotEquals(h.editor.previewStyle, first)
     h.key(Key.Escape)
-    assert(h.editor.isPage(Page.Wallpaper))
+    assert(h.state.popup.isEmpty)
   }
 
   test("a delayed photo starts the full transition preview without changing the chosen pattern") {
@@ -845,7 +976,7 @@ class SettingsUISuite extends FunSuite {
       assertEquals(h.editor.previewSeed, seed)
       assertEquals(h.editor.transitionEnd, start + 1400000000L)
     }
-    h.key(Key.Escape)
+    h.key(Key.AltLeft)
     h.click("page-appearance")
     h.click("edit-theme.motion")
     h.find("wallpaper.transitions")
@@ -1145,7 +1276,8 @@ class SettingsUISuite extends FunSuite {
     h.click("locked-bar.side")
     assertEquals(h.sheet.focused, Some("lock-bar.side"))
     assert(h.editor.overrides.isEmpty)
-    h.key(Key.Escape)
+    h.key(Key.AltLeft)
+    assertEquals(h.sheet.focused, Some("locked-bar.side"))
     h.edit(Edit.Screen(""))
     h.click("label-bar.width", PointerButton.Secondary)
     assert(h.editor.fieldMenu.isEmpty)
@@ -1170,7 +1302,7 @@ class SettingsUISuite extends FunSuite {
     h.click("lock-bar.width")
     assertEquals(h.state.bar(left).width, 52)
     assert(Fields.defaults.width.locked(h.state.preferences))
-    h.key(Key.Escape)
+    h.click("page-general")
     h.click("copy-full")
     val text = h.effects.collectFirst { case Effect.CopyText(_, text) => text }.get
     assertEquals(Settings.parse(text).gui, h.state.settings.gui)

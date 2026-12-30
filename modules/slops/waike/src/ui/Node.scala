@@ -220,6 +220,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
     }
   }
 
+  def scrollOffset: Float = scroll
   def scrollable: Boolean = enabled && extent > 0
 
   // Keep action buttons and focus rings out of the scrollbar's pointer target.

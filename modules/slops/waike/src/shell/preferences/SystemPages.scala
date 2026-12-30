@@ -7,6 +7,10 @@ import waike.ui.View
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
+private[preferences] object SystemPages {
+  def reviewId(field: Field[?]): String = "review-" + field.key + "/" + field.output.getOrElse("")
+}
+
 private[preferences] final class SystemPages(form: Form) {
   import form.*
 
@@ -274,7 +278,7 @@ private[preferences] final class SystemPages(form: Form) {
     val meta = Catalog.title(field)
     val name = meta(words)
     val screen = field.output.fold("")(n => "   ·   " + displayName(n))
-    val id = field.key + "/" + field.output.getOrElse("")
+    val id = SystemPages.reviewId(field)
     val page = Page.containing(field)
     val jump = Navigate(page, Some(field.key), field.output)
     val action = mark(field)
@@ -285,7 +289,7 @@ private[preferences] final class SystemPages(form: Form) {
     ).wrapHeight.grow()
     row(10)(
       widgets
-        .button("review-" + id, jump)(
+        .button(id, jump)(
           row(12)(icon(meta.icon, 17, p.accent), text).pad(6, 0)
         )
         .grow()

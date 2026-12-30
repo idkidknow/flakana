@@ -19,6 +19,10 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
   private val favorites = Arr("fixture.desktop", "probe.desktop")
   private def ready = frame().near(34, 21, accent) && frame(secondary).near(1114, 21, accent)
   private def snap(name: String): Unit = snapshot(s"settings-$name")
+  private def back(): Unit = {
+    run("wtype", "-s", "120", "-M", "alt", "-k", "Left", "-m", "alt")
+    ()
+  }
   private def fieldMenu(): Unit = {
     run("wtype", "-s", "120", "-M", "shift", "-k", "F10", "-m", "shift")
     ()
@@ -85,7 +89,12 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
       ctrl("z")
       eventually("undo palette")(ready)
       find("modules.tray_limit")
+      back()
+      key("Return")
       key("Right")
+      eventually("Alt+Left restores the search selection") {
+        outputs.obj.get(primary).flatMap(value(_, "modules.tray_limit")).contains(ujson.Num(5))
+      }
       snap("tray")
       ctrl("z")
       find("notifications.toast_seconds")
@@ -227,7 +236,7 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
     snap("effects")
     click(822, 360)
     click(424, 420)
-    key("Escape")
+    back()
   }
 
   private def restore(saved: os.Path): Unit = shell("settings-restore", profile) {

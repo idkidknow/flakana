@@ -4,6 +4,8 @@ import waike.graphics.*
 
 enum PointerButton { case Primary, Secondary, Middle }
 
+final case class ViewPosition(focus: Option[String], keyboard: Boolean, offsets: Map[String, Float])
+
 /** Update and dispatch on the UI thread. Input handlers return messages to the host. */
 final class Scene[A](
     metrics: Metrics,
@@ -89,6 +91,21 @@ final class Scene[A](
   private[waike] def paintedBounds(id: String): Option[Rect] =
     root.all.find(_.id == id).map(_.shown)
   def bounds(id: String): Option[Rect] = root.all.find(_.id == id).map(_.bounds)
+
+  /** Keep only control IDs and offsets when a page is unmounted. */
+  def position(page: String): ViewPosition = {
+    val nodes = root.all.find(_.id == page).iterator.flatMap(_.all)
+    val offsets = nodes.filter(n => n.scrollable && n.id.nonEmpty).map(n => n.id -> n.scrollOffset)
+    ViewPosition(focused, keyboard, offsets.toMap)
+  }
+
+  def restore(position: ViewPosition): Unit = {
+    position.offsets.foreach { (id, offset) =>
+      root.all.find(_.id == id).foreach(n => n.scrollBy(offset - n.scrollOffset))
+    }
+    refreshTree()
+    position.focus.foreach(id => requestFocus(id, position.keyboard))
+  }
 
   def update(view: View[A], size: Size): Unit = update(view)(_ => size)
 

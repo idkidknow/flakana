@@ -15,6 +15,7 @@ private[waike] final class Screen(
   private var panelTheme = theme
   val rail = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
+  private val settingsPositions = new preferences.SettingsPanel.Positions
   val toast = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   val indicator = new Scene[Nothing](metrics, theme.motion)
   private var lastIndicator = Option.empty[(Indicator, Size, OsdSettings)]
@@ -183,6 +184,8 @@ private[waike] final class Screen(
       lastIndicator = None
     }
     val current = state.popup.filter(_.output == name)
+    val position =
+      settingsPositions.leaving(sheet, last.flatMap(_.editor), current.flatMap(_.editor))
     if (over.contains(rail) && state.popup.nonEmpty) hideHint()
     val changed = current != last
     sheetSize = area
@@ -242,7 +245,7 @@ private[waike] final class Screen(
           state.editor
             .foreach(e =>
               preferences.SettingsPanel
-                .focus(sheet, e, last.flatMap(_.editor), state.wallpaper(e.output))
+                .focus(sheet, e, last.flatMap(_.editor), state.wallpaper(e.output), position)
             )
         else if (popup.panel == Panel.Appearance && last.forall(_.panel != Panel.Appearance))
           sheet.reveal("color-" + state.settings.theme.preset)

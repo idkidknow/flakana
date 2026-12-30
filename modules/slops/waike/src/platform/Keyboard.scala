@@ -80,6 +80,7 @@ private final class Keyboard {
       def arrow(normal: Key, move: Motion, word: Motion): Option[Key] =
         Some(if (shift || control) Key.Move(if (control) word else move, shift) else normal)
       symbol match {
+        case 0xff51 if active(c"Mod1") && !control && !shift => Some(Key.AltLeft)
         case 0xff52 if active(c"Mod1") && !control && !shift => Some(Key.AltUp)
         case 0xff54 if active(c"Mod1") && !control && !shift => Some(Key.AltDown)
         case _ if active(c"Mod1") => None

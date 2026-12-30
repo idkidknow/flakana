@@ -34,7 +34,7 @@ private[preferences] final class FieldPopup(form: Form, menu: FieldMenu) {
       .tip(if (detail.length > (if (compact) 8 else 14)) detail else "")
   }
 
-  def view(area: Size): View[Edit] = {
+  def view(area: Size, close: Rect): View[Edit] = {
     val name = row(8)(
       label(title(field), body, p.text).grow(),
       label(output, small, p.muted).wrapWidth,
@@ -83,7 +83,9 @@ private[preferences] final class FieldPopup(form: Form, menu: FieldMenu) {
       .pointerAction((_, _) => None)
     stack(menuView)
       .keyed("field-overlay")
-      .pointerAction((_, _) => Some(DismissField))
+      .pointerAction((r, point) =>
+        Some(if (close.offset(r.x, r.y).contains(point)) Close else DismissField)
+      )
       .onSecondary(DismissField)
       .onMiddle(DismissField)
   }

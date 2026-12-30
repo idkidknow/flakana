@@ -3,13 +3,14 @@ package waike.shell.preferences
 import waike.config.{Background, Fields}
 import waike.graphics.*
 import waike.shell.{Icons, Message, Model}
-import waike.ui.{Key, Scene, View}
+import waike.ui.{Key, Scene, View, ViewPosition}
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
 private[waike] object SettingsPanel {
   def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
-    case Key.Escape | Key.ContextMenu if editor.fieldMenu.nonEmpty => Some(DismissField)
+    case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.fieldMenu.nonEmpty =>
+      Some(DismissField)
     case _ if editor.fieldMenu.nonEmpty && key != Key.Undo && key != Key.Redo => None
     case Key.Enter if editing && editor.pane.isInstanceOf[Pane.Input] => Some(Submit)
     case Key.Undo | Key.Redo
@@ -26,13 +27,14 @@ private[waike] object SettingsPanel {
       Some(BrowseFolder(editor.folderText))
     case Key.Enter if editing && editor.paletteDraft.nonEmpty => Some(SavePalette)
     case Key.Undo | Key.Redo if editor.paletteDraft.nonEmpty => None
-    case Key.Escape => Some(Back)
+    case Key.Escape => Some(if (editor.canCancel) Back else Close)
+    case Key.AltLeft => Some(Back)
     case Key.Copy if !editing && editor.isPage(Page.Review) && editor.overrides.nonEmpty =>
       Some(Copy(CopyTarget.Overrides))
     case Key.Undo => Some(Undo)
     case Key.Redo => Some(Redo)
     case Key.Find => Some(Search)
-    case Key.SwitchTab => Some(Navigate(editor.tab))
+    case Key.SwitchTab => Some(Section(editor.tab))
     case Key.Enter | Key.Up | Key.Down | Key.PageUp | Key.PageDown if editing && editor.searching =>
       results(editor, key, Catalog.search(editor))(_.id, _.open)
     case Key.Enter | Key.Up | Key.Down | Key.PageUp | Key.PageDown
@@ -60,11 +62,53 @@ private[waike] object SettingsPanel {
     }
   }
 
+  /** The editor owns the route. Only the mounted scene knows where the user left each page. */
+  final class Positions {
+    private case class Saved(position: ViewPosition, reviewIndex: Int) {
+      def restore(to: Editor): ViewPosition = {
+        if (reviewIndex < 0) position
+        else {
+          val rows = to.overrides.map(SystemPages.reviewId)
+          val row =
+            position.focus.filter(rows.contains).orElse(rows.lift(reviewIndex.min(rows.size - 1)))
+          position.copy(focus = row)
+        }
+      }
+    }
+    private var saved = Map.empty[Visit, Saved]
+
+    def leaving(
+        sheet: Scene[Message],
+        previous: Option[Editor],
+        current: Option[Editor],
+    ): Option[ViewPosition] =
+      (previous, current) match {
+        case (Some(from), Some(to)) if from.visit eq to.visit => None
+        case (Some(from), Some(to)) =>
+          val restore = saved.get(to.visit).map(_.restore(to))
+          if (to.trail.lastOption.exists(_.visit eq from.visit)) {
+            val position = sheet.position("settings-page")
+            val index =
+              if (from.isPage(Page.Review))
+                from.overrides.indexWhere(f => position.focus.contains(SystemPages.reviewId(f)))
+              else -1
+            saved = saved.updated(from.visit, Saved(position, index))
+          }
+          val active = to.trail.iterator.map(_.visit).toSet
+          saved = saved.filter((id, _) => active(id))
+          restore
+        case _ =>
+          saved = Map.empty
+          None
+      }
+  }
+
   def focus(
       sheet: Scene[Message],
       editor: Editor,
       previous: Option[Editor],
       wallpaper: Background,
+      position: Option[ViewPosition],
   ): Unit = {
     val prefs = editor.values
     editor.fieldMenu match {
@@ -79,6 +123,20 @@ private[waike] object SettingsPanel {
           sheet.requestFocus(id, showRing = true)
           if (sheet.focused.isEmpty) sheet.requestFocus("edit-" + menu.field.key, showRing = true)
         }
+    }
+    position match {
+      case Some(saved) if editor.reveal.isEmpty =>
+        if (editor.searching) {
+          sheet.restore(saved.copy(focus = Some("settings-filter")))
+          editor.highlighted.foreach(sheet.reveal)
+        } else {
+          sheet.restore(saved)
+          saved.focus.filter(_.startsWith("locked-")).foreach { id =>
+            if (sheet.bounds(id).isEmpty) reveal(sheet, editor, id.stripPrefix("locked-"))
+          }
+        }
+        return
+      case _ => ()
     }
     if (
       editor.isPage(Page.Wallpaper) && sheet.bounds("playlist-" + editor.output).nonEmpty &&
@@ -128,7 +186,8 @@ private[waike] object SettingsPanel {
         sheet.requestFocus("settings-filter")
       if (previous.forall(_.filter != editor.filter))
         Catalog.search(editor).headOption.foreach(m => sheet.reveal(m.id))
-      editor.highlighted.foreach(sheet.reveal)
+      if (previous.flatMap(_.highlighted) != editor.highlighted)
+        editor.highlighted.foreach(sheet.reveal)
     } else if (editor.browsing) {
       val index = prefs.settings.backgrounds(editor.output).indexOf(wallpaper)
       if (
@@ -146,27 +205,31 @@ private[waike] object SettingsPanel {
       sheet.requestFocus("customize-palette", showRing = true)
     } else if (previous.exists(p => p.browsing) && editor.isPage(Page.Appearance)) {
       sheet.requestFocus("browse-wallpapers", showRing = true)
-    } else if (editor.reveal != previous.flatMap(_.reveal)) editor.reveal.foreach { name =>
-      val focus = name match {
-        case key if key.startsWith("lock-") => key
-        case "wallpaper.source" => "wallpaper-next"
-        case "theme.palettes" => "customize-palette"
-        case "theme.preset" =>
-          "color-" + prefs.settings.theme.preset
-        case "notifications.output" => "next-notify"
-        case "osd.output" => "next-osd-output"
-        case "notifications.rules" => "rule-search"
-        case key if key.startsWith("rule-") => "open-" + key
-        case "bar.modules" =>
-          val groups = Fields.output(editor.output).groups.get(prefs)
-          val first = groups.all.headOption.getOrElse(waike.config.Module.Launcher)
-          "module-" + first + "-" + groups.section(first).fold("off")(_.toString)
-        case _ => "edit-" + name
-      }
-      sheet.reveal(if (name == "bar.modules") focus else name)
-      val target = if (sheet.bounds("locked-" + name).nonEmpty) "locked-" + name else focus
-      sheet.requestFocus(target, showRing = true)
+    } else if (editor.reveal != previous.flatMap(_.reveal))
+      editor.reveal.foreach(reveal(sheet, editor, _))
+  }
+
+  private def reveal(sheet: Scene[Message], editor: Editor, name: String): Unit = {
+    val prefs = editor.values
+    val focus = name match {
+      case key if key.startsWith("lock-") => key
+      case "wallpaper.source" => "wallpaper-next"
+      case "theme.palettes" => "customize-palette"
+      case "theme.preset" =>
+        "color-" + prefs.settings.theme.preset
+      case "notifications.output" => "next-notify"
+      case "osd.output" => "next-osd-output"
+      case "notifications.rules" => "rule-search"
+      case key if key.startsWith("rule-") => "open-" + key
+      case "bar.modules" =>
+        val groups = Fields.output(editor.output).groups.get(prefs)
+        val first = groups.all.headOption.getOrElse(waike.config.Module.Launcher)
+        "module-" + first + "-" + groups.section(first).fold("off")(_.toString)
+      case _ => "edit-" + name
     }
+    sheet.reveal(if (name == "bar.modules") focus else name)
+    val target = if (sheet.bounds("locked-" + name).nonEmpty) "locked-" + name else focus
+    sheet.requestFocus(target, showRing = true)
   }
 }
 
@@ -233,7 +296,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
     widgets
       .button(
         "page-" + page.id,
-        Navigate(page),
+        Section(page),
         Color.Transparent,
         12,
       )(
@@ -337,7 +400,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
     val name = editor.pane match {
       case Pane.Profiles => words("Display profiles", "屏幕配置")
       case Pane.Locks(_) => words("Setting locks", "设置锁定")
-      case Pane.Input(t, _, _) => new ProfilePage(form).caption(t)
+      case Pane.Input(t, _) => new ProfilePage(form).caption(t)
       case Pane.Command(d) =>
         d.target match {
           case Destination.Action(f) => form.title(f)
@@ -356,15 +419,22 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
         if (compactTitle || (review && narrow)) shortTitle else Catalog.page(editor.page)(words)
     }
     val leading =
-      if (editor.pane != Pane.Details)
-        Vector(
-          symbol("back", Icons.left, Back, words("Back", "返回"), titleButton, p.text, p.surface)
-        )
-      else if (!split)
-        Vector(
+      Vector(
+        Option.when(editor.trail.nonEmpty)(
+          symbol(
+            "back",
+            Icons.left,
+            Back,
+            words("Back  ·  Alt+←", "返回  ·  Alt+←"),
+            titleButton,
+            p.text,
+            p.surface,
+          )
+        ),
+        Option.when(!split && editor.pane == Pane.Details)(
           symbol("menu", Icons.menu, Menu, words("Sections", "分类"), titleButton, p.text, p.surface)
-        )
-      else Vector.empty
+        ),
+      ).flatten
     val size = if (compactTitle) 16 else if (narrow) 19 else 22
     val pageName = label(name, Font(size.toFloat, 680), p.text)
     val title =
@@ -397,7 +467,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
   private def pageContent: View[Edit] =
     editor.pane match {
       case Pane.Profiles => new ProfilePage(form).profiles
-      case Pane.Input(t, text, _) => new ProfilePage(form).input(t, text)
+      case Pane.Input(t, text) => new ProfilePage(form).input(t, text)
       case Pane.Command(d) => new ActionPage(form).command(d)
       case Pane.Locks(n) => new ProfilePage(form).locks(n)
       case _ => pageBody
@@ -432,24 +502,25 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       }
 
   def view: View[Message] = {
-    def depth(pane: Pane): Int = pane match {
-      case Pane.Outline => -1
-      case Pane.Details => 0
-      case Pane.Input(_, _, parent) => 1 + depth(parent)
-      case Pane.Locks(_) => 2
-      case _ => 1
-    }
     val page = column(gapY)((Vector(heading, pageContent) ++ alert)*)
       .keyed("settings-page")
       .page(
-        depth(editor.pane),
+        editor.trail.size,
         if (editor.pane == Pane.Details) editor.page.ordinal else editor.pane.ordinal,
         vertical = true,
       )
       .grow()
     val panes = if (split) row(separation)(outline, page) else row()(page)
     val body = panes.pad(edge, vertical).readOnly(editor.fieldMenu.nonEmpty)
-    val overlay = editor.fieldMenu.map(menu => new FieldPopup(form, menu).view(Size(width, height)))
+    val overlay = editor.fieldMenu.map { menu =>
+      val close = Rect(
+        width - edge - titleButton,
+        vertical + (titleHeight - titleButton) / 2,
+        titleButton,
+        titleButton,
+      )
+      new FieldPopup(form, menu).view(Size(width, height), close)
+    }
     stack((Vector(body) ++ overlay)*).map(Message.Configure.apply)
   }
 }

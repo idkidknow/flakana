@@ -170,7 +170,6 @@ private[waike] object Controller {
           Update(state, text.filter(_.nonEmpty).map(CopyText(target, _)).toList)
         case Edit.Retry if state.saveError.nonEmpty => Update(state, List(RetrySave))
         case Edit.Close => Update(closed)
-        case Edit.Back if !editor.canGoBack => Update(closed)
         case _ =>
           val current = if (editor.feedback.isDefined) editor.copy(feedback = None) else editor
           val name = editor.output

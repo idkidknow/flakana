@@ -187,8 +187,9 @@ private[waike] object Catalog {
   )
 
   def title(field: Field[?]): Title = titles(field.key)
+  def matchId(key: String): String = "match-" + key
   final case class Match(section: Page, field: Field[?]) {
-    def id: String = "match-" + field.key
+    def id: String = matchId(field.key)
     def open: Edit = Edit.Navigate(section, Some(field.key), field.output)
   }
   def search(editor: Editor): Vector[Match] = {

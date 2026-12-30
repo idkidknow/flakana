@@ -138,7 +138,9 @@ terminal = ["foot"]
 
 ### Where edits go
 
-Waike treats TOML as read-only. In Settings, **Ctrl+F** finds labels or TOML keys. Most edits apply immediately. **Esc** discards an unfinished form. **Ctrl+Z** and **Ctrl+Y** undo and redo changes.
+Waike treats TOML as read-only. Most edits apply immediately. **Ctrl+Z** and **Ctrl+Y** undo and redo changes.
+
+In Settings, **Ctrl+F** finds labels or TOML keys. Press **Alt+←** or click the back arrow to retrace your steps. Returning to search restores your query and selection. Choosing a section clears this history. **Esc** closes Settings, dismissing an open menu, search or unfinished form first. The **×** button closes Settings directly.
 
 Hover over a setting name to see its TOML key and source. With a specific display selected, click the chain icon that appears on hover, right-click the setting or press **Shift+F10** to choose **Follow defaults** or **Independent**. Narrow layouts hide the leading icons and keep both right-click and keyboard access. **Display profiles** lists all overrides together.
 
