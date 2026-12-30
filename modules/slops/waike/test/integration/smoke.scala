@@ -33,6 +33,7 @@ object Smoke {
           settings.check()
           outputs.dual()
           desktop.coexistence()
+          desktop.busRestart()
           hardware.check()
           outputs.niri()
         }

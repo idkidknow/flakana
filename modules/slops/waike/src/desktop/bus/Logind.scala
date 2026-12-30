@@ -4,9 +4,8 @@ import cats.effect.{IO, Resource}
 import cats.effect.std.NonEmptyHotswap
 import cats.syntax.all.*
 import scala.concurrent.duration.*
-import scala.scalanative.posix.{fcntl, unistd}
+import scala.scalanative.posix.unistd
 import scala.util.Try
-import waike.platform.Readiness
 import waike.shell.Power
 
 private[waike] object Logind {
@@ -67,12 +66,7 @@ private[waike] object Logind {
       }
   }
 
-  def retain(fd: Int): Int = {
-    val DupFdCloexec = 1030 // Linux F_DUPFD_CLOEXEC
-    val copy = fcntl.fcntl(fd, DupFdCloexec, 3)
-    require(copy >= 0, "cannot retain sleep inhibitor")
-    copy
-  }
+  def retain(fd: Int): Int = Bus.retain(fd)
 
   private def inhibit(b: Bus): Resource[IO, Unit] = Resource
     .make(IO.blocking {
@@ -98,7 +92,7 @@ private[waike] object Logind {
   ): IO[Unit] = {
     val resources = for {
       bus <- Bus.system
-      ready <- Readiness.watch(bus.fd)
+      ready <- bus.watch
       lease <- NonEmptyHotswap.empty[IO, Unit]
       own <- Resource.eval(IO.blocking {
         val signal = s"type='signal',sender='$name'"

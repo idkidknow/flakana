@@ -62,9 +62,8 @@ private object Notifications {
     </interface></node>"""
 }
 
-private final class Notifications(bus: Bus, emit: BusEvent => Unit) {
+private final class Notifications(bus: Bus, emit: BusEvent => Unit, ids: Iterator[Int]) {
   import Notifications.*
-  private var nextId = 0
   private val active = mutable.Map.empty[Int, String]
 
   private def notify(m: Message): Unit = {
@@ -111,11 +110,7 @@ private final class Notifications(bus: Bus, emit: BusEvent => Unit) {
     val timeout = m.int()
     val id =
       if (active.contains(previous)) previous
-      else {
-        nextId += 1
-        while (nextId == 0 || active.contains(nextId)) nextId += 1
-        nextId
-      }
+      else ids.dropWhile(active.contains).next()
     active(id) = m.sender
     bus.reply(m)(_.putUnsigned(id))
     emit(

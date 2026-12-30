@@ -148,7 +148,7 @@ terminal = ["foot"]
 
 ### 图形界面的修改保存在哪里
 
-Waike 只读 TOML。大部分设置即时生效，**Ctrl+Z** 撤销，**Ctrl+Y** 重做。
+Waike 只读 TOML。TOML 配置和本地偏好 JSON 都须使用 UTF-8 编码，大小上限分别为 4 MiB 和 512 KiB。大部分设置即时生效，**Ctrl+Z** 撤销，**Ctrl+Y** 重做。
 
 按 **Ctrl+F** 搜索中英文名称或 TOML 键。按 **Alt+←** 或点返回箭头可逐级返回，回到搜索时可以接着选下一项。直接选择分类会清空返回记录。按 **Esc** 关闭设置，有菜单、搜索或未提交的表单时先取消当前操作。右上角的 **×** 直接关闭设置。
 
@@ -168,7 +168,11 @@ Waike 只读 TOML。大部分设置即时生效，**Ctrl+Z** 撤销，**Ctrl+Y**
 
 实时桌面需要 Wayland layer-shell、EGL 1.5、OpenGL ES 3 和可用字体。工作区没有显示时，先检查 `NIRI_SOCKET`。进程控制、通知、托盘和 MPRIS 使用会话总线。已有通知服务时，Waike 不抢占服务名。已有托盘监听器时，Waike 会作为宿主加入。
 
-音频依赖 PipeWire 和 WirePlumber。亮度通过 `brightnessctl` 控制内置背光。Wi-Fi 由 NetworkManager 通过系统总线管理。新连接先用临时配置，激活成功后才为当前用户保存。企业网络请先在 NetworkManager 中配置。
+会话总线启动较晚或中途重启时，侧栏仍可用，Waike 会自动重连。断开连接后，允许归档的通知转入历史并保留未读状态，旧通知的操作失效，临时通知消失。
+
+音频依赖 PipeWire 和 WirePlumber。Waike 启动的 `pw-dump`、`wpctl` 和 `pw-play` 直接连接 PipeWire，跳过 D-Bus，避免总线无响应时卡住启动或退出。
+
+亮度通过 `brightnessctl` 控制内置背光。Wi-Fi 由 NetworkManager 通过系统总线管理。新连接先用临时配置，激活成功后才为当前用户保存。企业网络请先在 NetworkManager 中配置。
 
 ## 开发与验证
 

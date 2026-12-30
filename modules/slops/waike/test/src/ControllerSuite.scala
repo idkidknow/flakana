@@ -233,7 +233,52 @@ class ControllerSuite extends FunSuite {
       5L -> Control.Brightness(70),
       6L -> Control.Brightness(90),
     )
-    assertEquals(Session.coalesce(a).map(_._1), List(2L, 3L, 4L, 6L))
+    val queued = a.foldLeft(Vector.empty[(Long, Control)]) { (pending, entry) =>
+      val (next, accepted) = Session.enqueue(pending, entry)
+      assert(accepted)
+      next
+    }
+    assertEquals(queued.map(_._1), Vector(2L, 3L, 4L, 6L))
+  }
+
+  test("a stalled control worker keeps the latest slider sample and preserves accepted toggles") {
+    val toggles: Session.Controls =
+      Vector.tabulate(Session.controlLimit - 1)(n => n.toLong -> Control.Mute)
+    val full = Session.enqueue(toggles, 100L -> Control.MicVolume(0))._1
+    assertEquals(Session.enqueue(full, 101L -> Control.MuteMic), full -> false)
+    assertEquals(Session.enqueue(full, 102L -> Control.Volume(20)), full -> false)
+    val latest = (1 to 5000).foldLeft(full) { (pending, i) =>
+      Session.enqueue(pending, (i + 102L) -> Control.MicVolume(i % 100))._1
+    }
+    assertEquals(latest, toggles :+ (5102L -> Control.MicVolume(0)))
+  }
+
+  test("control previews expire independently and stale replies never unlock a newer drag") {
+    val feedback = new Session.ControlFeedback
+    val shown = initial.info.preview(Control.Volume(71)).preview(Control.Brightness(20))
+    val sample = shown
+      .preview(Control.Volume(35))
+      .copy(
+        machine = shown.machine.copy(light = Some(40), cpu = 98),
+        network = None,
+      )
+    feedback.pending(1L, Control.Volume(50))
+    feedback.pending(2L, Control.Brightness(20))
+    feedback.pending(3L, Control.Volume(71))
+    feedback.applied(1L, 20L)
+    assertEquals(feedback.deadline, Long.MaxValue)
+    feedback.applied(2L, 30L)
+    val until = feedback.deadline
+    assertEquals(until, 120000030L)
+    val during = feedback.visible(sample, shown, until - 1)
+    assertEquals(during.machine, sample.machine.copy(light = Some(20)))
+    assertEquals(during.network, None)
+    val later = feedback.visible(sample, shown, until)
+    assertEquals(later.machine, sample.machine)
+    assertEquals(later.sound.map(_.level), Some(71))
+    feedback.applied(3L, until)
+    assertEquals(feedback.visible(sample, later, feedback.deadline), sample)
+    assertEquals(feedback.deadline, Long.MaxValue)
   }
 
   private object Fixed extends Metrics {

@@ -26,19 +26,19 @@ import waike.desktop.{
   SystemInfo,
   WifiError,
 }
-import waike.desktop.bus.{BusAction, BusEvent, DesktopBus, Logind, NetworkManager}
+import waike.desktop.bus.{BusAction, BusEvent, Logind, NetworkManager, SessionBus}
 import waike.shell.preferences.CopyFeedback
 
 // The display loop owns the model, Wayland objects and session bus. Workers publish events.
 private[waike] final class Session private (
     initial: Model,
     path: Path,
-    bus: Option[DesktopBus],
+    bus: SessionBus,
     power: PowerManager,
     supervisor: Supervisor[IO],
     worker: ExecutionContext,
     mailbox: Session.Mailbox,
-    controls: Queue[IO, (Long, Control)],
+    controls: SignallingRef[IO, Session.Controls],
     refreshApps: Queue[IO, String],
     wifiVisible: SignallingRef[IO, Boolean],
     services: SignallingRef[IO, Services],
@@ -54,8 +54,9 @@ private[waike] final class Session private (
   private var saveAt = Long.MaxValue
   private var writing = Option.empty[Write]
   private var revision = 0L
+  private var controlsBusy = false
   private var observed = initial.info
-  private var settle = Option.empty[Long]
+  private val feedback = new ControlFeedback
 
   private[waike] def wake: IO[Unit] = mailbox.signal.offer(())
   def imageReady(path: String, now: Long): Unit =
@@ -217,11 +218,11 @@ private[waike] final class Session private (
       if (!subscriptions) IO.unit
       else
         bus
-          .traverse_(_.configure(after))
+          .configure(after)
           .handleErrorWith(e =>
             failure(state.labels("Could not update desktop services", "更新桌面服务失败"), e)
           ) *>
-          IO { state = state.copy(notificationServer = bus.exists(_.notifications)) }
+          IO { state = state.copy(notificationServer = bus.notifications) }
     power.configure(state.settings).whenA(previous.settings != state.settings) *>
       refreshApps.offer(theme).whenA(reloadIcons) *> update *> (services.set(after) *> IO {
         observed = observed.enabled(after)
@@ -279,11 +280,30 @@ private[waike] final class Session private (
             .flatMap(error => mailbox.publish(Event.Wireless(token, error))),
         )
       case Effect.Change(control) =>
-        revision += 1
-        settle = Some(Long.MaxValue)
-        controls.offer(revision -> control)
+        val seq = revision + 1
+        controls.modify(queue => enqueue(queue, seq -> control)).flatMap { accepted =>
+          if (accepted) IO {
+            revision = seq
+            controlsBusy = false
+            feedback.pending(seq, control)
+          }
+          else {
+            // Do not leave a preview or wait for an acknowledgement for a rejected input.
+            state = state.copy(
+              info = previous.info,
+              indicator = previous.indicator,
+              popup = previous.popup,
+            )
+            val notify = !controlsBusy
+            controlsBusy = true
+            showFailure(
+              state.labels("Controls are busy", "设备控制繁忙"),
+              state.labels("Change not applied. Try again shortly.", "本次操作未生效，请稍后重试。"),
+            ).whenA(notify)
+          }
+        }
       case Effect.Send(action) =>
-        bus.traverse_(_.send(action)).handleErrorWith(failure("D-Bus action failed", _))
+        bus.send(action).handleErrorWith(failure("D-Bus action failed", _))
     }
   }
 
@@ -395,13 +415,8 @@ private[waike] final class Session private (
   private def report(info: SystemInfo): Unit = {
     // The last sample of a stopped source may already be in the mailbox.
     observed = info.enabled(state.settings.services)
-    if (settle.isEmpty)
-      state = Controller.readings(
-        state,
-        observed.copy(track = state.info.track),
-        target(),
-        System.nanoTime(),
-      )
+    val now = System.nanoTime()
+    state = Controller.readings(state, feedback.visible(observed, state.info, now), target(), now)
   }
 
   private def accept(event: Event): IO[Unit] = IO.defer {
@@ -453,10 +468,7 @@ private[waike] final class Session private (
           case None => IO.unit
         }
       case Event.Network(network) => IO(report(observed.copy(network = network)))
-      case Event.Applied(seq) =>
-        IO {
-          if (seq == revision) settle = Some(System.nanoTime() + 120000000L)
-        }
+      case Event.Applied(seq) => IO(feedback.applied(seq, System.nanoTime()))
       case Event.Apps(apps) =>
         IO {
           state =
@@ -469,13 +481,10 @@ private[waike] final class Session private (
   def drain: IO[Unit] = for {
     events <- mailbox.events.tryTakeN(None)
     _ <- events.traverse_(accept)
-    _ <- bus.traverse_(_.drain(receive))
+    _ <- bus.drain(state.settings.services)(receive)
     _ <- IO.defer {
       val now = System.nanoTime()
-      if (settle.exists(_ <= now)) {
-        settle = None
-        report(observed)
-      }
+      if (feedback.deadline <= now) report(observed)
       state = Controller.hoverToast(state, toastPointer, now)
       applyUpdate(Controller.tick(state, notificationOutput, now))
     }
@@ -491,8 +500,8 @@ private[waike] final class Session private (
       deadline
         .min(saveDeadline)
         .min(Controller.deadline(state))
-        .min(settle.getOrElse(Long.MaxValue))
-    val wake = bus.fold(mailbox.signal.take)(b => IO.race(mailbox.signal.take, b.await).void)
+        .min(feedback.deadline)
+    val wake = IO.race(mailbox.signal.take, bus.await).void
     if (due == Long.MaxValue) wake
     else {
       val delay = due - System.nanoTime()
@@ -551,18 +560,57 @@ private[waike] object Session {
     load(settings.theme.iconTheme) *> refresh.take.flatMap(load).foreverM
   }
 
-  private[waike] def coalesce(batch: List[(Long, Control)]): List[(Long, Control)] =
-    batch
-      .foldLeft(List.empty[(Long, Control)]) { (acc, entry) =>
-        (acc.headOption.map(_._2), entry._2) match {
-          case (Some(Control.Volume(_)), Control.Volume(_)) |
-              (Some(Control.MicVolume(_)), Control.MicVolume(_)) |
-              (Some(Control.Brightness(_)), Control.Brightness(_)) =>
-            entry :: acc.tail
-          case _ => entry :: acc
-        }
+  private[shell] type Controls = Vector[(Long, Control)]
+  private[shell] val controlLimit = 32
+
+  /** Owned by the display loop. Protect only the preview for the device being changed. A slow audio
+   *  command must not hold back battery, brightness or network readings.
+   */
+  private[shell] final class ControlFeedback {
+    private enum Device { case Audio, Light, Radio }
+    private case class Pending(seq: Long, until: Long = Long.MaxValue)
+    private var waiting = Map.empty[Device, Pending]
+
+    def pending(seq: Long, control: Control): Unit = {
+      val device = control match {
+        case Control.Brightness(_) => Device.Light
+        case Control.Wifi(_) => Device.Radio
+        case _ => Device.Audio
       }
-      .reverse
+      waiting = waiting.updated(device, Pending(seq))
+    }
+
+    def applied(seq: Long, now: Long): Unit =
+      waiting.find(_._2.seq == seq).foreach { (device, request) =>
+        waiting = waiting.updated(device, request.copy(until = now + 120000000L))
+      }
+
+    def deadline: Long = waiting.valuesIterator.map(_.until).minOption.getOrElse(Long.MaxValue)
+
+    def visible(sample: SystemInfo, current: SystemInfo, now: Long): SystemInfo = {
+      waiting = waiting.filter(_._2.until > now)
+      sample.copy(
+        machine =
+          if (waiting.contains(Device.Light)) sample.machine.copy(light = current.machine.light)
+          else sample.machine,
+        audio = if (waiting.contains(Device.Audio)) current.audio else sample.audio,
+        network = if (waiting.contains(Device.Radio)) current.network else sample.network,
+        track = current.track,
+      )
+    }
+  }
+
+  // Coalesce on arrival, even while the worker is waiting for a slow external command.
+  // Never replace a toggle, a device selection, or a change on the other side of one.
+  private[shell] def enqueue(queue: Controls, entry: (Long, Control)): (Controls, Boolean) =
+    (queue.lastOption.map(_._2), entry._2) match {
+      case (Some(Control.Volume(_)), Control.Volume(_)) |
+          (Some(Control.MicVolume(_)), Control.MicVolume(_)) |
+          (Some(Control.Brightness(_)), Control.Brightness(_)) =>
+        queue.updated(queue.size - 1, entry) -> true
+      case _ if queue.size >= controlLimit => queue -> false
+      case _ => (queue :+ entry) -> true
+    }
 
   private def sample(options: Services, box: Mailbox): IO[Unit] = {
     val sampler = new SystemInfo.Sampler(options)
@@ -572,28 +620,32 @@ private[waike] object Session {
     (update *> IO.sleep(options.refresh.seconds)).foreverM
   }
 
-  private def adjust(box: Mailbox, commands: Queue[IO, (Long, Control)]): IO[Unit] = {
-    val batch = for {
-      first <- commands.take
-      _ <- first._2 match {
-        case Control.Volume(_) | Control.MicVolume(_) | Control.Brightness(_) => IO.sleep(28.millis)
+  private def adjust(box: Mailbox, commands: SignallingRef[IO, Controls]): IO[Unit] = {
+    def execute(command: Control) = {
+      val refresh = command match {
+        case Control.Brightness(_) =>
+          SystemInfo.brightness.flatMap(b => box.publish(Event.Light(b)))
         case _ => IO.unit
       }
-      rest <- commands.tryTakeN(None)
-      changes = coalesce(first :: rest)
-      _ <- changes.traverse_ { (_, command) =>
-        val refresh = command match {
-          case Control.Brightness(_) =>
-            SystemInfo.brightness.flatMap(b => box.publish(Event.Light(b)))
+      (SystemInfo.execute(command) *> refresh).handleErrorWith(e =>
+        box.publish(Event.Failed("Control failed", e))
+      )
+    }
+    // The signal only wakes the single consumer. Take the latest batch atomically after debounce.
+    commands.discrete
+      .collect { case pending if pending.nonEmpty => pending.head._2 }
+      .evalMap { first =>
+        val delay = first match {
+          case Control.Volume(_) | Control.MicVolume(_) | Control.Brightness(_) =>
+            IO.sleep(28.millis)
           case _ => IO.unit
         }
-        (SystemInfo.execute(command) *> refresh).handleErrorWith(e =>
-          box.publish(Event.Failed("Control failed", e))
-        )
+        delay *> commands.getAndSet(Vector.empty).flatMap { batch =>
+          batch.traverse_((seq, command) => execute(command) *> box.publish(Event.Applied(seq)))
+        }
       }
-      _ <- box.publish(Event.Applied(changes.last._1))
-    } yield ()
-    batch.foreverM
+      .compile
+      .drain
   }
 
   private def watch(
@@ -614,7 +666,7 @@ private[waike] object Session {
   def open(
       initial: Model,
       path: Path,
-      bus: Option[DesktopBus],
+      bus: SessionBus,
       worker: ExecutionContext,
       power: PowerManager,
   ): Resource[IO, Session] =
@@ -623,7 +675,7 @@ private[waike] object Session {
       events <- Resource.eval(Queue.bounded[IO, Event](256))
       signal <- Resource.eval(Queue.circularBuffer[IO, Unit](1))
       mailbox = new Mailbox(events, signal)
-      controls <- Resource.eval(Queue.unbounded[IO, (Long, Control)])
+      controls <- Resource.eval(SignallingRef[IO, Controls](Vector.empty))
       refresh <- Resource.eval(Queue.circularBuffer[IO, String](1))
       wifiVisible <- Resource.eval(SignallingRef[IO, Boolean](false))
       services <- Resource.eval(SignallingRef[IO, Services](initial.settings.services))

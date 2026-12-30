@@ -1,9 +1,7 @@
 package waike.desktop
 
 import cats.effect.IO
-import cats.syntax.all.*
 import fs2.io.process.{ProcessBuilder, Redirect}
-import fs2.text
 import java.nio.file.{Path, Paths}
 import java.time.LocalDate
 import scala.concurrent.duration.*
@@ -111,31 +109,31 @@ object SystemInfo {
   private val sink = "@DEFAULT_AUDIO_SINK@"
   private val source = "@DEFAULT_AUDIO_SOURCE@"
 
-  private def run(argv: List[String]): IO[String] =
+  private def run(argv: List[String], env: Map[String, String] = Map.empty): IO[Unit] =
     ProcessBuilder(argv.head, argv.tail)
-      .withExtraEnv(Map("LC_ALL" -> "C"))
+      .withExtraEnv(env.updated("LC_ALL", "C"))
+      .withStdout(Redirect.Discard)
       .withStderr(Redirect.Discard)
       .spawn[IO]
-      .use { process =>
-        val output = process.stdout.through(text.utf8.decode).compile.string
-        (output, process.exitValue).parTupled.flatMap { (s, code) =>
-          if (code == 0) IO.pure(s.stripLineEnd)
-          else IO.raiseError(new java.io.IOException(s"${argv.head} exited with $code"))
-        }
-      }
+      .use(_.exitValue)
+      .flatMap(code =>
+        IO.raiseWhen(code != 0)(new java.io.IOException(s"${argv.head} exited with $code"))
+      )
       .timeout(3.seconds)
 
+  private def wpctl(args: String*): IO[Unit] = run("wpctl" :: args.toList, PipeWire.clientEnv)
+
   def execute(action: Control): IO[Unit] = action match {
-    case Control.Volume(p) => run(List("wpctl", "set-volume", sink, s"${p.max(0).min(100)}%")).void
+    case Control.Volume(p) => wpctl("set-volume", sink, s"${p.max(0).min(100)}%")
     case Control.MicVolume(p) =>
-      run(List("wpctl", "set-volume", source, s"${p.max(0).min(100)}%")).void
-    case Control.Mute => run(List("wpctl", "set-mute", sink, "toggle")).void
-    case Control.MuteMic => run(List("wpctl", "set-mute", source, "toggle")).void
-    case Control.DefaultDevice(id) => run(List("wpctl", "set-default", id.toString)).void
+      wpctl("set-volume", source, s"${p.max(0).min(100)}%")
+    case Control.Mute => wpctl("set-mute", sink, "toggle")
+    case Control.MuteMic => wpctl("set-mute", source, "toggle")
+    case Control.DefaultDevice(id) => wpctl("set-default", id.toString)
     case Control.Brightness(p) =>
       IO.blocking(backlight).flatMap {
         case Some((name, _)) =>
-          run(List("brightnessctl", "-q", "-d", name, "set", s"${p.max(1).min(100)}%")).void
+          run(List("brightnessctl", "-q", "-d", name, "set", s"${p.max(1).min(100)}%"))
         case None => IO.raiseError(new IllegalStateException("No backlight available"))
       }
     case Control.Wifi(enabled) => NetworkManager.radio(enabled)

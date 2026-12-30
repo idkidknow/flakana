@@ -2,6 +2,7 @@ package waike.desktop
 
 import cats.effect.{IO, Resource}
 import fs2.Stream
+import scala.concurrent.duration.*
 import scala.scalanative.unsafe.*
 import waike.bindings.Udev.*
 import waike.platform.Readiness
@@ -29,7 +30,7 @@ private[waike] object Backlight {
   } yield (monitor, ready)
 
   def changes: Stream[IO, Option[Int]] =
-    Stream
+    (Stream
       .resource(monitor)
       .flatMap { (ptr, ready) =>
         Stream.repeatEval(ready.readable *> IO {
@@ -40,5 +41,5 @@ private[waike] object Backlight {
           }
         } *> SystemInfo.brightness)
       }
-      .handleErrorWith(_ => Stream.empty)
+      .handleErrorWith(_ => Stream.empty) ++ Stream.sleep_[IO](30.seconds)).repeat
 }

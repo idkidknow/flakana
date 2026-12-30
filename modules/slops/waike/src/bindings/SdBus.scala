@@ -10,7 +10,12 @@ private[waike] object SdBus {
   @blocking def sd_bus_open_user(bus: Ptr[Handle]): Int = extern
   @blocking def sd_bus_open_system(bus: Ptr[Handle]): Int = extern
   @blocking def sd_bus_flush_close_unref(bus: Handle): Handle = extern
+  def sd_bus_close_unref(bus: Handle): Handle = extern
   def sd_bus_get_fd(bus: Handle): Int = extern
+  def sd_bus_is_open(bus: Handle): Int = extern
+  def sd_bus_is_ready(bus: Handle): Int = extern
+  @blocking def sd_bus_wait(bus: Handle, micros: Long): Int = extern
+  def sd_bus_set_method_call_timeout(bus: Handle, micros: Long): Int = extern
   def sd_bus_get_events(bus: Handle): Int = extern
   def sd_bus_process(bus: Handle, message: Ptr[Handle]): Int = extern
   @blocking def sd_bus_request_name(bus: Handle, name: CString, flags: Long): Int = extern

@@ -133,6 +133,8 @@ enum Action {
 }
 
 object Niri {
+  // A full WindowsChanged snapshot shares one line. Bound unfinished messages, too.
+  private val maxLine = 8 * 1024 * 1024
   final case class ProgramUnavailable(program: String)
       extends java.io.IOException(s"command not found or not executable: $program")
 
@@ -202,7 +204,7 @@ object Niri {
     }
 
   private def lines(socket: Socket[IO]): Stream[IO, String] =
-    socket.reads.through(text.utf8.decode).through(text.lines).filter(_.nonEmpty)
+    socket.reads.through(text.utf8.decode).through(text.linesLimited(maxLine)).filter(_.nonEmpty)
 
   private[waike] def probe(path: String): IO[Boolean] =
     messages(path, ujson.Str("Version"))
@@ -211,12 +213,15 @@ object Niri {
       .lastOrError
       .map(_.objOpt.exists(_.contains("Ok")))
 
+  // A clean EOF is also a disconnect. Never keep actionable window IDs during backoff.
+  private[desktop] def snapshots[F[_]](events: Stream[F, Value]): Stream[F, Desktop] =
+    events.scan(Desktop())(_.update(_)) ++ Stream.emit(Desktop())
+
   def events: Stream[IO, Desktop] =
     sys.env.get("NIRI_SOCKET").fold(Stream.emit(Desktop()).covary[IO]) { path =>
-      val stream = messages(path, ujson.Str("EventStream"))
-        .scan(Desktop())(_.update(_))
-        .changesBy(identity)(using cats.Eq.fromUniversalEquals)
+      val stream = snapshots(messages(path, ujson.Str("EventStream")))
       (stream.handleErrorWith(_ => Stream.emit(Desktop())) ++ Stream.sleep_[IO](2.seconds)).repeat
+        .changesBy(identity)(using cats.Eq.fromUniversalEquals)
     }
 
   private[waike] def executable(command: String, path: String): Option[Path] = {
@@ -240,7 +245,12 @@ object Niri {
   def send(action: Action): IO[Unit] = sys.env.get("NIRI_SOCKET") match {
     case Some(path) =>
       IO.blocking(resolve(action, sys.env.getOrElse("PATH", ""))).flatMap { command =>
-        messages(path, command.request).take(1).compile.lastOrError.timeout(2.seconds).void
+        messages(path, command.request).take(1).compile.lastOrError.timeout(2.seconds).flatMap {
+          reply =>
+            IO.raiseUnless(reply.objOpt.exists(_.contains("Ok")))(
+              new java.io.IOException("unexpected niri reply")
+            )
+        }
       }
     case None => IO.raiseError(new IllegalStateException("NIRI_SOCKET not set"))
   }

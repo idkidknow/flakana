@@ -44,6 +44,9 @@ network = false
     )
     os.write.over(doctor, "[invalid")
     assert(diagnose().exitCode != 0)
+    os.write.over(doctor, "#" + ("x" * (4 * 1024 * 1024)))
+    val oversized = diagnose()
+    assert(oversized.exitCode != 0 && oversized.err.text().contains("too large"))
     println("PASS  offline read-only diagnostics and invalid configuration")
     def render(file: os.Path, options: String*): BufferedImage = {
       os.remove(output)

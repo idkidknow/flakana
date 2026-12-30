@@ -4,6 +4,17 @@ import munit.FunSuite
 import java.nio.file.{Files, Paths}
 
 class SettingsSuite extends FunSuite {
+  test("settings reads count bytes, accept the exact limit and reject malformed UTF-8") {
+    val file = Files.createTempFile("waike-bounded", ".toml")
+    try {
+      Files.writeString(file, "应用")
+      assertEquals(Settings.readUtf8(file, 6), "应用")
+      intercept[IllegalArgumentException](Settings.readUtf8(file, 5))
+      Files.write(file, Array(0xe5.toByte, 0xba.toByte))
+      intercept[java.nio.charset.CharacterCodingException](Settings.readUtf8(file, 6))
+    } finally Files.deleteIfExists(file)
+  }
+
   test("sample is valid and tracks defaults") {
     assertEquals(Settings.parse(Files.readString(Paths.get(sys.env("WAIKE_EXAMPLE")))), Settings())
   }

@@ -17,6 +17,19 @@ class NotificationSuite extends FunSuite {
   private def tick(state: Model, time: Long) = Controller.tick(state, Some(output), time)
   private def close(id: Int, reason: CloseReason) = Effect.Send(BusAction.Close(id, reason))
 
+  test("a lost session bus retires old action targets without clearing unread history") {
+    val live = post(post(start(), note(1)), note(2).copy(transient = true))
+      .copy(notificationServer = true)
+    val update = Controller.receive(live, Some(output), BusEvent.Disconnected, sec)
+    val state = update.model
+    assertEquals(update.effects, Nil)
+    assertEquals(state.inbox.entries.map(_.notice.id), Vector(1))
+    assertEquals(state.inbox.unread, 1)
+    assert(state.inbox.live(1).isEmpty && state.inbox.entries.head.notice.actions.isEmpty)
+    assertEquals(state.toasts, ToastQueue())
+    assert(!state.notificationServer && state.items.isEmpty && state.info.track.isEmpty)
+  }
+
   test("informational notices keep their ID until the banner leaves, then remain unread") {
     val first = post(start(), info(1))
     val refreshed = post(first, info(1).copy(summary = "Updated"), 3 * sec)

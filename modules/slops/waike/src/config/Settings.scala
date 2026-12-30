@@ -4,6 +4,7 @@ import cats.effect.IO
 import java.nio.file.{Files, Path, Paths}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.ByteBuffer
+import scala.util.Using
 import scala.util.control.NonFatal
 import waike.ui.Palette
 
@@ -223,6 +224,15 @@ private[waike] object Limits {
 }
 
 object Settings {
+  private val maxTomlBytes = 4 * 1024 * 1024
+
+  // Bound the read itself. A profile symlink or the file size can change after a stat.
+  private[config] def readUtf8(path: Path, limit: Int): String =
+    Using.resource(Files.newInputStream(path)) { input =>
+      val bytes = input.readNBytes(limit + 1)
+      require(bytes.length <= limit, s"settings file too large (maximum $limit bytes)")
+      UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString
+    }
 
   def defaultPath: Path = {
     val dir = sys.env
@@ -240,8 +250,7 @@ object Settings {
     else
       try {
         require(Files.isRegularFile(path), "expected a regular file")
-        val content = UTF_8.newDecoder().decode(ByteBuffer.wrap(Files.readAllBytes(path))).toString
-        ConfigFile.parse(content)
+        ConfigFile.parse(readUtf8(path, maxTomlBytes))
       } catch {
         case NonFatal(e) => throw new IllegalArgumentException(s"$path: ${e.getMessage}")
       }

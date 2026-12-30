@@ -49,6 +49,10 @@ final class Hardware(session: Session) {
         val privateBus = env.updated("DBUS_SYSTEM_BUS_ADDRESS", address)
         Using.resource(startWith(privateBus, "hardware-shell", bin)) { _ =>
           eventually("hardware session")(frame().near(34, 21, accent))
+          network.expect("network snapshot failed")
+          eventually("network snapshot retried without a signal", 7)(
+            network.received("network snapshot")
+          )
           pause(600)
           checkSound()
           val before = frame().rgb(748, 827)

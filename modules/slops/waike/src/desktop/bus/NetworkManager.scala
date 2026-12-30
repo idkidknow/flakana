@@ -243,15 +243,17 @@ private[waike] object NetworkManager {
   private def changes(bus: Bus, fd: Readiness, discovery: Option[WifiDiscovery]): IO[Unit] = {
     def drain = IO {
       var dirty = false
+      var left = 64
       while (
-        bus.process { message =>
+        left > 0 && bus.process { message =>
           if (message.kind == 4) {
             discovery.foreach(_.invalidate(message))
             dirty = true
           }
         }
-      ) ()
-      dirty
+      ) left -= 1
+      // A burst may still be buffered inside sd-bus. Don't sleep on the fd in that case.
+      dirty || left == 0
     }
     def poll: IO[Unit] = drain.flatMap { changed =>
       if (changed) IO.sleep(120.millis) *> drain.void else fd.readable *> IO.defer(poll)
@@ -262,7 +264,7 @@ private[waike] object NetworkManager {
   def events(details: Boolean): Stream[IO, Option[NetworkInfo]] = {
     val connection = for {
       bus <- Bus.system
-      ready <- Readiness.watch(bus.fd)
+      ready <- bus.watch
     } yield (bus, ready)
     val stream = Stream.resource(connection).flatMap { (bus, ready) =>
       val discovery = Option.when(details)(new WifiDiscovery(bus))
@@ -281,8 +283,15 @@ private[waike] object NetworkManager {
         )
       }
       val fetch = snapshot(bus, discovery).map(Option(_)).handleError(_ => None)
-      Stream.exec(subscribe) ++ Stream.eval(fetch) ++
-        Stream.repeatEval(changes(bus, ready, discovery) *> fetch)
+      // A failed snapshot need not be followed by a signal. Keep listening for a restart
+      // while scheduling a retry only for failed reads.
+      val changed = changes(bus, ready, discovery)
+      Stream.exec(subscribe) ++ Stream.eval(fetch).flatMap { initial =>
+        Stream.iterateEval(initial) { previous =>
+          val wait = if (previous.isEmpty) changed.timeoutTo(3.seconds, IO.unit) else changed
+          wait *> fetch
+        }
+      }
     }
     (stream.handleErrorWith(_ => Stream.emit(None)) ++ Stream.sleep_[IO](30.seconds)).repeat
       .changesBy(identity)(using cats.Eq.fromUniversalEquals)

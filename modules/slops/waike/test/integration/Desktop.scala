@@ -29,6 +29,8 @@ accent="#ffa077"
   def swayShell(): Unit = Using.resource(start("shell", bin)) { _ =>
     eventually("left rail")(frame().near(34, 21, accent))
     eventually("fractional right rail")(frame(secondary).near(1117, 28, accent))
+    val duplicate = attempt(bin)
+    assert(duplicate.exitCode != 0 && duplicate.err.text().contains("already running"))
     val before = frame()
     move(34, 34)
     eventually("hover label")(frame().near(70, 62, background))
@@ -265,6 +267,45 @@ duration_ms = 400"""
       eventually("wallpaper output reconnected")(frame(secondary).near(1117, 28, accent))
     }
     println("PASS  large raster wallpaper, shared displays, interrupted transitions and overview")
+  }
+
+  def busRestart(): Unit = {
+    val socket = root / "restart-bus"
+    val address = s"unix:path=$socket"
+    val separate = env.updated("DBUS_SESSION_BUS_ADDRESS", address)
+    val configArg = env.get("WAIKE_DBUS_CONFIG").fold("--session")(c => s"--config-file=$c")
+    def broker(name: String) =
+      start(name, "dbus-daemon", configArg, "--nofork", s"--address=$address")
+    def ready = scala.util.Try(call(separate, bin, "--close")).isSuccess
+    def notify(title: String) = call(separate, "notify-send", "-p", "-t", "0", title)
+    // A socket can exist before its broker is responsive. No one answers authentication here.
+    Using.resource(
+      java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX)
+    ) { stalled =>
+      stalled.bind(java.net.UnixDomainSocketAddress.of(socket.toNIO))
+      Using.resource(startWith(separate, "stalled-bus-shell", bin)) { _ =>
+        eventually("rail while bus handshake stalls", 6)(frame().near(34, 21, accent))
+      }
+    }
+    os.remove(socket)
+    Using.resource(startWith(separate, "bus-restart-shell", bin)) { _ =>
+      eventually("rail without a session bus")(frame().near(34, 21, accent))
+      val id = Using.resource(broker("late-bus")) { _ =>
+        eventually("session bus started after Waike")(ready)
+        notify("Before restart")
+      }
+      eventually("broker shut down")(!os.exists(socket))
+      pause(300)
+      assert(frame().near(34, 21, accent))
+      Using.resource(broker("new-bus")) { _ =>
+        eventually("shell reconnects to the replacement broker")(ready)
+        assert(notify("After restart") != id)
+        call(separate, bin, "--reload")
+        eventually("reload after bus restart")(ready)
+      }
+    }
+    assert(!os.read(root / "bus-restart-shell.log").contains("Bad file descriptor"))
+    println("PASS  late session bus, broker restart and notification ID continuity")
   }
 
   def coexistence(): Unit = {

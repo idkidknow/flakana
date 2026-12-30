@@ -35,6 +35,10 @@ final case class Audio(
 }
 
 private[waike] object PipeWire {
+  // These helpers talk directly to PipeWire. Its optional realtime module can otherwise
+  // wait indefinitely for an unresponsive portal or RTKit, even during shell shutdown.
+  val clientEnv = Map("DBUS_SESSION_BUS_ADDRESS" -> "", "DBUS_SYSTEM_BUS_ADDRESS" -> "")
+
   private def field(v: Value, name: String) = v.objOpt.flatMap(_.get(name)).getOrElse(ujson.Null)
   private def string(v: Value, name: String) = field(v, name).strOpt.getOrElse("")
 
@@ -92,21 +96,36 @@ private[waike] object PipeWire {
       }
     }
 
-  /** pw-dump --monitor streams an initial array followed by deltas. Only the outer array's
-   *  closing bracket is unindented.
+  private val maxBatch = 16 * 1024 * 1024
+
+  /** pw-dump --monitor streams an initial array followed by deltas. Only the outer array's closing
+   *  bracket is unindented. EOF must never commit a partial batch. Each subscription owns its
+   *  buffer, including after a monitor restart.
    */
-  private[desktop] def decode(lines: Stream[IO, String]): Stream[IO, Audio] =
-    lines
-      .split(_ == "]")
-      .filter(_.nonEmpty)
-      .scan(Audio()) { (state, chunk) =>
-        val frame = chunk.iterator.mkString("\n")
+  private[desktop] def frames[F[_]](lines: Stream[F, String], limit: Int): Stream[F, String] =
+    Stream.suspend {
+      var buffer = new StringBuilder
+      lines.map { line =>
+        if (line.length >= limit - buffer.length)
+          throw new java.io.IOException("PipeWire batch too large")
+        buffer.append(line).append('\n')
+        if (line == "]") {
+          val frame = buffer.result()
+          buffer = new StringBuilder
+          Some(frame)
+        } else None
+      }.unNone
+    }
+
+  private[desktop] def decode[F[_]](lines: Stream[F, String]): Stream[F, Audio] =
+    frames(lines, maxBatch)
+      .scan(Audio()) { (state, frame) =>
         if (
           !frame.contains("Interface:Node") && !frame.contains("Interface:Metadata") &&
           !frame.contains("\"info\": null")
         ) state
         else
-          try update(state, ujson.read(frame + "\n]"))
+          try update(state, ujson.read(frame))
           catch { case NonFatal(_) => state }
       }
       .drop(1)
@@ -114,9 +133,11 @@ private[waike] object PipeWire {
 
   def events: Stream[IO, Audio] = {
     val monitor =
-      ProcessBuilder("pw-dump", List("--monitor", "--no-colors")).withStderr(Redirect.Discard)
+      ProcessBuilder("pw-dump", List("--monitor", "--no-colors"))
+        .withExtraEnv(clientEnv)
+        .withStderr(Redirect.Discard)
     val data = Stream.resource(monitor.spawn[IO]).flatMap { process =>
-      decode(process.stdout.through(text.utf8.decode).through(text.lines))
+      decode(process.stdout.through(text.utf8.decode).through(text.linesLimited(maxBatch)))
     }
     (data.handleErrorWith(_ => Stream.empty) ++ Stream.emit(Audio()) ++ Stream.sleep_[IO](
       5.seconds

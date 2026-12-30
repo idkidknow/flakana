@@ -40,6 +40,7 @@ final case class NotificationSound(name: String = "", file: String = "") {
         "pw-play",
         List("--media-role", "Notification", "--volume", "0.45", path.toString),
       )
+        .withExtraEnv(PipeWire.clientEnv)
         .withStderr(Redirect.Discard)
         .spawn[IO]
         .use(_.exitValue.void)

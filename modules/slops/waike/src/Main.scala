@@ -1,12 +1,11 @@
 package waike
 
 import cats.effect.{ExitCode, IO, IOApp}
-import cats.syntax.all.*
 import java.nio.file.Path
 import scala.concurrent.ExecutionContext
 import waike.config.{PreferenceStore, Preferences, Settings}
 import waike.desktop.{LocalClock, PowerManager, SystemInfo}
-import waike.desktop.bus.DesktopBus
+import waike.desktop.bus.{DesktopBus, SessionBus}
 import waike.graphics.Size
 import waike.platform.Wayland
 import waike.shell.{Doctor, Model, Preview, Session, Timer}
@@ -18,7 +17,7 @@ object Main extends IOApp {
     // Preserve the D-Bus connection (including live notification IDs) when
     // replacing the graphics and polling resources after a config change.
     val services = for {
-      bus <- DesktopBus.open
+      bus <- SessionBus.open(worker)
       power <- PowerManager.open(path, prefs.settings, worker)
     } yield (bus, power)
     services.use { (bus, power) =>
@@ -26,8 +25,8 @@ object Main extends IOApp {
         val options = model.settings.services
         val display = for {
           _ <- power.configure(model.settings)
-          _ <- bus.traverse_(_.configure(options))
-          live = model.copy(notificationServer = bus.exists(_.notifications))
+          _ <- bus.configure(options)
+          live = model.copy(notificationServer = bus.notifications)
           next <- Session.open(live, path, bus, worker, power).use { session =>
             Wayland.open(session, worker).use(_.run).map { _ =>
               val state = session.model

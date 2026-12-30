@@ -91,10 +91,7 @@ private[waike] object PreferenceStore {
       val source = location(config)
       try {
         if (!Files.isRegularFile(source)) Preferences.from(base)
-        else {
-          require(Files.size(source) <= maxBytes, "settings file too large")
-          decode(config, base, new String(Files.readAllBytes(source), UTF_8))
-        }
+        else decode(config, base, Settings.readUtf8(source, maxBytes))
       } catch {
         case NonFatal(e) =>
           System.err.println(s"waike: ignoring $source: ${e.getMessage}")

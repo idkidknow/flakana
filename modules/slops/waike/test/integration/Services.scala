@@ -171,7 +171,16 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
     def log(text: String): Unit = { record(text); ack() }
     m.member match {
       case _ if loc == "/BadAP" || loc == "/Vanished" => bus.error(m, 2)
-      case "GetAll" => bus.reply(m, fields(props(loc, m.text()).toSeq*))
+      case "GetAll" =>
+        val iface = m.text()
+        if (iface == network && !received("network snapshot failed")) {
+          // A transient read failure with no subsequent change signal.
+          record("network snapshot failed")
+          bus.error(m, 5)
+        } else {
+          bus.reply(m, fields(props(loc, iface).toSeq*))
+          if (iface == network) record("network snapshot")
+        }
       case "Get" => bus.reply(m, variant(props(loc, m.text())(m.text())))
       case "Set" =>
         assert(m.text() == network && m.text() == "WirelessEnabled")

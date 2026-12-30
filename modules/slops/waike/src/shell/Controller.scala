@@ -435,6 +435,19 @@ private[waike] object Controller {
 
   def receive(state: Model, output: Option[String], event: BusEvent, now: Long): Update =
     event match {
+      case BusEvent.Disconnected =>
+        // Unique names and action targets belong to the old broker. Retain only read-only history.
+        val active = state.inbox.entries.iterator.filter(_.active).map(_.notice.id).toSet
+        Update(
+          state.copy(
+            notificationServer = false,
+            inbox = state.inbox.expire(active, state.settings.services.historyLimit),
+            toasts = state.toasts.filter(_.notice.isEmpty),
+            items = Vector.empty,
+            info = state.info.copy(track = None),
+            popup = state.popup.filter(_.tray.isEmpty).map(_.copy(noticeMenu = None)),
+          )
+        )
       case BusEvent.NotificationServer => Update(state.copy(notificationServer = true))
       case BusEvent.Post(n) => Notifications.post(state, output, n, now)
       case BusEvent.Withdraw(id) =>

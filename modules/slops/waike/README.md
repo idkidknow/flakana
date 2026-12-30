@@ -148,7 +148,7 @@ Waike keeps up to 64 active ordinary notifications per app and 256 overall. When
 
 ### Where edits go
 
-Waike treats TOML as read-only. Most edits apply immediately. **Ctrl+Z** and **Ctrl+Y** undo and redo changes.
+Waike treats TOML as read-only. The TOML configuration and saved JSON preferences must use UTF-8, with size limits of 4 MiB and 512 KiB respectively. Most edits apply immediately. **Ctrl+Z** and **Ctrl+Y** undo and redo changes.
 
 In Settings, **Ctrl+F** finds labels or TOML keys. Press **Alt+←** or click the back arrow to retrace your steps. Returning to search restores your query and selection. Choosing a section clears this history. **Esc** closes Settings, dismissing an open menu, search or unfinished form first. The **×** button closes Settings directly.
 
@@ -168,7 +168,11 @@ Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/w
 
 The live shell needs Wayland layer-shell, EGL 1.5, OpenGL ES 3 and installed fonts. Check `NIRI_SOCKET` if workspaces are missing. Commands, notifications, the tray and MPRIS use the session bus. Waike leaves an existing notification server in charge and joins an existing tray watcher.
 
-Audio uses PipeWire and WirePlumber. Brightness uses `brightnessctl` for internal backlights. NetworkManager controls Wi-Fi over the system bus. New connections start as temporary profiles and are saved for the current user after successful activation. Configure enterprise networks in NetworkManager first.
+If the session bus starts late or restarts, the rail stays available and Waike retries the connection automatically. After a disconnect, Waike archives eligible notifications with their unread status intact. Actions from the old connection expire and transient notifications disappear.
+
+Audio uses PipeWire and WirePlumber. Waike runs `pw-dump`, `wpctl` and `pw-play` without D-Bus access so a stalled broker cannot block them during startup or shutdown.
+
+Brightness uses `brightnessctl` for internal backlights. NetworkManager controls Wi-Fi over the system bus. New connections start as temporary profiles and are saved for the current user after successful activation. Configure enterprise networks in NetworkManager first.
 
 ## Development
 

@@ -2,14 +2,26 @@ package waike.desktop.bus
 
 import cats.effect.{IO, Resource}
 import scala.scalanative.unsafe.*
+import scala.scalanative.posix.{fcntl, unistd}
 import scala.scalanative.posix.poll.POLLOUT
 import waike.bindings.SdBus.*
+import waike.platform.Readiness
 
 /** Each connection has one owner. Keep borrowed messages inside their dispatch or query scope. */
 private final class Bus(private val ptr: Handle) {
   import Bus.*
 
-  val fd = check(sd_bus_get_fd(ptr))
+  // sd_bus_process may close its own socket on disconnect. Keep a separate descriptor
+  // alive until the poller has unregistered it, even if the original number is reused.
+  def watch: Resource[IO, Readiness] = Resource
+    .make(IO(retain(check(sd_bus_get_fd(ptr)))))(fd => IO(unistd.close(fd)).void)
+    .flatMap(Readiness.watch)
+
+  def connected: Boolean = sd_bus_is_open(ptr) > 0
+  def setCallTimeout(micros: Long): Unit = {
+    check(sd_bus_set_method_call_timeout(ptr, micros))
+    ()
+  }
   def wantsWrite: Boolean = (check(sd_bus_get_events(ptr)) & POLLOUT) != 0
   def own(name: String): Boolean = Zone {
     sd_bus_request_name(ptr, toCString(name), 0) match {
@@ -44,6 +56,18 @@ private final class Bus(private val ptr: Handle) {
     val d = poll()
     try { d.message.foreach(handle); d.more }
     finally d.close()
+  }
+
+  // Method timeouts do not cover authentication. Drive the initial handshake before
+  // registering services, while no application messages are expected on this connection.
+  private def handshake(): Unit = {
+    val start = System.nanoTime()
+    while (check(sd_bus_is_ready(ptr)) == 0) {
+      val left = 2000000000L - (System.nanoTime() - start)
+      if (left <= 0) throw new java.io.IOException("D-Bus handshake timed out")
+      if (!process(_ => ()) && check(sd_bus_is_ready(ptr)) == 0)
+        check(sd_bus_wait(ptr, left / 1000L))
+    }
   }
 
   private def create[A](init: Ptr[Handle] => Int)(use: Message => A): A = {
@@ -151,6 +175,12 @@ private object Bus {
     if (rc < 0) throw new java.io.IOException(s"sd-bus: errno ${-rc}")
     rc
   }
+  def retain(fd: Int): Int = {
+    val DupFdCloexec = 1030 // Linux F_DUPFD_CLOEXEC
+    val copy = fcntl.fcntl(fd, DupFdCloexec, 3)
+    if (copy < 0) throw new java.io.IOException("cannot retain D-Bus file descriptor")
+    copy
+  }
   def open: Resource[IO, Bus] = connect(sd_bus_open_user)
   def system: Resource[IO, Bus] = connect(sd_bus_open_system)
   private def connect(init: Ptr[Handle] => Int): Resource[IO, Bus] = Resource
@@ -158,8 +188,19 @@ private object Bus {
       val p = stackalloc[Handle]()
       check(init(p))
       !p
-    })(b => IO.blocking(sd_bus_flush_close_unref(b)).void)
-    .evalMap(b => IO(new Bus(b)))
+    })(b =>
+      IO.blocking {
+        // Flushing an unfinished connection would wait for authentication again.
+        if (sd_bus_is_ready(b) > 0) sd_bus_flush_close_unref(b) else sd_bus_close_unref(b)
+      }.void
+    )
+    .evalMap(ptr =>
+      IO.blocking {
+        val bus = new Bus(ptr)
+        bus.handshake()
+        bus
+      }
+    )
 }
 
 private final class Message(val raw: Handle) {

@@ -33,6 +33,31 @@ class DesktopSuite extends FunSuite {
     assertEquals(switched.update(ujson.read("""{"FutureEvent":{}}""")), switched)
   }
 
+  test("a clean end of the niri stream clears the desktop before reconnecting") {
+    val state = ujson.read("""{"WorkspacesChanged":{"workspaces":[{"id":10,"idx":1}]}}""")
+    val stream = Niri.snapshots(fs2.Stream.emit(state))
+    val changes = stream.toList
+    assert(changes.exists(_.connected))
+    assertEquals(changes.last, Desktop())
+  }
+
+  test("a truncated PipeWire batch cannot remove a device from the last complete snapshot") {
+    val node =
+      """{"id":17,"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Sink","node.name":"speaker"}}}"""
+    val removed = """{"id":17,"info": null}"""
+    val lines = fs2.Stream.emits(List("[", node, "]", "[", removed))
+    assertEquals(PipeWire.decode(lines).toList.map(_.devices.map(_.id)), List(Vector(17)))
+    assertEquals(PipeWire.decode(lines ++ fs2.Stream.emit("]")).toList.last.devices, Vector.empty)
+  }
+
+  test("PipeWire bounds whole batches across chunks and never reuses a partial buffer") {
+    val lines = fs2.Stream.emit("[") ++ fs2.Stream.emits(List("  []", "]", "["))
+    val frames = PipeWire.frames(lines, 9)
+    assertEquals((frames ++ frames).toList, List.fill(2)("[\n  []\n]\n"))
+    intercept[java.io.IOException](PipeWire.frames(lines, 8).toList)
+    intercept[java.io.IOException](PipeWire.frames(fs2.Stream.constant("["), 32).toList)
+  }
+
   test("window snapshots, incremental events and late arrivals") {
     def record(id: Int) =
       ujson.Obj("id" -> id, "workspace_id" -> 10, "app_id" -> "termi", "is_focused" -> true)

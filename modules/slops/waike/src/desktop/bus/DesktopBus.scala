@@ -9,6 +9,7 @@ import waike.desktop.{Track, Transport}
 import waike.platform.Readiness
 
 enum BusEvent {
+  case Disconnected
   case NotificationServer
   case Command(name: String, output: String)
   case Post(notice: Notice)
@@ -33,15 +34,17 @@ enum BusAction {
 final class DesktopBus private (
     bus: Bus,
     ready: Readiness,
+    ids: Iterator[Int],
 ) {
   import DesktopBus.*
   private val inbox = mutable.ArrayBuffer.empty[BusEvent]
-  private val notices = new Notifications(bus, inbox += _)
+  private val notices = new Notifications(bus, inbox += _, ids)
   private var watcher = Option.empty[Tray]
   private var media = Option.empty[Media]
   private var wantsNotifications = false
   private var notificationServer = false
   def notifications: Boolean = notificationServer
+  private[bus] def connected: Boolean = bus.connected
   private var queued = false
 
   def configure(services: Services): IO[Unit] = IO.blocking {
@@ -170,17 +173,14 @@ object DesktopBus {
       }
     )
 
-  def open: Resource[IO, Option[DesktopBus]] =
-    Bus.open.attempt.flatMap {
-      case Left(e) =>
-        Resource.eval(IO(System.err.println(s"waike: no session bus (${e.getMessage})"))).as(None)
-      case Right(b) =>
-        for {
-          ready <- Readiness.watch(b.fd)
-          service <- Resource.eval(IO.blocking {
-            require(b.own(name), "Waike is already running on this display")
-            new DesktopBus(b, ready)
-          })
-        } yield Some(service)
-    }
+  private[bus] def open(ids: Iterator[Int]): Resource[IO, DesktopBus] = for {
+    b <- Bus.open
+    ready <- b.watch
+    service <- Resource.eval(IO.blocking {
+      // Bound synchronous name requests and match registration, including during reload.
+      b.setCallTimeout(2000000L)
+      require(b.own(name), "Waike is already running on this display")
+      new DesktopBus(b, ready, ids)
+    })
+  } yield service
 }
