@@ -1,0 +1,10 @@
+.idea/
+.vscode/
+.metals/
+.bsp/
+out/
+.mtf/
+.scala-build/
+*.cookies.txt
+r2.json
+config.json
