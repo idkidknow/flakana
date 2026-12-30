@@ -1339,6 +1339,61 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
+  test("save indicators update in place and retry leaves the editor and temporary values intact") {
+    val h = new Harness(full, base.copy(language = Language.Chinese))
+    val display = Fields.output(left)
+    h.click("page-bar")
+    val saved = h.editor.values
+    h.edit(Edit.Change(display.width, 68))
+    h.edit(Edit.Change(Fields.remember, false))
+    val pending = h.editor.values
+    h.edit(Edit.Change(display.margin, 12))
+    val current = h.editor.values
+    def hint(id: String) = {
+      val r = h.bounds(id)
+      h.sheet.move(Point(r.cx, r.cy))
+      h.sheet.tooltip.get._1.gestures
+    }
+    val saving = SaveState(Some(saved), Some(pending))
+    h.state = h.state.copy(saves = saving)
+    h.layout()
+    assertEquals(hint("reset-bar.width"), "")
+    assert(hint("reset-bar.margin").contains("仅本次会话"))
+    h.state = h.state.copy(saves = saving.copy(slow = true))
+    h.layout()
+    assert(hint("reset-bar.width").contains("正在保存"))
+    h.state = h.state.copy(saves = saving.completed(pending, Some("full")))
+    h.layout()
+    assert(hint("label-bar.width").contains("未能保存"))
+    assert(hint("label-bar.margin").contains("仅本次会话"))
+    h.click("retry")
+    assertEquals(h.effects, List(Effect.RetrySave))
+    assertEquals(h.editor.values, current)
+    h.state = h.state.copy(saves = saving.completed(pending, None))
+    h.layout()
+    assertEquals(h.sheet.bounds("retry"), None)
+    assertEquals(hint("reset-bar.width"), "")
+    assert(hint("reset-bar.margin").contains("仅本次会话"))
+  }
+
+  test("the last reload error stays with the config path across panel reopen") {
+    val h = new Harness()
+    h.edit(Edit.Section(Page.General))
+    assertEquals(h.sheet.bounds("reload-error"), None)
+    h.state = h.state.copy(reloadError = Some("invalid bar.width"))
+    h.layout()
+    assert(h.bounds("reload-error").h > 0)
+    h.key(Key.Escape)
+    h.emit(Message.Toggle(Panel.Settings))
+    h.edit(Edit.Section(Page.General))
+    val r = h.bounds("reload-error")
+    h.sheet.move(Point(r.cx, r.cy))
+    assert(h.sheet.tooltip.exists(_._1.title.contains("bar.width")))
+    val reloaded = h.state.reloaded(h.state.preferences)
+    assertEquals(reloaded.reloadError, None)
+    assertEquals(reloaded.popup, None)
+  }
+
   test("display restore follows the live default or restores an explicit TOML override") {
     val h = new Harness(full, base.copy(language = Language.Chinese))
     h.click("page-bar")

@@ -214,8 +214,6 @@ final case class Editor(
   def blocksPageReset: Boolean =
     (isPage(Page.General) || reviewScope.contains("")) && affectedDisplays.nonEmpty
 
-  def temporary(field: Field[?]): Boolean =
-    !values.settings.gui.remember && field != Fields.remember
   private[shell] def previewPair(current: Background): Vector[Background] =
     (Iterator(current) ++ values
       .bar(output)
@@ -388,16 +386,9 @@ final case class Editor(
       )
     }
     import Edit.*
-    def changePolicy(next: Preferences): Preferences = {
-      val gui = next.settings.gui
-      val locked = next.differences(next.configured).filter(_.locked(next))
-      val unlocked = next.copy(settings = next.settings.copy(gui = waike.config.GuiSettings()))
-      val restored = unlocked.restore(locked)
-      restored.copy(settings = restored.settings.copy(gui = gui))
-    }
     def commit(next: Preferences) =
       remember(
-        if (next.settings.gui != values.settings.gui) changePolicy(next) else next,
+        if (next.settings.gui != values.settings.gui) next.enforceLocks else next,
         None,
         now,
       )

@@ -249,7 +249,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       (editor.pane == Pane.Details || editor.pane
         .isInstanceOf[Pane.Customize]) && contentWidth < 302
   private val headerHeight = titleHeight + (if (wrapActions) 39 else 0)
-  private val errorHeight = if (state.saveError.isDefined) 34 + gapY else 0f
+  private val errorHeight = if (state.saves.error.isDefined) 34 + gapY else 0f
   private val form = new Form(
     state,
     editor,
@@ -466,10 +466,10 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
     if (wrapActions) column(5)(top, row(6)(controls*).height(34)) else top
   }
 
-  private def alert: Option[View[Edit]] = state.saveError.map { detail =>
+  private def alert: Option[View[Edit]] = state.saves.error.map { detail =>
     val message =
       if (tiny) words("Not saved", "未能保存")
-      else words("Couldn’t save settings", "无法保存设置")
+      else words("Changes applied but not saved", "更改已生效，但未能保存")
     row(8)(
       icon(Icons.info, 17, p.danger),
       label(message, small, p.danger).grow(),

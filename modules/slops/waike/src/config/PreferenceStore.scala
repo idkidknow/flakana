@@ -35,15 +35,16 @@ private[waike] object PreferenceStore {
       val changed = entries(Fields.output(name).all, prefs)
       if (changed.obj.nonEmpty) outputs(name) = changed
     }
-    ujson.write(
-      ujson.Obj(
-        "config" -> absolute(config),
-        "version" -> version,
-        "settings" -> entries(Fields.global ++ Fields.defaults.all, prefs),
-        "outputs" -> outputs,
-      ),
-      indent = 2,
+    val data = ujson.Obj(
+      "config" -> absolute(config),
+      "version" -> version,
+      "settings" -> entries(Fields.global ++ Fields.defaults.all, prefs),
+      "outputs" -> outputs,
     )
+    // With remember off in both places there is no field override to carry its TOML baseline.
+    // Distinguish an explicit UI snapshot from old state predating a switch to session-only TOML.
+    if (!prefs.base.gui.remember && !prefs.settings.gui.remember) data("rememberBase") = false
+    ujson.write(data, indent = 2)
   }
 
   private def applyEntries(initial: Preferences, data: ujson.Value, fields: Vector[Field[?]]) =
@@ -63,7 +64,8 @@ private[waike] object PreferenceStore {
     else {
       val fields = data.obj.getOrElse("settings", ujson.Obj())
       val policy = applyEntries(defaults, fields, Fields.policy)
-      if (!base.gui.remember && !policy.settings.gui.remember) defaults
+      val frozen = data.obj.get("rememberBase").contains(ujson.False)
+      if (!base.gui.remember && !policy.settings.gui.remember && !frozen) defaults
       else {
         val global = applyEntries(
           policy,

@@ -191,6 +191,16 @@ private[preferences] final class SystemPages(form: Form) {
     val config = state.configPath.getOrElse("$XDG_CONFIG_HOME/waike/config.toml")
     val local = state.statePath.getOrElse("$XDG_STATE_HOME/waike/preferences-….json")
     val path = if (prefs.settings.gui.remember) local else words("Session only", "仅本次会话有效")
+    val reload = state.reloadError.map { detail =>
+      val title = words("Reload failed", "重载失败，已沿用当前配置")
+      row(9)(
+        icon(Icons.info, 17, p.warm),
+        column(3)(
+          label(title, body, p.text),
+          paragraph(detail, small, p.warm, if (tiny) 3 else 2),
+        ).wrapHeight.grow(),
+      ).pad(12, 8).surface(p.warm.opacity(.08f), 12).keyed("reload-error").tip(detail)
+    }
     def location(title: String, path: String, iconPath: String, copy: Option[CopyTarget]) = row(12)(
       icon(iconPath, 18, p.muted),
       column(3)(label(title, body, p.text), label(path, small, p.muted, keepEnd = true)).wrapHeight
@@ -211,8 +221,7 @@ private[preferences] final class SystemPages(form: Form) {
           number(Fields.refresh, Limits.refresh),
         ),
         column(8)(
-          section(words("Files", "配置文件")),
-          group(
+          (Vector(section(words("Files", "配置文件"))) ++ reload :+ group(
             location(
               words("Defaults (read-only)", "固定配置（只读）"),
               config,
@@ -236,7 +245,7 @@ private[preferences] final class SystemPages(form: Form) {
                 if (tiny) "" else words("Copy TOML", "复制 TOML"),
               ),
             ).pad(inset, 0).height(56),
-          ),
+          ))*
         ),
         column(8)(
           (lockWarning.toVector :+ group(
@@ -301,8 +310,7 @@ private[preferences] final class SystemPages(form: Form) {
     val page = Page.containing(field)
     val jump = Navigate(page, Some(field.key), field.output)
     val action = mark(field)
-    val status = if (editor.temporary(field)) words("Session only · ", "仅本次会话 · ") else ""
-    val details = status + difference(field, prefs.configured)
+    val details = difference(field, prefs.configured)
     val text = column(4)(
       label(name, body, p.text),
       label(details, small, p.muted),

@@ -1,6 +1,6 @@
 package waike.shell
 
-import cats.effect.{IO, Resource}
+import cats.effect.{Deferred, IO, Resource}
 import cats.effect.std.{Queue, Supervisor}
 import cats.syntax.all.*
 import fs2.Stream
@@ -50,6 +50,7 @@ private[waike] final class Session private (
   private var toastPointer = Option.empty[Int]
   private var next = Option.empty[Preferences]
   private var saveAt = Long.MaxValue
+  private var writing = Option.empty[Write]
   private var revision = 0L
   private var observed = initial.info
   private var settle = Option.empty[Long]
@@ -95,9 +96,7 @@ private[waike] final class Session private (
 
   private def notificationOutput = Controller.notificationOutput(outputs, state, pointer)
 
-  private def failure(title: String, error: Throwable): IO[Unit] = IO {
-    val text = Option(error.getMessage).getOrElse(error.toString)
-    System.err.println(s"waike: $title: $text")
+  private def showFailure(title: String, text: String): IO[Unit] = IO {
     target().foreach { output =>
       val now = System.nanoTime()
       val t = Toast(output, title, text, now + 5000000000L, duration = 5000000000L)
@@ -105,39 +104,93 @@ private[waike] final class Session private (
     }
   }
 
+  private def failure(title: String, error: Throwable): IO[Unit] = {
+    val text = Option(error.getMessage).getOrElse(error.toString)
+    IO(System.err.println(s"waike: $title: $text")) *> showFailure(title, text)
+  }
+
   private def run(title: String, io: IO[Unit]): IO[Unit] =
     supervisor
       .supervise(io.handleErrorWith(e => mailbox.publish(Event.Failed(title, e))).evalOn(worker))
       .void
 
+  private def saveFailure(error: Throwable): String = error match {
+    case e: java.nio.file.FileAlreadyExistsException =>
+      state.labels("Expected a settings directory at ", "需要一个设置目录，但此路径已被占用 ") + e.getFile
+    case e: java.nio.file.AccessDeniedException =>
+      state.labels("Permission denied for ", "无权写入 ") + e.getFile
+    case other => Option(other.getMessage).getOrElse(other.toString)
+  }
+
+  private def finishSave(snapshot: Preferences, result: Either[Throwable, Unit]): IO[Unit] = IO {
+    writing = None
+    val saves = state.saves.completed(snapshot, result.left.toOption.map(saveFailure))
+    state = state.copy(saves = saves)
+    if (saves.pending.isEmpty || saves.error.nonEmpty) saveAt = Long.MaxValue
+    saves.error.foreach(detail => System.err.println(s"waike: could not save settings: $detail"))
+  }
+
+  // Never queue live settings behind a slow write. On completion pick up the latest eligible edit.
+  private def saveDue: IO[Unit] = IO.defer {
+    val now = System.nanoTime()
+    writing match {
+      case Some(job) =>
+        job.done.tryGet.flatMap {
+          case Some(result) =>
+            finishSave(job.snapshot, result) *> IO.defer {
+              state.saves.error.filter(_ => state.editor.isEmpty).traverse_ { detail =>
+                showFailure(state.labels("Changes applied but not saved", "更改已生效，但未能保存"), detail)
+              }
+            } *> saveDue
+          case None =>
+            IO {
+              if (now >= job.slowAt && !state.saves.slow)
+                state = state.copy(saves = state.saves.copy(slow = true))
+            }
+        }
+      case None if now >= saveAt =>
+        saveAt = Long.MaxValue
+        state.saves.pending.traverse_ { snapshot =>
+          IO.uncancelable { _ =>
+            Deferred[IO, Either[Throwable, Unit]].flatMap { done =>
+              val write =
+                PreferenceStore.save(path, snapshot).attempt.flatMap(done.complete) *> wake
+              supervisor.supervise(write.evalOn(worker)) *>
+                IO { writing = Some(Write(snapshot, done, now + 500000000L)) }
+            }
+          }
+        }
+      case _ => IO.unit
+    }
+  }
+
+  // Reload and shutdown wait for the writer, then flush any newer snapshot exactly once.
   private def flush: IO[Unit] = IO.defer {
-    if (saveAt == Long.MaxValue) IO.unit
-    else
-      PreferenceStore.save(path, state.preferences).attempt.flatMap { result =>
-        IO {
-          saveAt = Long.MaxValue
-          val message = result.left.toOption.map(e => Option(e.getMessage).getOrElse(e.toString))
-          message.foreach(s => System.err.println(s"waike: could not save settings: $s"))
-          if (state.saveError != message) state = state.copy(saveError = message)
-        } *> result.fold(
-          e =>
-            failure(state.labels("Changes active for this session", "更改已生效，未能写入本地"), e)
-              .whenA(state.editor.isEmpty),
-          _ => IO.unit,
-        )
+    val active = writing
+    active.traverse_(job => job.done.get.flatMap(finishSave(job.snapshot, _))) *> IO.defer {
+      saveAt = Long.MaxValue
+      state.saves.pending.filterNot(p => active.exists(_.snapshot == p)).traverse_ { snapshot =>
+        PreferenceStore.save(path, snapshot).attempt.flatMap(finishSave(snapshot, _))
       }
+    }
   }
 
   private def applyPreferences(previous: Model): IO[Unit] = {
     val after = state.settings.services
     val before = previous.settings.services
-    val remember = previous.settings.gui.remember != state.settings.gui.remember ||
-      (state.settings.gui.remember && previous.settings != state.settings)
     val theme = state.settings.theme.iconTheme
     val reloadIcons = theme != previous.settings.theme.iconTheme
     if (reloadIcons) icons = new Applications.Icons(theme)
-    if (remember) saveAt = System.nanoTime() + 220000000L
+    if (previous.settings != state.settings) {
+      val saves = state.saves.edit(previous.preferences, state.preferences, writing.nonEmpty)
+      if (saves.pending != state.saves.pending)
+        saveAt = saves.pending.fold(Long.MaxValue) { snapshot =>
+          System.nanoTime() + (if (snapshot.settings.gui.remember) 220000000L else 0L)
+        }
+      state = state.copy(saves = saves)
+    }
     val leaving = previous.popup.map(_.panel) != state.popup.map(_.panel)
+    if (leaving && saveAt != Long.MaxValue) saveAt = System.nanoTime()
     val subscriptions =
       (before.notifications, before.tray, before.media) != (
         after.notifications,
@@ -157,8 +210,7 @@ private[waike] final class Session private (
       refreshApps.offer(theme).whenA(reloadIcons) *> update *> (services.set(after) *> IO {
         observed = observed.enabled(after)
       })
-        .whenA(before != after) *>
-      flush.whenA(leaving || (previous.settings.gui.remember && !state.settings.gui.remember))
+        .whenA(before != after)
   }
 
   private def applyUpdate(result: Update, select: Selection = unavailable): IO[Unit] = {
@@ -172,7 +224,10 @@ private[waike] final class Session private (
       case Effect.Niri(action) => run("niri action failed", Niri.send(action))
       case Effect.Activate(id) => run("Unable to open application", Applications.launch(id))
       case Effect.RetrySave =>
-        IO { saveAt = 0L } *> flush
+        IO {
+          state = state.copy(saves = state.saves.copy(error = None))
+          saveAt = System.nanoTime()
+        }
       case Effect.CopyText(target, text) =>
         select(text).handleError(_ => false).flatMap { ok =>
           IO {
@@ -258,11 +313,20 @@ private[waike] final class Session private (
   private def receive(event: BusEvent): IO[Unit] = IO.defer {
     event match {
       case BusEvent.Command("reload", _) =>
-        flush *> PreferenceStore
-          .open(path, optional = path == Settings.defaultPath)
+        flush *> IO
+          .defer {
+            state.saves.error match {
+              case Some(detail) => IO.raiseError(new java.io.IOException(detail))
+              case None => PreferenceStore.open(path, optional = path == Settings.defaultPath)
+            }
+          }
           .attempt
           .flatMap {
-            case Left(error) => failure("Configuration unchanged", error) *> IO.raiseError(error)
+            case Left(error) =>
+              val detail = Option(error.getMessage).getOrElse(error.toString)
+              state = state.copy(reloadError = Some(detail))
+              failure(state.labels("Configuration unchanged", "重载失败，沿用当前配置"), error) *>
+                IO.raiseError(error)
             case Right(settings) => IO { next = Some(settings) }
           }
       case BusEvent.Command(command, requested) if command != "close" =>
@@ -382,14 +446,19 @@ private[waike] final class Session private (
       state = Controller.hoverToast(state, toastPointer, now)
       applyUpdate(Controller.tick(state, notificationOutput, now))
     }
-    _ <- flush.whenA(saveAt <= System.nanoTime())
+    _ <- saveDue
     visible = state.popup.exists(_.panel == Panel.Network)
     _ <- wifiVisible.get.flatMap(current => wifiVisible.set(visible).whenA(current != visible))
   } yield ()
 
   def await(deadline: Long): IO[Unit] = IO.defer {
+    val saveDeadline =
+      writing.fold(saveAt)(job => if (state.saves.slow) Long.MaxValue else job.slowAt)
     val due =
-      deadline.min(saveAt).min(Controller.deadline(state)).min(settle.getOrElse(Long.MaxValue))
+      deadline
+        .min(saveDeadline)
+        .min(Controller.deadline(state))
+        .min(settle.getOrElse(Long.MaxValue))
     val wake = bus.fold(mailbox.signal.take)(b => IO.race(mailbox.signal.take, b.await).void)
     if (due == Long.MaxValue) wake
     else {
@@ -401,6 +470,12 @@ private[waike] final class Session private (
 }
 
 private[waike] object Session {
+  private final case class Write(
+      snapshot: Preferences,
+      done: Deferred[IO, Either[Throwable, Unit]],
+      slowAt: Long,
+  )
+
   // Only a key or pointer event can offer a selection on the current seat.
   type Activation = (Option[String] => IO[Unit]) => IO[Unit]
   val noToken: Activation = send => send(None)

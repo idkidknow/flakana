@@ -134,7 +134,7 @@ terminal = ["foot"]
 - **Monitors** inherit `bar`, `modules` and `wallpaper` values until you override them. Quote names containing dots, as in `[outputs."HDMI.1".bar]`. Set all three module lists together, with at least one module overall and no duplicates.
 - **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. The default terminal is `termi`. Use `[]` to hide an action.
 - **Notifications** use the first matching rule. `quiet` keeps a message in the center, `block` drops it and `priority` bypasses Do Not Disturb. The history limit applies to expired entries.
-- **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. A failed reload keeps the last working configuration. A successful one closes panels and retains notification IDs.
+- **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. If pending changes cannot be saved or the TOML is invalid, the command returns an error and keeps the current settings and panels open. **General → Files** shows the error until the next successful reload, which closes panels and retains notification IDs.
 
 ### Where edits go
 
@@ -150,7 +150,8 @@ Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/w
 
 - **Local changes** groups global settings and defaults together, then lists each display with overrides, including offline displays. When multiple groups appear, click a heading to open that group. **Ctrl+C** copies the TOML changes in the current view. Reset applies to the same scope and can be undone with one **Ctrl+Z**. If restoring a lock would discard display overrides, review the listed displays first.
 - Merge copied changes by section. **General → Full configuration** copies a standalone file. Both exports and the state file can contain command arguments. Keep secrets out of commands.
-- Turn off `gui.remember` for session-only edits. Turning it off in the UI saves the current snapshot first. Turn it back on to persist the current settings.
+- Turning off `gui.remember` in Settings saves a snapshot. A small clock marks subsequent session-only edits. They survive reload unless the corresponding TOML value, inheritance or lock conflicts with them. They expire when Waike exits. Turning auto-save back on saves the current settings, including session edits.
+- An accent dot marks a slow save. A red dot means the change is active but could not be saved. Hover for details. **Retry** at the bottom writes the pending snapshot and leaves later session-only edits in memory.
 - Lock fields or groups with `gui.fixed = ["theme", "services.network"]`. Use `gui.outputs.eDP-1 = ["bar.side"]` to restrict local overrides on one connector. Inherited values still follow their defaults.
 
 ## Desktop services

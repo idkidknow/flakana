@@ -203,6 +203,63 @@ class PreferencesSuite extends FunSuite {
     assertEquals(load(p), p)
   }
 
+  test("turning auto-save back off in a session-only profile preserves the frozen snapshot") {
+    val cfg = base.copy(gui = GuiSettings(remember = false))
+    val on = Fields.remember.set(Preferences.from(cfg), true)
+    val off = Fields.remember.set(left.width.set(on, 61), false)
+    val data = ujson.read(PreferenceStore.encode(file, off))
+    assertEquals(data("settings").obj.size, 0)
+    assertEquals(load(off, cfg), off)
+    assertEquals(load(off, cfg.copy(bar = bar.copy(width = 70))).bar(left.name).width, 70)
+    val legacy = Fields.remember.set(left.width.set(initial, 61), false)
+    assertEquals(load(legacy, cfg), Preferences.from(cfg))
+  }
+
+  test(
+    "reload keeps only temporary fields with the same TOML baseline, including pins and resets"
+  ) {
+    val saved = Fields.remember.set(left.side.set(initial, Side.Right), false)
+    val temp = left.width.pin(left.margin.set(left.side.reset(saved), 12))
+    val file = base.copy(bar = bar.copy(margin = 4))
+    val loaded = load(saved, file).copy(declared = Set("bar.margin"))
+    val kept = temp.reapplySession(saved, loaded)
+    assertEquals(kept, left.width.pin(left.side.reset(loaded)))
+    assertEquals(left.margin.get(kept), 4)
+    assert(left.side.inherited(kept))
+    assert(!left.width.inherited(kept))
+    assertEquals(kept.reapplySession(loaded, loaded), kept)
+    assertEquals(load(saved, file).bar(left.name).side, Side.Right)
+  }
+
+  test("temporary overrides respect changes of default, inheritance and locks on reload") {
+    val cfg = base.copy(gui = GuiSettings(remember = false))
+    val saved = Preferences.from(cfg)
+    val temp = left.width.set(left.margin.set(right.width.inherit(saved), 12), 60)
+    val changed = cfg.copy(
+      bar = bar.copy(margin = 4),
+      gui = cfg.gui.copy(outputs = Map(left.name -> Set("bar.width"))),
+    )
+    val loaded = Preferences.from(changed)
+    assertEquals(temp.reapplySession(saved, loaded), right.width.inherit(loaded))
+    val pinned = cfg.copy(
+      outputs = cfg.outputs.updated(left.name, bar),
+      profileKeys = Map(left.name -> Set("bar.width")),
+    )
+    val explicit = Preferences.from(pinned)
+    assertEquals(temp.reapplySession(saved, explicit).bar(left.name).width, bar.width)
+    assertEquals(temp.reapplySession(saved, saved), temp)
+  }
+
+  test("temporary lock rules suppress loaded overrides but cannot replace changed file rules") {
+    val saved = Fields.remember.set(left.width.set(initial, 60), false)
+    val temp = Fields.fixed.set(saved, Set("bar.width")).enforceLocks
+    assertEquals(temp.reapplySession(saved, load(saved)), temp)
+    val locked = load(saved, base.copy(gui = GuiSettings(fixed = Set("bar.side"))))
+    val next = temp.reapplySession(saved, locked)
+    assertEquals(next.settings.gui.fixed, Set("bar.side"))
+    assertEquals(next.bar(left.name).width, bar.width)
+  }
+
   test("profiles are independent even across symlink targets and normalized relative names") {
     val p = left.width.set(initial, 60)
     val other = file.resolveSibling("profile.toml")

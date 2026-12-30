@@ -213,7 +213,8 @@ private[waike] final class Screen(
         if (settings)
           changed || recolor ||
           before.forall(m =>
-            m.inbox != state.inbox || m.slides != state.slides || m.connected != state.connected || m.apps != state.apps || m.saveError != state.saveError
+            m.inbox != state.inbox || m.slides != state.slides || m.connected != state.connected ||
+              m.apps != state.apps || m.saves != state.saves || m.reloadError != state.reloadError
           )
         else before.forall(_ != state)
       if (resized || dirty) {

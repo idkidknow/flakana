@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import waike.config.{Field, Fields}
 import waike.graphics.*
-import waike.shell.{Icons, Model}
+import waike.shell.{Icons, Model, SaveStatus}
 import waike.ui.{Insets, MenuAnchor, Widgets, View}
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
@@ -139,31 +139,47 @@ private[preferences] final class Form(
       .pad(Insets(0, 0, 9, 0))
       .grow()
 
+  private def saveHint(status: SaveStatus): String = status match {
+    case SaveStatus.Temporary => words("Session only", "仅本次会话有效")
+    case SaveStatus.Saving => words("Saving…", "正在保存…")
+    case SaveStatus.Failed => words("Changes applied but not saved", "更改已生效，但未能保存")
+    case _ => ""
+  }
+
   def mark(field: Field[?], reserve: Boolean = true): View[Edit] = {
     val info = new FieldInfo(field, prefs, words)
     if (info.lock.nonEmpty)
       symbol("locked-" + field.key, Icons.lock, LocateLock(info.lock.get), info.lockReason, 28)
-    else if (field.changed(prefs)) {
-      val failed = state.saveError.nonEmpty && !editor.temporary(field)
-      val title = info.resetLabel + " · " + info.resetValue
+    else {
+      val status = state.saves.status(field, prefs)
+      val hint = saveHint(status)
+      val changed = field.changed(prefs)
       val suffix =
         if (editor.page == Page.Review) field.output.fold("")(name => "/" + name) else ""
-      val reset = symbol(
-        "reset-" + field.key + suffix,
-        Icons.reset,
-        Restore(field),
-        title,
-        28,
-        p.accent,
-        p.accent.opacity(.09f),
-      )
-      if (editor.blocksRestore(field)) reset.enabled(false)
-      else if (!failed) reset
+      val control =
+        if (changed) {
+          val title = info.resetLabel + " · " + info.resetValue
+          symbol(
+            "reset-" + field.key + suffix,
+            Icons.reset,
+            Restore(field),
+            title,
+            28,
+            p.accent,
+            p.accent.opacity(.09f),
+          ).tip(title, hint).enabled(!editor.blocksRestore(field))
+        } else if (hint.nonEmpty) box(28, 28).tip(hint)
+        else box(0, 0).size(if (reserve) 28 else 0, 0)
+      if (hint.isEmpty) control
       else
-        reset
-          .tip(title, words("Local settings not saved", "本地设置保存失败"))
-          .behind((c, r, _) => c.circle(r.right - 3, r.y + 3, 3, p.danger))
-    } else box(0, 0).size(if (reserve) 28 else 0, 0)
+        control.behind { (c, r, _) =>
+          val x = if (changed) r.right - 3 else r.cx
+          val y = if (changed) r.y + 3 else r.cy
+          if (status == SaveStatus.Temporary)
+            c.icon(Icons.clock, Rect(x - 6, y - 6, 12, 12), p.muted, 2.3f)
+          else c.circle(x, y, 3, if (status == SaveStatus.Failed) p.danger else p.accent)
+        }
+    }
   }
 
   def title(field: Field[?]): String = Catalog.title(field)(words)
@@ -206,7 +222,10 @@ private[preferences] final class Form(
           if (t > 0) c.icon(chain, square(12 + 6 * t), p.accent.fade(t))
         }
       }
-    val labelView = content.keyed("label-" + field.key).tip(tip.title, tip.gestures)
+    val hint = saveHint(state.saves.status(field, prefs))
+    val labelView = content
+      .keyed("label-" + field.key)
+      .tip(tip.title, Vector(tip.gestures, hint).filter(_.nonEmpty).mkString("\n"))
     if (!hasIcon && toggle.isEmpty) labelView
     else
       labelView.pointerAction { (r, point) =>

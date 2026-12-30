@@ -377,8 +377,28 @@ duration_ms = 2500
       assert(data("outputs")(primary)("wallpaper.source")("value").str == "dunes")
       assert(data("settings")("theme.opacity")("value").num == 96)
       eventually("close after mixed settings")(!visible())
+      showSettings()
+      find("gui.remember")
+      key("Return")
+      eventually("snapshot saved when disabling again") {
+        !read(saved)("settings").obj.contains("gui.remember")
+      }
+      find("bar.side")
+      key("Right")
+      key("Return")
+      eventually("temporary side after disabling again")(frame().near(1406, 21, accent))
+      run(bin, "--reload")
+      eventually("frozen wallpaper and temporary side") {
+        val image = frame()
+        image.near(1406, 21, accent) && (image.rgb(1200, 286) >> 16) > 220
+      }
       assert(os.read(mixed) == ephemeral)
       move(1120, 500)
+    }
+    shell("mixed-restart", mixed) {
+      eventually("only frozen wallpaper survives restart") {
+        ready && (frame().rgb(1200, 286) >> 16) > 220
+      }
     }
     println("PASS  rail gestures, wallpaper grid and enabling auto-save mid-session")
   }
@@ -403,17 +423,37 @@ duration_ms = 2500
       eventually("settings write failure")(
         os.read(root / "settings-retry.log").contains("could not save settings")
       )
+      find("gui.remember")
+      key("Return")
+      find("theme.opacity")
+      key("Left")
+      val failed = attempt(bin, "--reload")
+      assert(failed.exitCode != 0 && failed.err.text().contains(blocker.toString))
       assert(visible())
       snap("retry")
+      click(140, 644)
+      snap("reload-error")
       os.move(blocker, dir / "blocker")
       click(825, 775)
       val saved = newFile(Set.empty, blocker)
-      assert(!read(saved)("settings")("osd.enabled")("value").bool)
+      val data = read(saved)
+      assert(!data("settings")("osd.enabled")("value").bool)
+      assert(!data("settings")("gui.remember")("value").bool)
+      assert(!data("settings").obj.contains("theme.opacity"))
       assert(os.read(profile) == text && visible())
+      run(bin, "--reload")
+      eventually("successful reload closes settings")(ready && !visible())
+      showSettings()
+      click(140, 757)
+      ctrl("c")
+      val live = toml(copied("copy temporary changes after retry", "[osd]"))
+      assert(live("theme")("opacity").num == 96 && !live("osd")("enabled").bool)
+      assert(read(saved) == data)
+      snap("session-changes")
       key("Escape")
       eventually("close after retry")(!visible())
     }
-    println("PASS  failed preference write, retry and read-only TOML")
+    println("PASS  failed write blocks reload, retry excludes later session edits")
   }
 
   private def services(): Unit = shell("settings-services", profile) {
@@ -506,6 +546,18 @@ duration_ms = 2500
       ctrl("y")
       eventually("redo move")(frame().near(1406, 21, accent))
       key("Escape")
+      os.write.over(file, "[bar]\nwidth = 0")
+      val invalid = attempt(bin, "--reload")
+      assert(invalid.exitCode != 0 && invalid.err.text().contains("bar.width"))
+      os.write.over(file, ephemeral.replace("refresh_seconds = 30", "refresh_seconds = 20"))
+      run(bin, "--reload")
+      eventually("unrelated reload keeps temporary side")(frame().near(1406, 21, accent))
+      os.write.over(file, ephemeral + "fixed = [\"bar.side\"]\n")
+      run(bin, "--reload")
+      eventually("new lock overrides temporary side")(ready)
+      os.write.over(file, ephemeral)
+      run(bin, "--reload")
+      eventually("removed lock does not resurrect temporary side")(ready)
       toggle("appearance")
       key("Right")
       key("Return")
@@ -516,7 +568,7 @@ duration_ms = 2500
       eventually("session defaults on restart")(ready)
       unchanged()
     }
-    println("PASS  session-only settings and restart")
+    println("PASS  session edits survive reload, respect new locks and expire on restart")
   }
 
   private def switchProfile(): Unit = {

@@ -81,6 +81,26 @@ final case class Preferences(
   }
   def restore(fields: Iterable[Field[?]]): Preferences =
     fields.foldLeft(this)((p, f) => f.reset(p))
+
+  def enforceLocks: Preferences = {
+    val locked = differences(configured).filter(_.locked(this))
+    if (locked.isEmpty) this
+    else {
+      val restored = copy(settings = settings.copy(gui = GuiSettings())).restore(locked)
+      restored.copy(settings = restored.settings.copy(gui = settings.gui))
+    }
+  }
+
+  /** Replay only session edits, including resets of saved overrides. Apply locks before values. */
+  def reapplySession(saved: Preferences, loaded: Preferences): Preferences =
+    if (this == saved) loaded
+    else {
+      val (policy, values) = differences(saved).partition(Fields.policy.contains)
+      def replay(p: Preferences, f: Field[?]) = f.restoreEntry(p, f.snapshot(this))
+      val updated = policy.foldLeft(loaded)(replay)
+      values.foldLeft(if (policy.isEmpty) updated else updated.enforceLocks)(replay)
+    }
+
   private[config] def keys(name: String): Set[String] =
     settings.profileKeys.getOrElse(
       name, {
@@ -171,12 +191,13 @@ final class Field[A] private[config] (
     require(get(result) == a, codec.expected)
     result
   }
+  private[config] def snapshot(p: Preferences): Value = {
+    val data = ujson.Obj("base" -> codec.encode(get(p.configured)), "value" -> encoded(p))
+    if (output.exists(_.nonEmpty)) data("inherited") = inherited(p.configured)
+    data
+  }
   private[config] def entry(p: Preferences): Option[Value] =
-    Option.when(changed(p) && !locked(p)) {
-      val data = ujson.Obj("base" -> codec.encode(get(p.configured)), "value" -> encoded(p))
-      if (output.exists(_.nonEmpty)) data("inherited") = inherited(p.configured)
-      data
-    }
+    Option.when(changed(p) && !locked(p))(snapshot(p))
   private[config] def restoreEntry(p: Preferences, data: Value): Preferences =
     Try {
       val base = data("base")

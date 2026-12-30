@@ -222,7 +222,8 @@ final case class Model(
     indicator: Option[Indicator] = None,
     notificationServer: Boolean = false,
     playhead: Long = 0,
-    saveError: Option[String] = None,
+    saves: SaveState = SaveState(),
+    reloadError: Option[String] = None,
     baseConfig: Option[Settings] = None,
     declared: Set[String] = Set.empty,
     connected: Vector[String] = Vector.empty,
@@ -319,6 +320,10 @@ final case class Model(
       }
     }
   }
+
+  private[waike] def reloaded(loaded: Preferences): Model =
+    committed(saves.reload(preferences, loaded), notificationServer)
+      .copy(saves = SaveState(Some(loaded)), reloadError = None)
 
   private[waike] def committed(prefs: Preferences, server: Boolean): Model = {
     val options = prefs.settings.services

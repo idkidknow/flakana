@@ -31,11 +31,10 @@ object Main extends IOApp {
           next <- Session.open(live, path, bus, worker, power).use { session =>
             Wayland.open(session, worker).use(_.run).map { _ =>
               val state = session.model
-              val prefs = session.reloaded.getOrElse(state.preferences)
-              val updated = state.committed(prefs, live.notificationServer)
+              val loaded = session.reloaded.getOrElse(state.preferences)
+              val updated = state.reloaded(loaded)
               updated.copy(
                 connected = Vector.empty,
-                saveError = None,
                 toasts = waike.shell.ToastQueue(),
                 indicator = None,
                 info = SystemInfo(track = updated.info.track),
