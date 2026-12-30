@@ -157,7 +157,8 @@ private[preferences] final class Form(
         p.accent,
         p.accent.opacity(.09f),
       )
-      if (!failed) reset
+      if (editor.blocksRestore(field)) reset.enabled(false)
+      else if (!failed) reset
       else
         reset
           .tip(title, words("Local settings not saved", "本地设置保存失败"))
@@ -372,6 +373,9 @@ private[preferences] final class Form(
     if (n.isEmpty) words("Defaults", "默认值")
     else if (state.connected.contains(n)) n
     else words(s"$n · Offline", s"$n · 离线")
+
+  def reviewName(scope: String): String =
+    if (scope.isEmpty) words("Global & defaults", "全局与默认值") else displayName(scope)
 
   def displays(labelText: String, wallpaper: Boolean = false): View[Edit] = {
     def name(n: String) = displayName(n)

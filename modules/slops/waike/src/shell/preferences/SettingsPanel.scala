@@ -29,7 +29,7 @@ private[waike] object SettingsPanel {
     case Key.Undo | Key.Redo if editor.paletteDraft.nonEmpty => None
     case Key.Escape => Some(if (editor.canCancel) Back else Close)
     case Key.AltLeft => Some(Back)
-    case Key.Copy if !editing && editor.isPage(Page.Review) && editor.overrides.nonEmpty =>
+    case Key.Copy if !editing && editor.reviewing && editor.reviewed.nonEmpty =>
       Some(Copy(CopyTarget.Overrides))
     case Key.Undo => Some(Undo)
     case Key.Redo => Some(Redo)
@@ -68,7 +68,7 @@ private[waike] object SettingsPanel {
       def restore(to: Editor): ViewPosition = {
         if (reviewIndex < 0) position
         else {
-          val rows = to.overrides.map(SystemPages.reviewId)
+          val rows = SystemPages.reviewTargets(to)
           val row =
             position.focus.filter(rows.contains).orElse(rows.lift(reviewIndex.min(rows.size - 1)))
           position.copy(focus = row)
@@ -89,8 +89,8 @@ private[waike] object SettingsPanel {
           if (to.trail.lastOption.exists(_.visit eq from.visit)) {
             val position = sheet.position("settings-page")
             val index =
-              if (from.isPage(Page.Review))
-                from.overrides.indexWhere(f => position.focus.contains(SystemPages.reviewId(f)))
+              if (from.reviewing)
+                SystemPages.reviewTargets(from).indexWhere(position.focus.contains)
               else -1
             saved = saved.updated(from.visit, Saved(position, index))
           }
@@ -244,9 +244,10 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
   private val gapY = if (height < 520) 8f else 14f
   private val titleHeight = if (contentWidth < 437 || height < 480) 37f else 49f
   private val wrapActions =
-    (editor.pane == Pane.Details || editor.pane
-      .isInstanceOf[Pane.Customize]) && contentWidth < (if (editor.page == Page.Review) 349
-                                                        else 302)
+    if (editor.reviewing) contentWidth < (if (editor.reviewScope.nonEmpty) 405 else 349)
+    else
+      (editor.pane == Pane.Details || editor.pane
+        .isInstanceOf[Pane.Customize]) && contentWidth < 302
   private val headerHeight = titleHeight + (if (wrapActions) 39 else 0)
   private val errorHeight = if (state.saveError.isDefined) 34 + gapY else 0f
   private val form = new Form(
@@ -368,8 +369,11 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
   ).height(titleButton).surface(p.surface, 12)
 
   private def actions: Vector[View[Edit]] = {
-    val exportChanges = Option.when(review && editor.overrides.nonEmpty) {
-      val caption = if (form.width >= 536) words("Copy TOML", "复制 TOML") else ""
+    val exportChanges = Option.when(review && editor.reviewed.nonEmpty) {
+      val caption =
+        if (form.width >= (if (editor.reviewScope.isDefined) 640 else 536))
+          words("Copy TOML", "复制 TOML")
+        else ""
       copyControl(
         "copy-toml",
         CopyTarget.Overrides,
@@ -378,9 +382,14 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       )
     }
     val changed =
-      if (review) editor.overrides.nonEmpty
+      if (review) editor.reviewed.nonEmpty
       else editor.resetFields.exists(_.changed(prefs))
-    val name = if (review) words("Reset all", "全部还原") else words("Reset page", "还原本页")
+    val name = editor.reviewScope match {
+      case Some("") => words("Reset group", "还原此组")
+      case Some(_) => words("Reset display", "还原此屏")
+      case None if review => words("Reset all", "全部还原")
+      case _ => words("Reset page", "还原本页")
+    }
     val reset =
       if (review && !narrow) action("reset-page", name, ResetAll).height(34)
       else
@@ -393,12 +402,15 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
           p.muted,
           p.surface,
         )
-    Vector(history) ++ Option.when(wrapActions)(space) ++ exportChanges :+ reset.enabled(changed)
+    Vector(history) ++ Option.when(wrapActions)(space) ++ exportChanges :+ reset.enabled(
+      changed && !editor.blocksPageReset
+    )
   }
 
   private def heading: View[Edit] = {
     val name = editor.pane match {
       case Pane.Profiles => words("Display profiles", "屏幕配置")
+      case Pane.Changes(scope) => reviewName(scope)
       case Pane.Locks(_) => words("Setting locks", "设置锁定")
       case Pane.Input(t, _) => new ProfilePage(form).caption(t)
       case Pane.Command(d) =>
@@ -437,6 +449,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
       ).flatten
     val size = if (compactTitle) 16 else if (narrow) 19 else 22
     val pageName = label(name, Font(size.toFloat, 680), p.text)
+      .tip(if (editor.reviewScope.isDefined) name else "")
     val title =
       if (!prefs.settings.gui.remember && !narrow && !review)
         row(10)(pageName, label(words("Session only", "仅本次会话"), small, p.muted).grow()).grow()
@@ -444,7 +457,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
     val close =
       symbol("settings-close", Icons.close, Close, words.close, titleButton, p.text, p.surface)
     val controls = editor.pane match {
-      case Pane.Details | Pane.Customize(_) => actions
+      case Pane.Details | Pane.Customize(_) | Pane.Changes(_) => actions
       case _ => Vector.empty
     }
     val inline = if (wrapActions) Vector.empty else controls

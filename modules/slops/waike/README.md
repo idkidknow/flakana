@@ -148,7 +148,8 @@ Editing a display value makes it independent. Even if you set it back to the sam
 
 Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/waike/`). Each absolute config path has a separate `preferences-<id>.json`. Switching the target of a Home Manager symlink preserves this identity. On reload, a changed TOML value supersedes the local edit for that field. Other edits survive.
 
-- **Local changes** shows overrides and lets you reset them. **Ctrl+C** copies a TOML fragment to merge by section. **General → Full configuration** copies a standalone file. Both exports and the state file can contain command arguments. Keep secrets out of commands.
+- **Local changes** groups global settings and defaults together, then lists each display with overrides, including offline displays. When multiple groups appear, click a heading to open that group. **Ctrl+C** copies the TOML changes in the current view. Reset applies to the same scope and can be undone with one **Ctrl+Z**. If restoring a lock would discard display overrides, review the listed displays first.
+- Merge copied changes by section. **General → Full configuration** copies a standalone file. Both exports and the state file can contain command arguments. Keep secrets out of commands.
 - Turn off `gui.remember` for session-only edits. Turning it off in the UI saves the current snapshot first. Turn it back on to persist the current settings.
 - Lock fields or groups with `gui.fixed = ["theme", "services.network"]`. Use `gui.outputs.eDP-1 = ["bar.side"]` to restrict local overrides on one connector. Inherited values still follow their defaults.
 

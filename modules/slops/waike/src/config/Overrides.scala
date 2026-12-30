@@ -96,6 +96,10 @@ private[waike] object Overrides {
         Fields.global ++ Fields.defaults.all ++
           p.allOutputs.toVector.sorted.flatMap(n => Fields.output(n).all.filterNot(_.inherited(p)))
       else p.differences(p.configured)
+    render(p, fields)
+  }
+
+  def render(p: Preferences, fields: Vector[Field[?]]): String = {
     def section(f: Field[?]): String =
       f.output.filter(_.nonEmpty).fold("")(n => "outputs." + quote(n) + ".") + f.key.takeWhile(
         _ != '.'

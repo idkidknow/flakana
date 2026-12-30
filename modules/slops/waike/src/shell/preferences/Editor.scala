@@ -52,6 +52,7 @@ object Page {
 enum Pane {
   case Details, Outline, Search, Wallpapers, Folders, Colors, Scenes, Effects
   case Profiles
+  case Changes(scope: String)
   case Locks(display: Option[String])
   case Input(target: InputTarget, text: String)
   case Command(draft: CommandDraft)
@@ -92,6 +93,7 @@ enum Edit {
   case Restore(field: Field[?])
   case PageReset, ResetAll, Undo, Redo
   case Section(page: Page)
+  case ReviewScope(scope: String)
   case Navigate(page: Page, reveal: Option[String] = None, display: Option[String] = None)
   case Screen(name: String)
   case Profiles, Submit
@@ -180,6 +182,38 @@ final case class Editor(
 
   lazy val overrides = values.differences(values.configured)
   lazy val changedPages: Set[Page] = overrides.iterator.map(Page.containing).toSet
+  def reviewScope: Option[String] = pane match {
+    case Pane.Changes(scope) => Some(scope)
+    case _ => None
+  }
+  def reviewing: Boolean = page == Page.Review && (pane == Pane.Details || reviewScope.nonEmpty)
+  // Global fields and display defaults share the top-level TOML tables.
+  private def scopeOf(field: Field[?]): String = field.output.getOrElse("")
+  lazy val reviewed: Vector[Field[?]] =
+    reviewScope.fold(overrides)(scope => overrides.filter(f => scopeOf(f) == scope))
+  lazy val reviewGroups = reviewed.groupBy(scopeOf).toVector.sortBy(_._1)
+
+  // Restoring a lock also resets the overrides it covers. Check each rule separately so
+  // an unrelated lock can still be restored without dropping another display's changes.
+  private lazy val conflicts = Vector(Fields.fixed, Fields.fixedOutputs).flatMap { rule =>
+    if (!rule.changed(values)) None
+    else {
+      val next = rule.reset(values)
+      val affected = overrides.collect {
+        case field if scopeOf(field).nonEmpty && field.locked(next) && !field.locked(values) =>
+          scopeOf(field)
+      }
+      Option.when(affected.nonEmpty)(rule.key -> affected)
+    }
+  }.toMap
+  def blocksRestore(field: Field[?]): Boolean =
+    (field == Fields.fixed || field == Fields.fixedOutputs) && conflicts.contains(field.key)
+  lazy val affectedDisplays: Vector[String] =
+    if (reviewScope.exists(_.nonEmpty)) Vector.empty
+    else conflicts.valuesIterator.flatten.toVector.distinct.sorted
+  def blocksPageReset: Boolean =
+    (isPage(Page.General) || reviewScope.contains("")) && affectedDisplays.nonEmpty
+
   def temporary(field: Field[?]): Boolean =
     !values.settings.gui.remember && field != Fields.remember
   private[shell] def previewPair(current: Background): Vector[Background] =
@@ -442,8 +476,12 @@ final case class Editor(
         )
           updated.copy(selectedRule = None, draftRule = None, reveal = None)
         else updated
+      case Restore(field) if blocksRestore(field) || reviewScope.exists(_ != scopeOf(field)) => this
       case Restore(field) => commit(field.reset(values))
+      case PageReset if blocksPageReset => this
       case PageReset => commit(values.restore(resetFields))
+      case ResetAll if reviewScope.nonEmpty =>
+        if (blocksPageReset) this else commit(values.restore(reviewed))
       case ResetAll => remember(values.configured, None, now)
       case CopyToOthers if page == Page.Bar || page == Page.Modules =>
         remember(copied(connected), None, now)
@@ -499,6 +537,9 @@ final case class Editor(
         val next = fields.wallpaperPlaying.set(values, !b.wallpaperPlaying)
         remember(if (b.wallpaperPlaying) fields.wallpaper.set(next, current) else next, None, now)
       case Section(to) => go(Location(new Visit, to, Pane.Details, output), Vector.empty, None)
+      case ReviewScope(scope)
+          if isPage(Page.Review) && reviewGroups.size > 1 && reviewGroups.exists(_._1 == scope) =>
+        enter(Pane.Changes(scope))
       case Navigate(to, focus, display) =>
         val module =
           if (to != Page.Modules) None

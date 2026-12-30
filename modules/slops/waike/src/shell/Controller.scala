@@ -157,8 +157,8 @@ private[waike] object Controller {
           Update(state.copy(indicator = Some(sample)))
         case Edit.Copy(target) =>
           val text = target match {
-            case CopyTarget.Overrides if editor.isPage(Page.Review) && editor.overrides.nonEmpty =>
-              Some(Overrides.toml(editor.values))
+            case CopyTarget.Overrides if editor.reviewing && editor.reviewed.nonEmpty =>
+              Some(Overrides.render(editor.values, editor.reviewed))
             case CopyTarget.Full if editor.isPage(Page.General) =>
               Some(Overrides.toml(editor.values, full = true))
             case CopyTarget.ConfigPath if editor.isPage(Page.General) => state.configPath

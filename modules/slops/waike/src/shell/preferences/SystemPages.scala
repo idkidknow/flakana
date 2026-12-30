@@ -9,6 +9,12 @@ import waike.shell.preferences.Edit.*
 
 private[preferences] object SystemPages {
   def reviewId(field: Field[?]): String = "review-" + field.key + "/" + field.output.getOrElse("")
+  def scopeId(scope: String): String = "review-scope-" + scope
+  def reviewTargets(editor: Editor): Vector[String] = editor.reviewGroups.flatMap {
+    (scope, fields) =>
+      val rows = fields.map(reviewId)
+      if (editor.reviewGroups.size > 1) scopeId(scope) +: rows else rows
+  }
 }
 
 private[preferences] final class SystemPages(form: Form) {
@@ -169,6 +175,18 @@ private[preferences] final class SystemPages(form: Form) {
     )
   }
 
+  private def lockWarning: Option[View[Edit]] = Option.when(editor.affectedDisplays.nonEmpty) {
+    val names = editor.affectedDisplays.mkString(", ")
+    val hint = words(
+      s"Restoring locks would discard changes on $names. Review those changes first.",
+      s"还原锁定规则会丢弃 $names 上的更改。请先在本地更改中处理这些屏幕。",
+    )
+    row(9)(
+      icon(Icons.info, 17, p.warm),
+      paragraph(hint, small, p.warm, if (tiny) 4 else 2).grow(),
+    ).pad(12, 8).surface(p.warm.opacity(.08f), 12).keyed("review-conflict").tip(hint)
+  }
+
   def general: View[Edit] = {
     val config = state.configPath.getOrElse("$XDG_CONFIG_HOME/waike/config.toml")
     val local = state.statePath.getOrElse("$XDG_STATE_HOME/waike/preferences-….json")
@@ -220,23 +238,25 @@ private[preferences] final class SystemPages(form: Form) {
             ).pad(inset, 0).height(56),
           ),
         ),
-        group(
-          toggle(Fields.remember, words("Off keeps later edits temporary", "关闭后，后续修改仅本次有效")),
-          setting(
-            Fields.fixed,
-            symbol("edit-gui.fixed", Icons.right, Locks(None), title(Fields.fixed), 32, p.accent),
-          ),
-          setting(
-            Fields.fixedOutputs,
-            symbol(
-              "edit-gui.outputs",
-              Icons.right,
-              Locks(Some(output).filter(_.nonEmpty).orElse(screens.headOption)),
-              title(Fields.fixedOutputs),
-              32,
-              p.accent,
+        column(8)(
+          (lockWarning.toVector :+ group(
+            toggle(Fields.remember, words("Off keeps later edits temporary", "关闭后，后续修改仅本次有效")),
+            setting(
+              Fields.fixed,
+              symbol("edit-gui.fixed", Icons.right, Locks(None), title(Fields.fixed), 32, p.accent),
             ),
-          ),
+            setting(
+              Fields.fixedOutputs,
+              symbol(
+                "edit-gui.outputs",
+                Icons.right,
+                Locks(Some(output).filter(_.nonEmpty).orElse(screens.headOption)),
+                title(Fields.fixedOutputs),
+                32,
+                p.accent,
+              ),
+            ),
+          ))*
         ),
       )
     )
@@ -277,14 +297,14 @@ private[preferences] final class SystemPages(form: Form) {
   private def record(field: Field[?]): View[Edit] = {
     val meta = Catalog.title(field)
     val name = meta(words)
-    val screen = field.output.fold("")(n => "   ·   " + displayName(n))
     val id = SystemPages.reviewId(field)
     val page = Page.containing(field)
     val jump = Navigate(page, Some(field.key), field.output)
     val action = mark(field)
-    val details = difference(field, prefs.configured)
+    val status = if (editor.temporary(field)) words("Session only · ", "仅本次会话 · ") else ""
+    val details = status + difference(field, prefs.configured)
     val text = column(4)(
-      label(name + screen, body, p.text),
+      label(name, body, p.text),
       label(details, small, p.muted),
     ).wrapHeight.grow()
     row(10)(
@@ -298,24 +318,35 @@ private[preferences] final class SystemPages(form: Form) {
     ).pad(10, 0).height(63).keyed("item-" + id)
   }
 
+  private def scopeHeader(scope: String, count: Int): View[Edit] = {
+    val open = editor.reviewGroups.size > 1
+    val name = reviewName(scope)
+    val header = row(9)(
+      icon(if (scope.isEmpty) Icons.globe else Icons.monitor, 17, p.accent),
+      label(name, strong, p.text).grow(),
+      label(count.toString, small, p.muted, Align.Center)
+        .pad(7, 0)
+        .height(21)
+        .surface(p.surface, 8),
+      if (open) icon(Icons.right, 15, p.muted) else box(0, 0),
+    ).pad(9, 0)
+    val title =
+      if (open) widgets.button(SystemPages.scopeId(scope), ReviewScope(scope))(header)
+      else header
+    title.height(36).tip(name)
+  }
+
   def review: View[Edit] = {
-    val (temporary, saved) =
-      editor.overrides.partition(f => editor.temporary(f) || state.saveError.nonEmpty)
-    def records(fields: Vector[Field[?]], caption: String) =
-      column(7)(
-        label(caption + "   ·   " + fields.size, body, p.muted),
-        group(fields.map(record)*),
-      )
-    if (editor.overrides.isEmpty) empty(Icons.check, words("No changes", "暂无更改"))
-    else if (temporary.isEmpty) scroll(group(saved.map(record)*))
-    else if (saved.isEmpty) scroll(records(temporary, words("Session only", "仅本次会话")))
-    else
-      scroll(
-        column(gap)(
-          records(saved, words("Local settings", "本地设置")),
-          records(temporary, words("Session only", "仅本次会话")),
-        )
-      )
+    if (editor.reviewed.isEmpty) empty(Icons.check, words("No changes", "暂无更改"))
+    else {
+      val sections = editor.reviewGroups.map { (scope, fields) =>
+        val header = Option.when(editor.reviewScope.isEmpty)(scopeHeader(scope, fields.size))
+        val warning = if (scope.isEmpty) lockWarning else None
+        val rows = group(fields.map(record)*)
+        column(5)((header.toVector ++ warning :+ rows)*).keyed("changes-" + scope)
+      }
+      scroll(column(gap)(sections*))
+    }
   }
 
   def search: View[Edit] = {

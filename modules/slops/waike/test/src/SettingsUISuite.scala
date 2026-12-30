@@ -1041,6 +1041,124 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
+  test("review groups defaults with global edits and keeps disabled or offline outputs distinct") {
+    val h = new Harness()
+    val offline = "HDMI-A-3"
+    h.edit(Edit.Change(Fields.opacity, 83))
+    h.edit(Edit.Change(Fields.defaults.width, 64))
+    h.click("page-review")
+    assertEquals(h.editor.reviewGroups.map(_._1), Vector(""))
+    assert(h.sheet.bounds("review-scope-").isEmpty)
+    assertEquals(h.state.bar(left).width, 64)
+    assert(h.sheet.bounds("review-bar.width/" + left).isEmpty)
+    h.edit(Edit.Inherit(Fields.output(offline).width, follow = false))
+    h.edit(Edit.Change(Fields.output(offline).enabled, false))
+    assertEquals(h.editor.reviewGroups.map((n, fs) => n -> fs.size), Vector("" -> 2, offline -> 2))
+    val header = h.bounds("review-scope-" + offline)
+    h.sheet.move(Point(header.cx, header.cy))
+    assert(h.sheet.tooltip.exists(_._1.title.contains("Offline")))
+    h.click("review-scope-")
+    h.key(Key.Copy)
+    val text = h.effects.collectFirst { case Effect.CopyText(_, value) => value }.get
+    assert(!text.contains(offline))
+    assertEquals(Settings.parse(text).bar.width, 64)
+    assertEquals(Settings.parse(text).theme.opacity, .83f)
+    h.click("reset-page")
+    assert(h.editor.reviewed.isEmpty)
+    assertEquals(h.state.bar(left).width, base.bar.width)
+    assertEquals(h.state.bar(offline).width, 64)
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.Review))
+    assert(h.sheet.bounds("review-scope-" + offline).isEmpty)
+    assert(h.sheet.focused.exists(_.endsWith("/" + offline)))
+    h.key(Key.Undo)
+    assertEquals(h.editor.overrides.size, 4)
+  }
+
+  test("a display review restores its row, copies only that display and resets in one step") {
+    import waike.shell.preferences.CopyTarget
+    for (size <- Vector(Size(340, 460), full)) {
+      val h = new Harness(size)
+      h.edit(Edit.Change(Fields.output(left).width, 62))
+      h.edit(Edit.Change(Fields.output(right).width, 68))
+      h.edit(Edit.Change(Fields.output(right).margin, 13))
+      h.edit(Edit.Section(Page.Review))
+      val header = "review-scope-" + right
+      val row = "review-bar.width/" + right
+      h.sheet.reveal(header)
+      val before = h.bounds(header)
+      h.click(header)
+      assertEquals(h.editor.reviewScope, Some(right))
+      assertEquals(h.editor.output, left)
+      assert(h.sheet.bounds("review-bar.width/" + left).isEmpty)
+      assert(h.bounds("copy-toml").right <= h.bounds("reset-page").x)
+      h.click(row)
+      assertEquals(h.editor.output, right)
+      h.key(Key.AltLeft)
+      assertEquals(h.editor.reviewScope, Some(right))
+      assertEquals(h.sheet.focused, Some(row))
+      h.click("copy-toml")
+      val copy = h.effects
+      val text = copy.collectFirst { case Effect.CopyText(CopyTarget.Overrides, value) =>
+        value
+      }.get
+      val parsed = Settings.parse(text)
+      assertEquals(parsed.outputs.keySet, Set(right))
+      assertEquals(parsed.display(right).width, 68)
+      assertEquals(parsed.display(right).margin, 13)
+      h.key(Key.Copy)
+      assertEquals(h.effects, copy)
+      val previous = h.editor.values
+      h.click("reset-page")
+      assertEquals(h.state.bar(right), base.display(right))
+      assertEquals(h.state.bar(left).width, 62)
+      assertEquals(h.editor.reviewScope, Some(right))
+      assert(h.editor.reviewed.isEmpty)
+      assert(h.sheet.bounds("copy-toml").isEmpty)
+      h.key(Key.Copy)
+      assert(h.effects.isEmpty)
+      h.edit(Edit.ResetAll)
+      assertEquals(h.state.bar(left).width, 62)
+      h.key(Key.Undo)
+      assertEquals(h.editor.values, previous)
+      h.click("back")
+      assertEquals(h.sheet.focused, Some(header))
+      assertEquals(h.bounds(header), before)
+    }
+  }
+
+  test("a lock restore cannot discard another display's changes, even from the overview") {
+    val gui = GuiSettings(fixed = Set("bar.width"), outputs = Map(right -> Set("bar.margin")))
+    val h = new Harness(cfg = base.copy(gui = gui))
+    h.edit(Edit.Change(Fields.fixed, Set.empty[String]))
+    h.edit(Edit.Change(Fields.fixedOutputs, Map.empty[String, Set[String]]))
+    h.edit(Edit.Change(Fields.output(left).width, 66))
+    h.click("page-review")
+    assertEquals(h.editor.affectedDisplays, Vector(left))
+    assert(h.sheet.bounds("review-conflict").nonEmpty)
+    assert(h.editor.blocksRestore(Fields.fixed))
+    assert(!h.editor.blocksRestore(Fields.fixedOutputs))
+    h.click("reset-gui.fixed")
+    assertEquals(h.state.bar(left).width, 66)
+    h.edit(Edit.Change(Fields.output(right).margin, 13))
+    val changed = h.editor.values
+    h.click("review-scope-")
+    assertEquals(h.editor.affectedDisplays, Vector(left, right))
+    h.click("reset-page")
+    h.edit(Edit.Restore(Fields.fixedOutputs))
+    h.edit(Edit.ResetAll)
+    assertEquals(h.editor.values, changed)
+    h.key(Key.AltLeft)
+    h.click("reset-page")
+    assert(h.editor.overrides.isEmpty)
+    assertEquals(h.state.settings.gui, gui)
+    h.key(Key.Undo)
+    assertEquals(h.editor.values, changed)
+    h.click("page-general")
+    h.click("reset-page")
+    assertEquals(h.editor.values, changed)
+  }
+
   test("copying a path gives temporary feedback and never offers a session-only state path") {
     import waike.shell.preferences.{CopyFeedback, CopyTarget}
     val h = new Harness(cfg = base.copy(gui = GuiSettings(remember = false)))

@@ -174,6 +174,27 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
       assert(changes("outputs").obj.keySet == Set(secondary))
       val bar = changes("outputs")(secondary)("bar")
       assert(bar("modules")("center") == Arr("clock", "launcher") && bar("width").num == 49)
+      click(420, 372) // Open the HEADLESS-2 group.
+      snap("review-display")
+      ctrl("c")
+      eventually("copy just the secondary display") {
+        val text = clipboard()
+        text.contains("[outputs.") && !text.contains("[theme]") &&
+        toml(text) == Obj("outputs" -> changes("outputs"))
+      }
+      click(771, 132)
+      eventually("reset only the secondary display") {
+        outputs == Obj() && value(local, "theme.opacity").contains(ujson.Num(96))
+      }
+      ctrl("z")
+      eventually("undo both display changes together") {
+        outputs.obj
+          .get(secondary)
+          .exists(o =>
+            value(o, "bar.width").contains(ujson.Num(49)) && o.obj.contains("bar.modules")
+          )
+      }
+      back()
       eventually("favorites saved before close")(
         value(local, "launcher.favorites").contains(favorites)
       )
