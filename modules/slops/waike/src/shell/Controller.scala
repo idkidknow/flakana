@@ -475,17 +475,15 @@ private[waike] object Controller {
 
   def tick(state: Model, output: Option[String], now: Long): Update = {
     val held = state.heldNotice
-    val expired =
-      state.inbox.entries.filter(e => e.active && e.expires <= now && !held.contains(e.notice.id))
-    val inbox =
-      if (expired.isEmpty) state.inbox
-      else state.inbox.expire(expired.map(_.notice.id).toSet, state.settings.services.historyLimit)
+    val expired = state.inbox.entries.collect {
+      case e if e.active && e.expires <= now && !held.contains(e.notice.id) => e.notice.id
+    }
     val timer = state.timer.tick(now)
     val current = state.toasts
     val live =
       if (expired.isEmpty) current
       else {
-        val ids = expired.map(_.notice.id).toSet
+        val ids = expired.toSet
         current.filter(t => !ids(t.id))
       }
     val remaining =
@@ -503,30 +501,22 @@ private[waike] object Controller {
       )
     }
     else remaining
-    val toasts = Notifications.fill(state, queued, now)
-    val presented = inbox.presented(toasts, now)
+    val delivered = Notifications.present(state, queued, now, expired)
     val playhead = state.player.fold(0L)(_.elapsed(now))
     val indicator = state.indicator.filter(_.until > now)
     val next =
-      if (
-        (presented eq state.inbox) && timer == state.timer && toasts == state.toasts &&
-        playhead == state.playhead && indicator == state.indicator
-      ) state
+      if (timer == state.timer && playhead == state.playhead && indicator == state.indicator)
+        delivered.model
       else
-        state.copy(
+        delivered.model.copy(
           timer = timer,
-          toasts = toasts,
-          inbox = presented,
           playhead = playhead,
           indicator = indicator,
         )
     val refreshed = next.editor.filter(_.feedback.exists(_.until <= now)).fold(next) { e =>
       next.withEditor(e.copy(feedback = None))
     }
-    Update(
-      refreshed.rotate(now),
-      expired.map(e => Send(BusAction.Close(e.notice.id, CloseReason.Expired))).toList,
-    )
+    delivered.copy(model = refreshed.rotate(now))
   }
 
   def deadline(state: Model): Long = {

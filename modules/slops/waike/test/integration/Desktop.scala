@@ -245,9 +245,11 @@ duration_ms = 400"""
       assert(shared)
       closePanel()
       toggle("home")
-      eventually("overview shows shaded photo") {
+      eventually("home clock shades the entire photo") {
         val view = frame()
-        view.near(443, 248, color, 32) && !view.near(110, 248, color, 48)
+        // The clock overlays the image with 56% of #0c1424, including the right edge.
+        val shaded = 0x642b54
+        view.near(443, 248, shaded) && view.near(110, 204, shaded)
       }
       closePanel()
       showSettings()

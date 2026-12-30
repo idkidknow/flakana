@@ -11,7 +11,12 @@ final case class Entry(
     unread: Boolean,
     archive: Boolean = true,
     deferredFor: Long = 0L,
-)
+    receivedAt: Long = 0L,
+) {
+  def ordinary: Boolean =
+    active && notice.timeout < 0 && !notice.transient && !notice.resident && !notice.critical
+  def toastOnly: Boolean = ordinary && notice.actions.isEmpty
+}
 
 final case class Inbox(entries: Vector[Entry] = Vector.empty, quiet: Boolean = false) {
   lazy val groups: Vector[(String, Vector[Entry])] = {
@@ -98,6 +103,7 @@ final case class ToastQueue(
   def menu(id: Option[Int]): ToastQueue =
     copy(visible = visible.map(t => t.copy(menu = id.contains(t.id))))
   def remove(id: Int): ToastQueue = filter(_.id != id)
+  def contains(id: Int): Boolean = visible.exists(_.id == id) || waiting.exists(_.id == id)
   def held: Option[Int] = visible.find(_.pausedAt.isDefined).flatMap(_.notice)
   def on(name: String): Vector[Toast] = visible.filter(_.output == name)
 
@@ -150,7 +156,7 @@ final case class ToastQueue(
         } else shown = shown :+ next
       } else pending += t
     }
-    // Bursts should not replay minutes of stale popups. The inbox still holds all active IDs.
+    // Bursts should not replay minutes of stale popups.
     val trimmed = pending.result().foldLeft(Vector.empty[Toast]) { (queue, t) =>
       if (queue.count(_.output == t.output) < 12) queue :+ t
       else {
@@ -164,6 +170,36 @@ final case class ToastQueue(
 }
 
 private[shell] object Notifications {
+  val perSourceLimit = 64
+  val activeLimit = 256
+
+  // One post can exceed either limit by one. A replacement refreshes its age without
+  // moving the card in the list, so list order alone cannot identify the oldest entry.
+  private def overflow(state: Model, incoming: Entry, queue: ToastQueue): Option[Int] = {
+    val entries = state.inbox.entries
+    if (!incoming.ordinary || entries.size <= perSourceLimit) return None
+    val active =
+      entries.filter(e => e.ordinary && (e.notice.actions.nonEmpty || queue.contains(e.notice.id)))
+    if (active.size <= perSourceLimit) return None
+    val source = incoming.notice.groupId
+    val local = active.filter(_.notice.groupId == source)
+    val candidates =
+      if (local.size > perSourceLimit) local
+      else if (active.size > activeLimit) active
+      else return None
+    val reading = state.popup.filter(_.panel == Panel.Notifications)
+    def protectedId(id: Int): Boolean =
+      id == incoming.notice.id ||
+        reading.exists(p => p.expanded.contains(id) || p.noticeMenu.contains(id)) ||
+        state.toasts.visible.exists(t =>
+          t.id == id && (t.pausedAt.isDefined || t.menu || t.expanded)
+        )
+    candidates.reverseIterator
+      .filterNot(e => protectedId(e.notice.id))
+      .minByOption(e => (e.unread, e.receivedAt))
+      .map(_.notice.id)
+  }
+
   def fill(state: Model, queue: ToastQueue, now: Long): ToastQueue =
     queue.fill(
       name =>
@@ -177,6 +213,36 @@ private[shell] object Notifications {
     options.notificationRules
       .find(_.matches(n.app, n.desktopEntry, n.category, n.urgency))
       .getOrElse(NotificationRule("*"))
+
+  /** A plain informational notice needs a live ID only while its banner can still be updated. This
+   *  also covers silent delivery and cards dropped from a full queue.
+   */
+  def present(
+      state: Model,
+      queued: ToastQueue,
+      now: Long,
+      expired: Vector[Int] = Vector.empty,
+      incoming: Option[Entry] = None,
+  ): Update = {
+    val shown = fill(state, queued, now)
+    val victim = incoming.flatMap(overflow(state, _, shown))
+    // Refill from the original queue. Evicting a visible card can free a slot for the
+    // oldest waiting card that would otherwise be dropped by the popup queue limit.
+    val queue =
+      victim.filter(queued.contains).fold(shown)(id => fill(state, queued.remove(id), now))
+    val finished = state.inbox.entries.collect {
+      case e if e.toastOnly && !queue.contains(e.notice.id) => e.notice.id
+    }
+    val ids = (expired ++ finished ++ victim).distinct
+    val inbox =
+      if (ids.isEmpty) state.inbox
+      else state.inbox.expire(ids.toSet, state.settings.services.historyLimit)
+    val presented = inbox.presented(queue, now)
+    val next =
+      if ((presented eq state.inbox) && (queue eq state.toasts)) state
+      else state.copy(inbox = presented, toasts = queue)
+    Update(next, ids.map(id => Effect.Send(BusAction.Close(id, CloseReason.Expired))).toList)
+  }
 
   def post(state: Model, output: Option[String], n: Notice, now: Long): Update = {
     val options = state.settings.services
@@ -206,16 +272,15 @@ private[shell] object Notifications {
     )
     val popup = output.filter(_ => options.toastEnabled && alert)
     val defer = popup.isDefined && expires != Long.MaxValue
-    val inbox = state.inbox.post(
-      Entry(
-        n,
-        state.clock.clock,
-        if (defer) Long.MaxValue else expires,
-        active = true,
-        unread = !seen,
-        archive = policy.archive,
-        deferredFor = if (defer) expires - now else 0L,
-      )
+    val entry = Entry(
+      n,
+      state.clock.clock,
+      if (defer) Long.MaxValue else expires,
+      active = true,
+      unread = !seen,
+      archive = policy.archive,
+      deferredFor = if (defer) expires - now else 0L,
+      receivedAt = now,
     )
     val next = popup match {
       case None => state.toasts.remove(n.id)
@@ -235,15 +300,11 @@ private[shell] object Notifications {
           )
         )
     }
-    val posted = state.copy(inbox = inbox)
-    val queue = fill(posted, next, now)
-    Update(
-      posted.copy(
-        toasts = queue,
-        inbox = inbox.presented(queue, now),
-        lastSound = sound.map(_ => now).orElse(state.lastSound),
-      ),
-      sound.map(Effect.PlaySound.apply).toList,
+    val posted = state.copy(
+      inbox = state.inbox.post(entry),
+      lastSound = sound.map(_ => now).orElse(state.lastSound),
     )
+    val result = present(posted, next, now, incoming = Some(entry))
+    result.copy(effects = result.effects ++ sound.map(Effect.PlaySound.apply))
   }
 }

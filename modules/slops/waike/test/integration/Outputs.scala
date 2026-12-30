@@ -306,7 +306,9 @@ workspace "Code"
       call(nested, bin, "--close")
       eventually("released layer")(released)
       assert(layers("waike-wallpaper") == "None")
-      new Notifications(session).stack()
+      new Notifications(session).stack(open("notifications"))
+      call(nested, bin, "--close")
+      eventually("released notification panel")(released)
       VirtualInput.keyboard(session) { tap =>
         open("settings")
         eventually("settings sheet on niri")(frame().near(106, 137, accent))

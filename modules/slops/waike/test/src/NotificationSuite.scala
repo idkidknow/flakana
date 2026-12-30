@@ -11,10 +11,169 @@ class NotificationSuite extends FunSuite {
   private def start(services: Services = Services()) =
     Preview.sample(Settings(services = services), output, None).copy(inbox = Inbox())
   private def note(id: Int) = Notice(id, "Chat", s"From $id", "Hi", Vector("reply" -> "Reply"))
+  private def info(id: Int) = note(id).copy(actions = Vector.empty, sound = None)
   private def post(state: Model, n: Notice, time: Long = 0L, name: String = output): Model =
     Controller.receive(state, Some(name), BusEvent.Post(n), time).model
   private def tick(state: Model, time: Long) = Controller.tick(state, Some(output), time)
   private def close(id: Int, reason: CloseReason) = Effect.Send(BusAction.Close(id, reason))
+
+  test("informational notices keep their ID until the banner leaves, then remain unread") {
+    val first = post(start(), info(1))
+    val refreshed = post(first, info(1).copy(summary = "Updated"), 3 * sec)
+    val held = Controller.hoverToast(refreshed, Some(1), 5 * sec)
+    assertEquals(tick(held, 30 * sec).effects, Nil)
+    val released = Controller.hoverToast(held, None, 30 * sec)
+    assert(tick(released, 33 * sec).model.inbox.live(1).isDefined)
+    val done = tick(released, 34 * sec)
+    assertEquals(done.effects, List(close(1, CloseReason.Expired)))
+    assertEquals(done.model.toasts, ToastQueue())
+    assertEquals(done.model.inbox.live(1), None)
+    assertEquals(done.model.inbox.entries.map(_.notice.summary), Vector("Updated"))
+    assertEquals(done.model.inbox.unread, 1)
+    assertEquals(tick(done.model, 60 * sec).effects, Nil)
+    val opened = Controller.update(done.model, output, Message.Show(Panel.Notifications), 60 * sec)
+    assertEquals(opened.model.inbox.unread, 0)
+    assertEquals(Controller.update(opened.model, output, Message.Clear, 61 * sec).effects, Nil)
+  }
+
+  test("silent information goes straight to history and respects archive and read policies") {
+    val base = start(
+      Services(
+        historyLimit = 1,
+        notificationRules = Vector(NotificationRule("Discard", Delivery.Quiet, archive = false)),
+      )
+    )
+    val quiet = base.copy(inbox = Inbox(quiet = true))
+    val one = Controller.receive(quiet, Some(output), BusEvent.Post(info(1)), 0)
+    assertEquals(one.effects, List(close(1, CloseReason.Expired)))
+    assertEquals(one.model.inbox.unread, 1)
+    val next = Controller.receive(one.model, None, BusEvent.Post(info(2)), sec)
+    assertEquals(next.model.inbox.entries.map(_.notice.id), Vector(2))
+    val discarded = post(next.model, info(3).copy(app = "Discard"))
+    assertEquals(discarded.inbox, next.model.inbox)
+    val open = Controller.update(base, output, Message.Show(Panel.Notifications), 0).model
+    val read = post(open, info(4))
+    assertEquals(read.inbox.unread, 0)
+    assert(!read.inbox.entries.head.active)
+    val default = note(5).copy(actions = Vector("default" -> "Open"))
+    val silent = post(start(Services(toastEnabled = false)), default)
+    val later = tick(silent, 86400 * sec)
+    assertEquals(later.effects, Nil)
+    assert(later.model.inbox.live(5).isDefined)
+  }
+
+  test("queued information expires only after presentation or removal from the queue") {
+    val base = start(Services(toastLimit = 1))
+    val queued = post(post(base, info(1)), info(2))
+    val promoted = tick(queued, 6 * sec)
+    assertEquals(promoted.effects, List(close(1, CloseReason.Expired)))
+    assertEquals(promoted.model.toasts.visible.map(_.id), Vector(2))
+    assertEquals(tick(promoted.model, 12 * sec).effects, List(close(2, CloseReason.Expired)))
+    val full = (3 to 13).foldLeft(queued)((s, id) => post(s, info(id)))
+    val burst = Controller.receive(full, Some(output), BusEvent.Post(info(14)), sec)
+    assertEquals(burst.effects, List(close(2, CloseReason.Expired)))
+    assertEquals(burst.model.inbox.unread, 14)
+    val quiet = Controller.update(burst.model, output, Message.DoNotDisturb, sec)
+    val hidden = tick(quiet.model, sec)
+    assertEquals((quiet.effects ++ hidden.effects).size, 13)
+    assertEquals(hidden.model.inbox.entries.count(_.active), 0)
+    assertEquals(hidden.model.inbox.unread, 14)
+  }
+
+  test("replacements can add or remove actions, explicit and special lifetimes are preserved") {
+    val staged = post(post(start(), info(1)), note(2))
+    val changed = post(post(staged, note(1), sec), info(2), sec)
+    val result = tick(changed, 7 * sec)
+    assertEquals(result.effects, List(close(2, CloseReason.Expired)))
+    assert(result.model.inbox.live(1).isDefined)
+    val muted = start(Services(toastEnabled = false))
+    val protectedIds = Vector(
+      info(1).copy(timeout = 0),
+      info(2).copy(resident = true),
+      info(3).copy(urgency = Urgency.Critical),
+      info(4).copy(timeout = 5000),
+      info(5).copy(transient = true),
+    ).foldLeft(muted)((s, n) => post(s, n))
+    assertEquals(protectedIds.inbox.entries.count(_.active), 5)
+    val later = tick(protectedIds, 60 * sec)
+    assertEquals(later.effects, List(close(5, CloseReason.Expired), close(4, CloseReason.Expired)))
+    assertEquals(later.model.inbox.entries.map(_.notice.id), Vector(4, 3, 2, 1))
+  }
+
+  test("source pressure prefers read entries and renews replacements without reordering") {
+    val base = start(Services(toastEnabled = false, notificationSound = false))
+    val full = (1 to 64).foldLeft(base)((s, id) => post(s, note(id), id * sec))
+    val read = full.copy(inbox = full.inbox.copy(entries = full.inbox.entries.map { e =>
+      if (e.notice.id == 12 || e.notice.id == 15) e.copy(unread = false) else e
+    }))
+    def add(s: Model, n: Notice, time: Long) =
+      Controller.receive(s, Some(output), BusEvent.Post(n), time)
+    val extra = note(65).copy(app = "Other label", desktopEntry = "CHAT.desktop")
+    val next = add(read, extra, 65 * sec)
+    assertEquals(next.effects, List(close(12, CloseReason.Expired)))
+    assertEquals(next.model.inbox.entries.count(_.active), 64)
+    assertEquals(next.model.inbox.unread, 63)
+    val refreshed = add(next.model, note(1), 66 * sec)
+    assertEquals(refreshed.effects, Nil)
+    assertEquals(refreshed.model.inbox.entries.last.notice.id, 1)
+    val again = add(refreshed.model, note(66), 67 * sec)
+    assertEquals(again.effects, List(close(15, CloseReason.Expired)))
+    val last = add(again.model, note(67), 68 * sec)
+    assertEquals(last.effects, List(close(2, CloseReason.Expired)))
+    assert(
+      last.model.inbox.entries
+        .find(_.notice.id == 2)
+        .exists(e => !e.active && e.unread && e.notice.actions.isEmpty)
+    )
+  }
+
+  test("evicting a visible card promotes the first waiting one before trimming the queue") {
+    val base = start(Services(toastLimit = 1, notificationSound = false))
+    val full = (2 to 64).foldLeft(post(base, info(1)))((s, id) => post(s, note(id), id))
+    assertEquals(full.toasts.waiting.size, 12)
+    val next = Controller.receive(full, Some(output), BusEvent.Post(note(65)), 65)
+    assertEquals(next.effects, List(close(1, CloseReason.Expired)))
+    assertEquals(next.model.toasts.visible.map(_.id), Vector(full.toasts.waiting.head.id))
+    assertEquals(next.model.toasts.waiting.size, 12)
+  }
+
+  test("a burst skips held, expanded and menu cards and retires each victim exactly once") {
+    val base = start(Services(historyLimit = 4, notificationSound = false))
+    val full = (1 to 64).foldLeft(base)((s, id) => post(s, note(id), id))
+    val hovered = Controller.hoverToast(full, Some(1), 70)
+    val expanded = Controller.update(hovered, output, Message.ExpandToast(2), 71).model
+    val menu = Controller.update(expanded, output, Message.NoticeMenu(3), 72).model
+    val burst = (65 to 1000).foldLeft(menu) { (s, id) =>
+      val next = Controller.receive(s, Some(output), BusEvent.Post(note(id)), id)
+      val retired = id - 64 + 3
+      assertEquals(next.effects, List(close(retired, CloseReason.Expired)))
+      assert(!next.model.toasts.contains(retired))
+      next.model
+    }
+    assertEquals(burst.inbox.entries.size, 68)
+    assertEquals(burst.toasts.visible.map(_.id), Vector(1, 2, 3))
+    assertEquals(tick(burst, 86400 * sec).effects, Nil)
+    val opened = Controller.update(burst, output, Message.Show(Panel.Notifications), sec).model
+    val card = Controller.update(opened, output, Message.Expand(1), sec).model
+    val reading = Controller.update(card, output, Message.NoticeMenu(2), sec).model
+    val next = Controller.receive(reading, Some(output), BusEvent.Post(note(1001)), sec)
+    assertEquals(next.effects, List(close(3, CloseReason.Expired)))
+  }
+
+  test("global and per-source limits are independent of history and special IDs") {
+    val base = start(Services(historyLimit = 1, toastEnabled = false, notificationSound = false))
+    val reserved = post(post(base, note(501).copy(timeout = 0)), note(502).copy(resident = true))
+    val full = (1 to 256).foldLeft(reserved) { (s, id) =>
+      post(s, note(id).copy(app = "App" + (id % 4)), id)
+    }
+    val overflow = Controller.receive(full, None, BusEvent.Post(note(257).copy(app = "App0")), 257)
+    assertEquals(overflow.effects, List(close(4, CloseReason.Expired)))
+    val global = Controller.receive(overflow.model, None, BusEvent.Post(note(258)), 258)
+    assertEquals(global.effects, List(close(1, CloseReason.Expired)))
+    assertEquals(global.model.inbox.entries.size, 259)
+    assertEquals(global.model.inbox.entries.count(_.active), 258)
+    assertEquals(global.model.inbox.entries.count(!_.active), 1)
+  }
 
   test("the history budget is independent of pending actions, including across reload") {
     val active = post(post(start(Services(toastLimit = 4)), note(1)), note(2).copy(timeout = 0))

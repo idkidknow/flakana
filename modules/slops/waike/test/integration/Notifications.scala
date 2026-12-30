@@ -84,7 +84,7 @@ final class Notifications(session: Session) {
     println("PASS  notification replacement, withdrawal, action and hover pause")
   }
 
-  def stack(): Unit = Using.resource(Bus.open(session)) { bus =>
+  def stack(openInbox: => Unit): Unit = Using.resource(Bus.open(session)) { bus =>
     import Bus.{number, uint, bool, str, fields, strings, bytes, struct, Value}
     def call[A](method: String, args: Value*)(read: Bus.Message => A) =
       bus.call(api, path, api, method, args*)(read)
@@ -175,7 +175,18 @@ final class Notifications(session: Session) {
     withdraw(second)
     eventually("queued card promoted")(frame().near(1102, 281, 0x2ad240))
     List(first, third, fourth).foreach(withdraw)
+    val info = post("Status", timeout = -1)
+    assert(post("Updated", timeout = -1, previous = info) == info)
+    openInbox
+    expect("NotificationClosed", info)(_.int('u') == 1)
+    val silent = post("In the inbox", timeout = -1)
+    expect("NotificationClosed", silent)(_.int('u') == 1)
+    val actions = strings("default", "Open")
+    val burst = Vector.tabulate(65)(i => post(s"Item $i", actions = actions, timeout = -1))
+    expect("NotificationClosed", burst.head)(_.int('u') == 1)
+    burst.tail.foreach(withdraw)
     bus.dispatch(m => assert(m.api != api, s"unexpected ${m.member}"))
     println("PASS  notification stack, RGB/RGBA, queued promotion and activation before action")
+    println("PASS  informational notices and source overflow emit one expiry signal each")
   }
 }

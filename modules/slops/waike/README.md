@@ -133,8 +133,14 @@ terminal = ["foot"]
 
 - **Monitors** inherit `bar`, `modules` and `wallpaper` values until you override them. Quote names containing dots, as in `[outputs."HDMI.1".bar]`. Set all three module lists together, with at least one module overall and no duplicates.
 - **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. The default terminal is `termi`. Use `[]` to hide an action.
-- **Notifications** use the first matching rule. `quiet` keeps a message in the center, `block` drops it and `priority` bypasses Do Not Disturb. The history limit applies to expired entries.
+- **Notifications** use the first matching rule. `quiet` keeps a message in the center, `block` drops it and `priority` bypasses Do Not Disturb.
 - **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. If pending changes cannot be saved or the TOML is invalid, the command returns an error and keeps the current settings and panels open. **General → Files** shows the error until the next successful reload, which closes panels and retains notification IDs.
+
+### How long notifications stay available
+
+Actions on ordinary notifications stay available in the notification center after the popup disappears, with no fixed time limit. Ordinary notices without actions move to history when the popup ends, or immediately if there is no popup. Archiving preserves unread status. `history_limit` applies only to history. Notices with `archive = false` disappear on expiry.
+
+Waike keeps up to 64 active ordinary notifications per app and 256 overall. When a new arrival exceeds a limit, Waike expires the oldest read notification first, then the oldest unread one. Updates refresh a notification’s age. Waike skips hovered popups, expanded cards and cards with open menus. Explicit timeouts (including zero), critical, resident and transient notifications follow their own expiry rules.
 
 ### Where edits go
 
