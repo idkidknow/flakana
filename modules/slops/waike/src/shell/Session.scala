@@ -45,6 +45,7 @@ private[waike] final class Session private (
 ) {
   import Session.*
   private var state = initial
+  private var waylandInterfaces: () => Set[String] = () => Set.empty
   private var outputs = Vector.empty[String]
   private var pointer = Option.empty[String]
   private var icons = new Applications.Icons(initial.settings.theme.iconTheme)
@@ -74,7 +75,12 @@ private[waike] final class Session private (
       state = state.copy(toastCapacity = state.toastCapacity.updated(output, slots))
   }
 
-  def attach(names: Vector[String], connected: Vector[String]): Unit =
+  def attach(
+      names: Vector[String],
+      connected: Vector[String],
+      interfaces: () => Set[String],
+  ): Unit = {
+    waylandInterfaces = interfaces
     if (names != outputs || state.connected != connected) {
       outputs = names
       pointer = pointer.filter(names.contains)
@@ -91,6 +97,7 @@ private[waike] final class Session private (
         indicator = state.indicator.filter(i => names.contains(i.output)),
       )
     }
+  }
 
   private def target(requested: String = ""): Option[String] =
     Controller.output(outputs, state.desktop, pointer, requested)
@@ -247,6 +254,15 @@ private[waike] final class Session private (
             state.editor.foreach(e => state = state.withEditor(e.copy(feedback = Some(feedback))))
           }
         }
+      case Effect.Diagnose(token) =>
+        val snapshot = Doctor.Live(waylandInterfaces(), state.reloadError.nonEmpty)
+        run(
+          "System diagnostics",
+          Doctor
+            .run(state.settings, path, Some(snapshot))
+            .attempt
+            .flatMap(result => mailbox.publish(Event.Diagnosed(token, result.toOption))),
+        )
       case Effect.ScanFolder(path, token) =>
         run(
           "Wallpaper folder",
@@ -390,6 +406,12 @@ private[waike] final class Session private (
 
   private def accept(event: Event): IO[Unit] = IO.defer {
     event match {
+      case Event.Diagnosed(token, result) =>
+        IO {
+          state.editor.filter(_.diagnosis.pending.contains(token)).foreach { e =>
+            state = state.withEditor(e.diagnosed(token, result))
+          }
+        }
       case Event.Directory(token, result) =>
         IO {
           state.editor
@@ -494,6 +516,7 @@ private[waike] object Session {
   val unavailable: Selection = _ => IO.pure(false)
 
   private enum Event {
+    case Diagnosed(token: Long, result: Option[Doctor.Report])
     case Directory(token: Long, result: Option[waike.config.FolderListing])
     case Capabilities(unavailable: Set[Power])
     case Time(clock: LocalClock)

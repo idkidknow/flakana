@@ -8,7 +8,7 @@ import waike.shell.Panel
 import waike.shell.preferences.Page
 
 private[waike] enum Operation {
-  case Start, Help, Version, Check
+  case Start, Help, Version, Check, Doctor
   case Lock(waitReady: Boolean, notifyParent: Boolean)
   case Command(name: String)
   case Preview(path: String)
@@ -32,6 +32,7 @@ private[waike] object Cli {
     |       waike --toggle PANEL [--output NAME] | --close | --reload
     |       waike --lock [--wait-ready] [-c FILE]
     |       waike --check-config [-c FILE]
+    |       waike --doctor [-c FILE]
     |       waike --preview FILE.png [--panel PANEL] [--page PAGE] [--output NAME]
     |             [--size WIDTHxHEIGHT] [--scale FACTOR] [-c FILE]
     |
@@ -70,6 +71,7 @@ private[waike] object Cli {
       case "--lock" :: "--notify-parent" :: tail => loop(tail, action(c, Lock(false, true)))
       case "--lock" :: tail => loop(tail, action(c, Lock(false, false)))
       case "--check-config" :: tail => loop(tail, action(c, Check))
+      case "--doctor" :: tail => loop(tail, action(c, Doctor))
       case ("-c" | "--config") :: file :: tail if c.file.isEmpty =>
         loop(tail, c.copy(file = Some(Paths.get(file))))
       case "--toggle" :: name :: tail => loop(tail, action(c, Command(panel(name).toString)))

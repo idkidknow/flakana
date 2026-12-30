@@ -10,7 +10,7 @@ import waike.platform.Readiness
 import waike.shell.Power
 
 private[waike] object Logind {
-  private val name = "org.freedesktop.login1"
+  private[bus] val name = "org.freedesktop.login1"
   private val manager = name + ".Manager"
   private val session = name + ".Session"
   private val path = "/org/freedesktop/login1"

@@ -2,7 +2,7 @@ package waike.shell
 
 import waike.config.{Preferences, Fields, Overrides}
 import waike.shell.preferences.{CommandDraft, CopyTarget, Edit, Editor, Page}
-import waike.desktop.{Action, AudioDevice, Control, Desktop, SystemInfo, WifiCommand}
+import waike.desktop.{Action, AudioDevice, Control, Desktop, PowerManager, SystemInfo, WifiCommand}
 import waike.desktop.bus.{BusAction, BusEvent, CloseReason}
 
 private[waike] enum Effect {
@@ -15,6 +15,7 @@ private[waike] enum Effect {
   case PlaySound(sound: waike.desktop.NotificationSound)
   case RetrySave
   case CopyText(target: CopyTarget, text: String)
+  case Diagnose(token: Long)
   case ScanFolder(path: String, token: Long)
   case RefreshApps
 }
@@ -157,6 +158,7 @@ private[waike] object Controller {
           Update(state.copy(indicator = Some(sample)))
         case Edit.Copy(target) =>
           val text = target match {
+            case CopyTarget.Report => editor.report.map(_.text)
             case CopyTarget.Overrides if editor.reviewing && editor.reviewed.nonEmpty =>
               Some(Overrides.render(editor.values, editor.reviewed))
             case CopyTarget.Full if editor.isPage(Page.General) =>
@@ -201,7 +203,9 @@ private[waike] object Controller {
             case None if changed => live.copy(slides = live.slides - name)
             case None => live
           }
-          Update(model.withEditor(next), scan.toList)
+          val diagnose =
+            next.diagnosis.pending.filterNot(current.diagnosis.pending.contains).map(Diagnose(_))
+          Update(model.withEditor(next), scan.toList ++ diagnose.toList)
       }
     }
     message match {
@@ -267,13 +271,7 @@ private[waike] object Controller {
             )
         opened.copy(model = opened.model.withEditor(next))
       case Run(Nil) => Update(state)
-      case Run(args) =>
-        val home = sys.env.getOrElse("HOME", ".")
-        act(Action.Spawn(args.map {
-          case "~" => home
-          case s if s.startsWith("~/") => home + s.tail
-          case s => s
-        }))
+      case Run(args) => act(Action.Spawn(PowerManager.expanded(args)))
       case Perform(power) =>
         val allowed = state.popup.exists(p =>
           p.panel == Panel.Session && p.output == output &&

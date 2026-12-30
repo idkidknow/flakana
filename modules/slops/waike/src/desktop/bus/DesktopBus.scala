@@ -152,7 +152,7 @@ final class DesktopBus private (
 object DesktopBus {
   private val api = "org.waike.Shell"
   private val path = "/org/waike/Shell"
-  private def name: String =
+  private[bus] def name: String =
     api + ".d" + sys.env
       .getOrElse("WAYLAND_DISPLAY", "wayland-0")
       .map { c =>

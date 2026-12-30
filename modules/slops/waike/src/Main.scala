@@ -9,7 +9,7 @@ import waike.desktop.{LocalClock, PowerManager, SystemInfo}
 import waike.desktop.bus.DesktopBus
 import waike.graphics.Size
 import waike.platform.Wayland
-import waike.shell.{Model, Preview, Session, Timer}
+import waike.shell.{Doctor, Model, Preview, Session, Timer}
 
 object Main extends IOApp {
   override protected def computeWorkerThreadCount = 2
@@ -79,6 +79,11 @@ object Main extends IOApp {
           .flatMap(settings => waike.platform.Locker.run(settings, notify).evalOn(MainThread))
     case Operation.Check =>
       Settings.load(cli.config, optional = false).flatMap(_ => IO.println(s"OK  ${cli.config}"))
+    case Operation.Doctor =>
+      PreferenceStore
+        .open(cli.config, optional = cli.file.isEmpty)
+        .flatMap(prefs => Doctor.run(prefs.settings, cli.config))
+        .flatMap(report => IO.println(report.text))
     case Operation.Preview(file) =>
       Settings.load(cli.config, optional = cli.file.isEmpty).flatMap { settings =>
         Preview

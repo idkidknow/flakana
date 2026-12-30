@@ -29,6 +29,7 @@ private[waike] object SettingsPanel {
     case Key.Undo | Key.Redo if editor.paletteDraft.nonEmpty => None
     case Key.Escape => Some(if (editor.canCancel) Back else Close)
     case Key.AltLeft => Some(Back)
+    case Key.Copy if !editing && editor.report.nonEmpty => Some(Copy(CopyTarget.Report))
     case Key.Copy if !editing && editor.reviewing && editor.reviewed.nonEmpty =>
       Some(Copy(CopyTarget.Overrides))
     case Key.Undo => Some(Undo)
@@ -404,6 +405,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
 
   private def heading: View[Edit] = {
     val name = editor.pane match {
+      case Pane.Diagnostics => words("System diagnostics", "系统诊断")
       case Pane.Profiles => words("Display profiles", "屏幕配置")
       case Pane.Changes(scope) => reviewName(scope)
       case Pane.Locks(_) => words("Setting locks", "设置锁定")
@@ -474,6 +476,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
 
   private def pageContent: View[Edit] =
     editor.pane match {
+      case Pane.Diagnostics => new DiagnosticsPage(form).view
       case Pane.Profiles => new ProfilePage(form).profiles
       case Pane.Input(t, text) => new ProfilePage(form).input(t, text)
       case Pane.Command(d) => new ActionPage(form).command(d)

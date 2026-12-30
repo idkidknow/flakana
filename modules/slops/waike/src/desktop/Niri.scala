@@ -204,6 +204,13 @@ object Niri {
   private def lines(socket: Socket[IO]): Stream[IO, String] =
     socket.reads.through(text.utf8.decode).through(text.lines).filter(_.nonEmpty)
 
+  private[waike] def probe(path: String): IO[Boolean] =
+    messages(path, ujson.Str("Version"))
+      .take(1)
+      .compile
+      .lastOrError
+      .map(_.objOpt.exists(_.contains("Ok")))
+
   def events: Stream[IO, Desktop] =
     sys.env.get("NIRI_SOCKET").fold(Stream.emit(Desktop()).covary[IO]) { path =>
       val stream = messages(path, ujson.Str("EventStream"))
@@ -212,18 +219,21 @@ object Niri {
       (stream.handleErrorWith(_ => Stream.emit(Desktop())) ++ Stream.sleep_[IO](2.seconds)).repeat
     }
 
+  private[waike] def executable(command: String, path: String): Option[Path] = {
+    val paths =
+      if (command.contains('/')) Iterator(Path.of(command))
+      else path.split(':').iterator.filter(_.nonEmpty).map(Path.of(_, command))
+    paths.find(p => Files.isRegularFile(p) && Files.isExecutable(p))
+  }
+
   /** niri owns the spawned process but may have a different PATH from our wrapper. Resolve just the
    *  program name, without shell interpretation.
    */
   private[desktop] def resolve(action: Action, path: String): Action = action match {
     case Action.Spawn(command :: args) =>
-      val paths =
-        if (command.contains('/')) Iterator(Path.of(command))
-        else path.split(':').iterator.filter(_.nonEmpty).map(Path.of(_, command))
-      val executable = paths
-        .find(p => Files.isRegularFile(p) && Files.isExecutable(p))
+      val program = executable(command, path)
         .getOrElse(throw ProgramUnavailable(command))
-      Action.Spawn(executable.toAbsolutePath.toString :: args)
+      Action.Spawn(program.toAbsolutePath.toString :: args)
     case other => other
   }
 

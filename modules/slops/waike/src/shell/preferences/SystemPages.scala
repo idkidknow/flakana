@@ -151,6 +151,7 @@ private[preferences] final class SystemPages(form: Form) {
             words("On-screen display", "屏显提示"),
             Navigate(Page.Osd),
           ),
+          link("diagnostics", Icons.pulse, words("System diagnostics", "系统诊断"), Diagnose),
         ),
         column(8)(
           section(words("Integrations", "系统集成")),

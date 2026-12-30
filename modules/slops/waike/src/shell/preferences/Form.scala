@@ -141,6 +141,14 @@ private[preferences] final class Form(
     column()(rows*).surface(p.surface, widgets.radius)
   }
 
+  def buttonGroup(rows: View[Edit]*): View[Edit] =
+    group(rows*).layer { (c, r, draw) =>
+      c.saved {
+        c.roundClip(r, widgets.radius)
+        draw()
+      }
+    }
+
   def scroll(content: View[Edit]): View[Edit] =
     content
       .scroll("scroll-" + editor.page.id + "-" + editor.pane.productPrefix)

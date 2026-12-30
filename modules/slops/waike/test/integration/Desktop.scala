@@ -293,6 +293,7 @@ duration_ms = 400"""
           use(start("coexist", bin))
           watcher.expect("external host")
           eventually("external tray item")(tray.isDefined)
+          assert(run(bin, "--doctor").contains("[WARN] Notification server"))
           assert(owner == old)
           old
         }

@@ -15,14 +15,6 @@ private[preferences] final class ActionPage(form: Form) {
   private def draft(index: Option[Int]) =
     Command(CommandDraft(Destination.Launcher(index), index.fold(Shortcut("", List("")))(items)))
 
-  private def actionGroup(rows: View[Edit]*): View[Edit] =
-    group(rows*).layer { (c, r, draw) =>
-      c.saved {
-        c.roundClip(r, widgets.radius)
-        draw()
-      }
-    }
-
   private def entry(f: Field[List[String]]): View[Edit] = {
     val empty = f.get(prefs).isEmpty
     val locked = f.locked(prefs)
@@ -106,7 +98,7 @@ private[preferences] final class ActionPage(form: Form) {
       )
       .height(44)
       .enabled(!field.locked(prefs))
-    val shortcuts = actionGroup((items.zipWithIndex.map(shortcut) :+ add)*)
+    val shortcuts = buttonGroup((items.zipWithIndex.map(shortcut) :+ add)*)
     val locked = Fields.terminal.locked(prefs) && Fields.terminal.get(prefs).isEmpty
     val prompt = Option.when(locked)(
       paragraph(
@@ -121,7 +113,7 @@ private[preferences] final class ActionPage(form: Form) {
     val defaults =
       Vector(
         section(words("Default apps", "默认应用")),
-        actionGroup(Fields.commands.take(2).map(entry)*),
+        buttonGroup(Fields.commands.take(2).map(entry)*),
       )
     scroll(
       column(gap)(
@@ -129,7 +121,7 @@ private[preferences] final class ActionPage(form: Form) {
         column(8)(heading, shortcuts).keyed(field.key),
         column(8)(
           section(words("Session", "会话操作")),
-          actionGroup(Fields.commands.drop(2).map(entry)*),
+          buttonGroup(Fields.commands.drop(2).map(entry)*),
         ),
       )
     )

@@ -286,8 +286,8 @@ object View {
       draw = (c, r, _) => c.text(text, r, font, color, align, keepEnd),
     )
 
-  /** Reserve a bounded number of lines and wrap at the final allocated width. Useful for
-   *  descriptions in fixed-height rows.
+  /** Reserve a bounded number of lines and wrap at the final allocated width. When a page already
+   *  knows the text width it can reserve just the lines needed.
    */
   def paragraph(
       text: String,
@@ -295,11 +295,15 @@ object View {
       color: Color,
       lines: Int = 2,
       align: Align = Align.Start,
+      measureAt: Option[Float] = None,
   ): View[Nothing] = {
     require(lines > 0, "a paragraph needs at least one line")
     val step = (font.size * 1.35f).ceil
     View(
-      Layout.Leaf(m => Size(m.width(text, font).ceil, step * lines)),
+      Layout.Leaf { m =>
+        val count = measureAt.fold(lines)(w => m.wrap(text, font, w, lines).size.max(1))
+        Size(m.width(text, font).ceil, step * count)
+      },
       draw = (c, r, _) => {
         val count = (r.h / step).toInt.min(lines).max(1)
         val rows = c.wrap(text, font, r.w, count)

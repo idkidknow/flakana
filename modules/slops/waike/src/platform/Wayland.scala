@@ -19,6 +19,7 @@ private final class Globals(registry: W[WlRegistry]) {
   private val globals = mutable.LinkedHashMap.empty[Int, WlRegistry.Event.Global]
   private var revision = 0L
   def outputRevision: Long = revision
+  def interfaces: Set[String] = globals.valuesIterator.map(_.interface).toSet
   val events = registry.events.handle {
     case g: WlRegistry.Event.Global =>
       IO {
@@ -112,7 +113,9 @@ private final class Outputs(globals: Globals, platform: Platform, session: Sessi
           Monitor.open(platform, session, o, bar)
         )
       }
-      _ <- IO(session.attach(if (visible.nonEmpty) visible else ready, ready))
+      _ <- IO(
+        session.attach(if (visible.nonEmpty) visible else ready, ready, () => globals.interfaces)
+      )
     } yield ()
   }
 
@@ -232,6 +235,16 @@ private[waike] final class Wayland private (
 }
 
 private[waike] object Wayland {
+  def probe: IO[Set[String]] = {
+    val registry = for {
+      c <- ClientConnection.connect[IO]()
+      reg <- c.display.getRegistry.managed
+      g = new Globals(reg)
+      _ <- Resource.eval(c.defaultQueue.roundtrip(g.events))
+    } yield g.interfaces
+    registry.use(IO.pure)
+  }
+
   def open(session: Session, worker: scala.concurrent.ExecutionContext): Resource[IO, Wayland] =
     for {
       c <- ClientConnection.connect[IO]()

@@ -61,6 +61,63 @@ class SettingsUISuite extends FunSuite {
     emit(Message.Toggle(Panel.Settings))
   }
 
+  test(
+    "diagnostics runs on demand, copies the whole report and returns to a fresh check after editing"
+  ) {
+    import Doctor.{Check, Report, Status}
+    import waike.shell.preferences.CopyTarget
+    val report = Report(
+      Vector(
+        Check(Status.Warning, "Terminal", "Program unavailable", Some(Fields.terminal)),
+        Check(Status.Disabled, "Audio", "Off", Some(Fields.audio)),
+        Check(Status.Skipped, "Backlight", "No device"),
+      ) ++ Vector.fill(15)(Check(Status.Ok, "Fonts", "Available"))
+    )
+    for (size <- List(full, Size(430, 600))) {
+      val h = new Harness(size)
+      h.edit(Edit.Section(Page.Services))
+      assertEquals(h.effects, Nil)
+      h.click("diagnostics")
+      val token = h.editor.diagnosis.pending.get
+      assertEquals(h.effects, List(Effect.Diagnose(token)))
+      h.edit(Edit.Diagnose)
+      assertEquals(h.effects, Nil)
+      def complete(id: Long): Unit = {
+        h.state = h.state.withEditor(h.editor.diagnosed(id, Some(report)))
+        h.layout()
+      }
+      complete(token)
+      h.bounds("checks-WARN-0")
+      for (id <- List("OK", "OFF", "N/A"))
+        assert(h.sheet.bounds("checks-" + id + "-0").isEmpty)
+      h.key(Key.Copy)
+      assertEquals(h.effects, List(Effect.CopyText(CopyTarget.Report, report.text)))
+      val refresh = h.bounds("check-again")
+      h.click("checks-OK")
+      assertEquals(h.bounds("check-again"), refresh)
+      h.bounds("checks-OK-0")
+      h.click("checks-WARN-0")
+      assert(h.editor.isPage(Page.Actions))
+      assertEquals(h.sheet.focused, Some("edit-commands.terminal"))
+      h.key(Key.AltLeft)
+      assertEquals(h.editor.pane, Pane.Diagnostics)
+      assertEquals(h.effects, Nil)
+      h.bounds("checks-OK-0")
+      h.click("checks-WARN-0")
+      h.edit(Edit.Change(Fields.terminal, List("foot")))
+      h.key(Key.AltLeft)
+      val again = h.editor.diagnosis.pending.get
+      assertEquals(h.effects, List(Effect.Diagnose(again)))
+      complete(token)
+      assert(h.editor.report.isEmpty)
+      complete(again)
+      h.click("check-again")
+      assert(h.editor.diagnosis.pending.nonEmpty)
+      h.key(Key.AltLeft)
+      assert(h.editor.isPage(Page.Services))
+    }
+  }
+
   test("each page fits the keyboard-grabbing sheet on compact, wide and fractional outputs") {
     for (
       size <- Vector(Size(320, 360), Size(420, 480), Size(680, 940), Size(780, 620), full);

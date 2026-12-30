@@ -9,11 +9,23 @@
     };
 
   flake.modules.homeManager.common-desktop =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       imports = [ self.homeModules.waike ];
 
       config = lib.mkIf config.flakana.niri.enable {
+        home.packages = with pkgs; [
+          brightnessctl
+          pipewire
+          wireplumber
+          xdg-utils
+        ];
+
         programs.waike = {
           enable = true;
 

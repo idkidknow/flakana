@@ -64,6 +64,10 @@ waike --reload
 
 Without `--output`, Waike follows niri's focused monitor, then the last bar you used, then the first available bar. Use `niri msg outputs` for connector names and `waike --help` for panel and preview page names.
 
+Open **Settings → Services → System diagnostics** to check the running session. Expand a group for details, follow a row with an arrow to its setting, and use **Alt+←** to return. **Ctrl+C** copies the complete report, including collapsed groups, without personal paths or command arguments. Checks run on demand and never start configured programs or change services.
+
+Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and available dependencies, even before starting Waike. An invalid configuration fails the command. Unavailable services and skipped checks are reported without changing the exit code.
+
 | Task | Shortcut or gesture |
 | --- | --- |
 | Open settings | Middle-click the star, right-click empty bar space or press **Ctrl+,** in a panel. The command above also works with every bar hidden. |

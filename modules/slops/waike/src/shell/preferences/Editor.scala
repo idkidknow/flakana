@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import java.util.Locale
 import waike.ui.{MenuAnchor, SliderGesture}
-import waike.shell.Gauge
+import waike.shell.{Doctor, Gauge}
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
@@ -50,7 +50,7 @@ object Page {
 }
 
 enum Pane {
-  case Details, Outline, Search, Wallpapers, Folders, Colors, Scenes, Effects
+  case Details, Outline, Search, Wallpapers, Folders, Colors, Scenes, Effects, Diagnostics
   case Profiles
   case Changes(scope: String)
   case Locks(display: Option[String])
@@ -80,13 +80,26 @@ final case class Location(
 )
 
 enum CopyTarget {
-  case Overrides, Full, ConfigPath, StatePath
+  case Overrides, Full, ConfigPath, StatePath, Report
+}
+
+enum Diagnosis {
+  case Idle, Failed
+  case Running(token: Long)
+  case Complete(report: Doctor.Report, expanded: Set[Doctor.Status])
+
+  def pending: Option[Long] = this match {
+    case Running(token) => Some(token)
+    case _ => None
+  }
 }
 
 final case class CopyFeedback(target: CopyTarget, ok: Boolean, until: Long)
 final case class FieldMenu(field: Field[?], anchor: MenuAnchor)
 
 enum Edit {
+  case Diagnose
+  case ToggleChecks(status: Doctor.Status)
   case Copy(target: CopyTarget)
   case Change[A](field: Field[A], value: A)
   case Adjust(field: Field[Int], value: Int, gesture: Option[SliderGesture] = None)
@@ -162,6 +175,7 @@ final case class Editor(
     redo: List[Preferences] = Nil,
     merging: Option[(Edit.Adjust, Long)] = None,
     feedback: Option[CopyFeedback] = None,
+    diagnosis: Diagnosis = Diagnosis.Idle,
     folderText: String = "",
     folderPending: Option[Long] = None,
     listing: Option[FolderListing] = None,
@@ -246,6 +260,15 @@ final case class Editor(
   def searching: Boolean = pane == Pane.Search
   def browsing: Boolean = pane == Pane.Wallpapers
   def isPage(p: Page): Boolean = pane == Pane.Details && page == p
+  def report: Option[Doctor.Report] = diagnosis match {
+    case Diagnosis.Complete(result, _) if pane == Pane.Diagnostics => Some(result)
+    case _ => None
+  }
+
+  def diagnosed(token: Long, result: Option[Doctor.Report]): Editor =
+    if (!diagnosis.pending.contains(token)) this
+    else
+      copy(diagnosis = result.fold[Diagnosis](Diagnosis.Failed)(Diagnosis.Complete(_, Set.empty)))
   private def editingRules = ruleQuery.nonEmpty || selectedRule.nonEmpty || draftRule.nonEmpty
   def canCancel: Boolean =
     (trail.nonEmpty && (pane.isDraft || menu || searching || browsing)) ||
@@ -431,7 +454,18 @@ final case class Editor(
           )
       }
     }
-    val nextEditor = event match {
+    val updated = event match {
+      case Diagnose if isPage(Page.Services) =>
+        enter(Pane.Diagnostics).copy(diagnosis = Diagnosis.Running(now))
+      case Diagnose if pane == Pane.Diagnostics && diagnosis.pending.isEmpty =>
+        copy(diagnosis = Diagnosis.Running(now))
+      case ToggleChecks(status) if pane == Pane.Diagnostics && !status.attention =>
+        diagnosis match {
+          case Diagnosis.Complete(result, open) =>
+            val next = if (open(status)) open - status else open + status
+            copy(diagnosis = Diagnosis.Complete(result, next))
+          case _ => this
+        }
       case OpenField(menu)
           if menu.field.output.contains(output) && output.nonEmpty &&
             !menu.field.locked(values) =>
@@ -612,6 +646,15 @@ final case class Editor(
       case Back => back
       case _ => this
     }
+    // A round trip through a related setting keeps the report until a value changes.
+    val valid =
+      if (updated.diagnosis != Diagnosis.Idle && updated.values != values)
+        updated.copy(diagnosis = Diagnosis.Idle)
+      else updated
+    val nextEditor =
+      if (valid.pane == Pane.Diagnostics && valid.diagnosis == Diagnosis.Idle)
+        valid.copy(diagnosis = Diagnosis.Running(now))
+      else valid
     if (fieldMenu.nonEmpty) nextEditor.copy(fieldMenu = None)
     else if (
       nextEditor.pane == Pane.Effects &&

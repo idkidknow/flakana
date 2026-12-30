@@ -111,7 +111,7 @@ private[waike] object PowerManager {
       _ <- manager.reap.evalOn(worker).background
     } yield manager
 
-  private def expanded(args: List[String]): List[String] = {
+  private[waike] def expanded(args: List[String]): List[String] = {
     val home = sys.env.getOrElse("HOME", ".")
     args.map {
       case "~" => home

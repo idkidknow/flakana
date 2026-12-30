@@ -481,6 +481,20 @@ duration_ms = 2500
     service("notifications.enabled")
     eventually("notification name restored")(notifications)
     val id = run("notify-send", "-p", "-t", "0", "Live change")
+    val disk = run(bin, "--doctor", "-c", profile.toString)
+    assert(disk.contains("[OK] Wayland") && disk.contains("[OK] Notification server"))
+    showSettings()
+    click(140, 600)
+    click(410, 290)
+    eventually("diagnostic report includes folded rows and notification ownership") {
+      ctrl("c")
+      val report = clipboard()
+      report.contains("[OK] Notification server") && report.contains("[N/A] Terminal") &&
+      report.contains("[OFF] NetworkManager") && !report.contains(root.toString)
+    }
+    snap("diagnostics")
+    key("Escape")
+    eventually("diagnostics closed")(!visible())
     service("services.media")
     assert(run("notify-send", "-p", "-r", id, "-t", "0", "Updated") == id)
     service("services.media")

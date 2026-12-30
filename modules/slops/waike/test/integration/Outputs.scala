@@ -290,6 +290,8 @@ workspace "Code"
       }
       use(startWith(nested, "niri-shell", bin))
       eventually("niri layer")(layers.get("waike-bar").contains("None"))
+      val report = call(nested, bin, "--doctor")
+      assert(report.contains("[OK] Niri IPC") && report.contains("[OK] Wayland"))
       eventually("workspace capsule")(frame().near(27, 80, accent))
       move(34, 80)
       eventually("workspace map leaves keyboard focus with niri")(

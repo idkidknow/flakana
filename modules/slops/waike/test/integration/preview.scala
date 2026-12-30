@@ -10,6 +10,41 @@ object Preview {
     val output = root / "preview.png"
     val config = examples / "config.example.toml"
     val fjord = examples / "examples/fjord.toml"
+    val doctor = root / "doctor.toml"
+    val marker = root / "should-not-run"
+    os.write(
+      doctor,
+      s"""[general]
+language = "en"
+[commands]
+terminal = ["missing-private-program", "secret-argument"]
+files = ["touch", "$marker"]
+[services]
+network = false
+""",
+    )
+    def diagnose() = os
+      .proc(binary, "--doctor", "-c", doctor)
+      .call(
+        cwd = root,
+        env = env,
+        propagateEnv = false,
+        check = false,
+        timeout = 8000,
+        stderr = os.Pipe,
+      )
+    val checked = diagnose()
+    val report = checked.out.text()
+    assert(checked.exitCode == 0 && report.contains("[WARN] Terminal"))
+    assert(report.contains("[OK] File manager") && !os.exists(marker))
+    assert(report.contains("[OFF] NetworkManager") && report.contains("[N/A] Wayland"))
+    assert(
+      !report.contains("private-program") && !report.contains("secret-argument") && !report
+        .contains(root.toString)
+    )
+    os.write.over(doctor, "[invalid")
+    assert(diagnose().exitCode != 0)
+    println("PASS  offline read-only diagnostics and invalid configuration")
     def render(file: os.Path, options: String*): BufferedImage = {
       os.remove(output)
       val size = if (options.contains("--size")) Nil else List("--size", "1040x760")
