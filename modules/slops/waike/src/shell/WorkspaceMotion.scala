@@ -1,8 +1,7 @@
 package waike.shell
 
 import scala.collection.mutable
-import waike.graphics.*
-import waike.ui.{Spring, SpringRect}
+import waike.ui.Spring
 import WorkspaceLayout.*
 
 /** Keep outgoing highlights alive only until they fade. IDs outlive layout changes, and reversing
@@ -12,11 +11,10 @@ private[shell] final class WorkspaceMotion {
   private val hover = mutable.Map.empty[Hit, Spring]
   private val icons = mutable.Map.empty[Long, Spring]
   private val headings = mutable.Map.empty[WorkspaceMotion.Heading, Spring]
-  private val tiles = mutable.Map.empty[(Long, Long), SpringRect]
-  private val indicators = mutable.Map.empty[Long, WorkspaceMotion.Indicator]
+  val geometry = new WorkspaceReflow
+  private var following = false
   private val photos = mutable.Map.empty[Long, Spring]
   private var hovered = Option.empty[Long]
-  private var rowSizes = Map.empty[Long, Size]
   private val aim = new Spring()
   private val expansion = new Spring()
   private val reveal = new Spring()
@@ -24,10 +22,23 @@ private[shell] final class WorkspaceMotion {
 
   def pointed: Option[Long] = hovered
   def photo(id: Long): Float = photos.get(id).fold(0f)(_.value)
+  def fading(id: Long): Boolean = photos.get(id).exists(_.target == 0)
+  def hasFadingPhotos: Boolean = photos.valuesIterator.exists(_.target == 0)
 
-  def images(ready: Set[Long], now: Long, enabled: Boolean): Boolean = {
+  def images(
+      ready: Set[Long],
+      now: Long,
+      enabled: Boolean,
+      retain: Long => Boolean = _ => false,
+  ): Boolean = {
     val changed = photos.keySet != ready
-    photos.filterInPlace((id, _) => ready(id))
+    photos.filterInPlace { (id, value) =>
+      if (ready(id)) true
+      else if (enabled && retain(id)) {
+        value.to(0, now, Spring.Feedback)
+        value.advance(now) > 0
+      } else false
+    }
     ready.foreach { id =>
       val value = photos.getOrElseUpdate(id, new Spring)
       value.to(1, now, Spring.Feedback, enabled)
@@ -52,48 +63,28 @@ private[shell] final class WorkspaceMotion {
   def moving: Boolean =
     aim.moving || expansion.moving || reveal.moving ||
       hover.valuesIterator.exists(_.moving) || icons.valuesIterator.exists(_.moving) ||
-      headings.valuesIterator.exists(_.moving) || tiles.valuesIterator.exists(_.moving) ||
-      photos.valuesIterator.exists(_.moving) || indicators.valuesIterator.exists(_.moving)
+      headings.valuesIterator.exists(_.moving) || geometry.moving ||
+      photos.valuesIterator.exists(_.moving)
 
   def layout(index: Int, full: Boolean, now: Long, enabled: Boolean): Unit = {
     // While fully expanded the compact anchor is invisible. Collapse directly onto the chosen row.
     aim.to(index.toFloat, now, Spring.Layout, enabled && !fresh && spread < 1)
     expansion.to(if (full) 1 else 0, now, Spring.Layout, enabled && !fresh)
     if (!enabled) reveal.snap(reveal.target)
+    following = aim.moving || expansion.moving
     aim.advance(now)
     expansion.advance(now)
     reveal.advance(now)
     fresh = false
   }
 
-  /** A row carries its windows with it. Only changes inside a stable row (column moves, splits,
-   *  resizes) need a second spring. Removed windows lose input immediately.
-   */
-  def reflow(frame: Frame, now: Long, enabled: Boolean): Frame = {
-    val live = mutable.Set.empty[(Long, Long)]
-    val rows = frame.rows.map { row =>
-      val area = row.rect
-      val stable = enabled && rowSizes.get(row.space.id).contains(area.size)
-      val placed = row.tiles.map { (w, rect) =>
-        val key = (row.space.id, w.id)
-        live += key
-        val local = rect.offset(-area.x, -area.y)
-        val position = tiles.getOrElseUpdate(key, new SpringRect(local))
-        if (stable) position.to(local, now, Spring.Resize)
-        else position.snap(local)
-        w -> position.advance(now).offset(area.x, area.y)
-      }
-      val line = row.viewport.map { target =>
-        val track = indicators.getOrElseUpdate(row.space.id, new WorkspaceMotion.Indicator(target))
-        track.advance(target, now, stable)
-      }
-      row.copy(tiles = placed, viewport = line)
-    }
-    tiles.filterInPlace((key, _) => live.contains(key))
-    indicators.filterInPlace((id, _) => rows.exists(r => r.space.id == id && r.viewport.isDefined))
-    rowSizes = rows.map(row => row.space.id -> row.rect.size).toMap
-    frame.copy(rows = rows)
-  }
+  // The layout already interpolates the preview anchor and expansion, including their last
+  // frame. Tracking those coordinates with another spring would make the contents lag behind.
+  def reflow(frame: Frame, now: Long, enabled: Boolean): Frame =
+    geometry.advance(frame, now, enabled && !following)
+
+  def resizing: Boolean = changingMode || geometry.resizing
+  def changingMode: Boolean = aim.moving || expansion.moving
 
   private def follow[K](
       tracks: mutable.Map[K, Spring],
@@ -122,26 +113,4 @@ private[shell] final class WorkspaceMotion {
 
 private[shell] object WorkspaceMotion {
   final case class Heading(index: Int, name: String, windows: Int)
-
-  private final class Indicator(initial: Viewport) {
-    private val left = new Spring(initial.left)
-    private val right = new Spring(initial.right)
-    private val leftRise = new Spring(initial.leftRise)
-    private val rightRise = new Spring(initial.rightRise)
-
-    def moving: Boolean = left.moving || right.moving || leftRise.moving || rightRise.moving
-
-    def advance(target: Viewport, now: Long, animate: Boolean): Viewport = {
-      def follow(spring: Spring, value: Float): Float = {
-        spring.to(value, now, Spring.Resize, animate)
-        spring.advance(now)
-      }
-      Viewport(
-        follow(left, target.left),
-        follow(right, target.right),
-        follow(leftRise, target.leftRise),
-        follow(rightRise, target.rightRise),
-      )
-    }
-  }
 }

@@ -8,18 +8,19 @@ import WorkspaceLayout.Frame
 private[shell] object WorkspacePreview {
   val padding = 3f
   enum Caption {
-    case Beside, Below, Overlay
+    case Beside, Below, Overlay, Hidden
   }
   final case class Fit(image: Rect, label: Rect, caption: Caption)
 
-  def fit(tile: Rect, aspect: Float): Option[Fit] = {
-    if (tile.w < 84 || tile.h < 50 || !aspect.isFinite || aspect <= 0) return None
+  def fit(tile: Rect, aspect: Float, fading: Boolean = false): Option[Fit] = {
+    if (!aspect.isFinite || aspect <= 0) return None
     val inner = tile.inset(padding)
     val w = inner.w.min(inner.h * aspect)
     val h = inner.h.min(inner.w / aspect)
     val dx = inner.w - w
     val dy = inner.h - h
-    if (w < 41 || h < 36) None
+    if (tile.w < 84 || tile.h < 50 || w < 41 || h < 36)
+      Option.when(fading && w > 0 && h > 0)(Fit(tile.center(w, h), inner, Caption.Hidden))
     else if (dx >= 80) {
       val gap = if (dx > 202) 24 else if (dx >= 124) 13 else 8
       val width = (dx - gap - 6).min(184)

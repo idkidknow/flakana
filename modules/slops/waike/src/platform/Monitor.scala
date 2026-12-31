@@ -239,7 +239,7 @@ private final class Monitor(
         val frame = workspaceMap.frame(now, model, layer.size, images.keySet)
         layer.mapInput(workspaceMap.input(frame)) *> layer.draw(
           workspaceMap.changed(model, frame),
-          Some(frame.bounds),
+          Some(workspaceMap.bufferBounds(frame)),
         )(
           workspaceMap.paint(_, model, frame, images)
         )

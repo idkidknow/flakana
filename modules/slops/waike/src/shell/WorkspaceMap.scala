@@ -8,6 +8,12 @@ import WorkspaceLayout.*
 private[waike] object WorkspaceMap {
   // The compact row is tallest. Keep the same snapshot while expanding and collapsing.
   def previewHeight(scale: Float): Int = (maxRowHeight * scale).ceil.toInt
+
+  private def enclose(a: Rect, b: Rect): Rect = {
+    val x = a.x.min(b.x)
+    val y = a.y.min(b.y)
+    Rect(x, y, a.right.max(b.right) - x, a.bottom.max(b.bottom) - y)
+  }
 }
 
 /** Transient, per-output pointer interaction. The map never becomes a keyboard popup. */
@@ -27,6 +33,8 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   private var motion = new WorkspaceMotion
   private var scroll = Option.empty[Float]
   private var pages = Map.empty[Long, Int]
+  private var jump = false
+  private var reserved = Option.empty[Rect]
   private var pointer = Option.empty[Point]
   private var pressed = Option.empty[Hit]
   private var middle = Option.empty[Long]
@@ -49,7 +57,11 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     // Chrome.attached translates the content while the panel is sliding into view.
     frame.hit(if (frame.panel.contains(p)) Point(p.x - dx, p.y) else p)
   }
-  private def target = painted.flatMap(hit(_, slide))
+  private def target = painted.flatMap(hit(_, slide)).filter {
+    // A frame callback can still be pending when the desktop reports a closed window.
+    case Hit.Tile(id) => motion.geometry.live(id)
+    case _ => true
+  }
   private def railId = rail.hovered
     .filter(_.startsWith("workspace-"))
     .flatMap(_.stripPrefix("workspace-").toLongOption)
@@ -102,6 +114,8 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     middle = None
     pointer = None
     painted = None
+    reserved = None
+    jump = false
     previous = None
     pages = Map.empty
     scroll = None
@@ -109,6 +123,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
 
   private def show(id: Long, expanded: Boolean, now: Long): Unit = {
     motion.opening(now, expanded)
+    reserved = None
     closeBy = Long.MaxValue
     selected = Some(id)
     collapseTo = None
@@ -120,6 +135,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   }
 
   private def expand(value: Boolean): Unit = {
+    reserved = None
     // Keep the expanded view anchored until collapse. The chosen row may have left the rail.
     if (!value)
       selected = collapseTo.filter(id => rail.bounds(s"workspace-$id").isDefined).orElse(selected)
@@ -159,7 +175,11 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       hit.flatMap {
         case Hit.Toggle => expand(!full); None
         case Hit.Expand(_) => expand(true); None
-        case Hit.Page(id, first) => pages = pages.updated(id, first); dirty = true; None
+        case Hit.Page(id, first) =>
+          pages = pages.updated(id, first)
+          jump = true
+          dirty = true
+          None
         case Hit.Tile(id) =>
           if (full) collapseTo = painted.flatMap(_.workspaceOf(id))
           Some(Message.Window(id))
@@ -172,6 +192,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
 
   def wheel(delta: Float): Unit = painted.filter(f => full && f.overflow > 0).foreach { f =>
     scroll = Some((f.scroll + 4 * delta).max(0).min(f.overflow))
+    jump = true
     dirty = true
   }
 
@@ -214,7 +235,8 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     def width(expanded: Boolean) =
       (metrics.width(WorkspaceMapView.toggle(state.labels, expanded), WorkspaceMapView.small) + 44)
         .min(area.w * .4f)
-    val frame = WorkspaceLayout.layout(
+    val modules = rail.childBounds.collect { case (key, r) if key != "rail-background" => r }
+    def layout(spread: Float, offset: Float) = WorkspaceLayout.layout(
       area,
       bar,
       spaces,
@@ -222,24 +244,48 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       index,
       rail.bounds(s"workspace-$id").get,
       rail.bounds("workspaces").get,
-      motion.spread,
+      spread,
       scroll,
       pages,
-      width(false) * (1 - motion.spread) + width(true) * motion.spread,
-      rail.childBounds.collect { case (key, r) if key != "rail-background" => r },
-      motion.offset(index),
+      width(false) * (1 - spread) + width(true) * spread,
+      modules,
+      offset,
     )
-    val placed = motion.reflow(frame, now, state.theme.motion)
+    val frame = layout(motion.spread, motion.offset(index))
+    val animate = state.theme.motion && !jump && painted.forall(_.rail == frame.rail)
+    jump = false
+    val placed = motion.reflow(frame, now, animate)
+    // Reserve both endpoints once. The input region continues to follow the visible panel.
+    if (!motion.resizing) reserved = None
+    else {
+      val start = reserved.getOrElse(painted.getOrElse(placed).bounds)
+      val end =
+        if (motion.changingMode && reserved.isEmpty) layout(if (full) 1 else 0, 0).bounds
+        else frame.bounds
+      reserved = Some(WorkspaceMap.enclose(start, end))
+    }
     val eligible = if (bar.workspacePreviews) WorkspacePreview.demand(placed) else Vector.empty
     requested = if (motion.closing) eligible.filter(w => ready(w.id)) else eligible
-    if (motion.images(requested.iterator.map(_.id).filter(ready).toSet, now, state.theme.motion))
+    val shown = requested.iterator.map(_.id).filter(ready).toSet
+    // A shrinking tile may finish fading to its icon. Closed and hidden windows drop immediately.
+    if (
+      motion.images(
+        shown,
+        now,
+        state.theme.motion,
+        id => bar.workspacePreviews && ready(id) && motion.geometry.live(id),
+      )
+    )
       dirty = true
+    if (motion.hasFadingPhotos)
+      requested ++= placed.rows.flatMap(_.tiles.collect { case (w, _) if motion.fading(w.id) => w })
     // Track a tile passing under a still pointer. Clicks continue to use the last painted frame.
     motion.feedback(placed, hit(placed, offset(placed)), now, state.theme.motion)
     placed
   }
 
   def input(frame: Frame): Vector[Rect] = if (motion.closing) Vector.empty else frame.input
+  def bufferBounds(frame: Frame): Rect = reserved.getOrElse(frame.bounds)
 
   def changed(state: Model, frame: Frame): Boolean =
     dirty || motion.moving || !painted.contains(frame) || previous.forall(m =>

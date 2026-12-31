@@ -269,7 +269,15 @@ class WorkspaceMapSuite extends FunSuite {
     assertEquals(line(motion.reflow(right, 50000000, false)), line(right))
     assert(!motion.moving)
     motion.reflow(left, 60000000, true)
-    assertEquals(row(motion.reflow(at(-2000), 70000000, true)).viewport, None)
+    val hidden = at(-2000)
+    motion.reflow(hidden, 70000000, true)
+    val fading = line(motion.reflow(hidden, 100000000, true)).opacity
+    assert(fading > 0 && fading < 1)
+    assertEquals(row(motion.reflow(hidden, 500000000, true)).viewport, None)
+    motion.reflow(left, 510000000, true)
+    val appearing = line(motion.reflow(left, 540000000, true))
+    assert(appearing.opacity > 0 && appearing.opacity < 1)
+    assertEquals(line(motion.reflow(left, 900000000, true)), line(left))
     assert(!motion.moving)
   }
 
@@ -428,6 +436,20 @@ class WorkspaceMapSuite extends FunSuite {
     assert(!m.moving)
   }
 
+  test("only a live tile can finish fading from its snapshot back to its icon") {
+    val m = new WorkspaceMotion
+    m.images(Set(1L, 2L), 0, false)
+    m.images(Set.empty, 10000000, true, _ == 1L)
+    m.images(Set.empty, 50000000, true, _ == 1L)
+    assert(m.fading(1) && m.photo(1) > 0 && m.photo(1) < 1)
+    assertEquals(m.photo(2), 0f)
+    val small = Rect(0, 0, 75, 80)
+    assertEquals(WorkspacePreview.fit(small, 1.5f), None)
+    assert(WorkspacePreview.fit(small, 1.5f, true).isDefined)
+    m.images(Set.empty, 500000000, true, _ == 1L)
+    assert(!m.hasFadingPhotos && !m.moving)
+  }
+
   test("capture buffer sizes are bounded before any stride or allocation arithmetic") {
     import waike.platform.WindowCapture.validSize
     assert(validSize(3840, 2160))
@@ -560,6 +582,153 @@ class WorkspaceMapSuite extends FunSuite {
     assert(tile(moving).x > tile(b).x && tile(moving).x < tile(a).x)
     assertEquals(moving.hit(center(tile(moving))), Some(Hit.Tile(2)))
     assertEquals(tile(m.reflow(b, 800000000, true)), tile(b))
+    assert(!m.moving)
+  }
+
+  private def columnsOf(n: Int) = Vector.tabulate(n)(i => window(i + 1, i + 1, 1, 960, 600))
+  private def expanded(ws: Vector[Window], workspaces: Vector[waike.desktop.Workspace] = spaces) =
+    layout(screen, Bar(), workspaces, ws, 2, anchor, group, 1, None, Map.empty, 110)
+  private def rowOf(f: Frame, id: Long) = f.rows.find(_.space.id == id).get
+  private def tileOf(f: Frame, id: Long) = f.rows.flatMap(_.tiles).find(_._1.id == id).get._2
+
+  test("expanded windows, rows and frame resize together in both directions") {
+    val pairs = Vector(1 -> 2, 2 -> 3, 3 -> 4, 5 -> 6, 6 -> 7, 7 -> 8)
+    for ((from, to) <- pairs ++ pairs.map(_.swap)) {
+      val m = new WorkspaceMotion
+      val a = expanded(columnsOf(from))
+      val b = expanded(columnsOf(to))
+      m.reflow(a, 0, true)
+      val first = m.reflow(b, 10000000, true)
+      assertEquals(first.panel, a.panel)
+      assertEquals(tileOf(first, 1), tileOf(a, 1))
+      val mid = m.reflow(b, 50000000, true)
+      assert(m.moving)
+      assert(mid.panel != a.panel && mid.panel != b.panel)
+      val card = tileOf(mid, 1)
+      assert(card != tileOf(a, 1) && card != tileOf(b, 1))
+      assertEquals(mid.hit(center(card)), Some(Hit.Tile(1L)))
+      assertEqualsFloat(rowOf(mid, 12).label.cy, rowOf(mid, 12).rect.cy, .001f)
+      assertEqualsFloat(mid.toggle.right, mid.panel.right - 12, .001f)
+      assertEqualsFloat(mid.body.w, mid.panel.w - 28, .001f)
+      assertEquals(m.reflow(b, 800000000, true), b)
+      assert(!m.moving)
+    }
+  }
+
+  test("reserve one buffer extent through a resize while input tracks the panel") {
+    val metrics = new Metrics { def width(text: String, font: Font): Float = text.length * 7f }
+    val s = new Screen(output, Bar(), model.theme, metrics)
+    val m = new WorkspaceMap(output, s.rail, metrics)
+    def step(n: Int, now: Long): Frame = {
+      val state = model.copy(desktop = model.desktop.copy(windows = columnsOf(n)))
+      s.update(state, screen, screen, Size(376, 100), now)
+      if (!m.visible) {
+        s.rail.move(center(s.rail.bounds("workspace-12").get))
+        m.railButton(PointerButton.Middle, true, now)
+        m.railButton(PointerButton.Middle, false, now)
+      }
+      m.tick(now, state, false)
+      m.frame(now, state, screen)
+    }
+    val small = step(5, 0)
+    val first = step(6, 500000000L)
+    val reserved = m.bufferBounds(first)
+    assert(reserved.w > small.bounds.w)
+    for (ms <- Seq(20, 45, 90)) {
+      val frame = step(6, 500000000L + ms * 1000000L)
+      assertEquals(m.bufferBounds(frame), reserved)
+      assertEquals(m.input(frame).head, frame.panel)
+      assert(frame.bounds.w > small.bounds.w && frame.bounds.w < reserved.w)
+    }
+    val large = step(6, 1100000000L)
+    assertEquals(large.bounds, reserved)
+    step(5, 1200000000L)
+    assertEquals(m.bufferBounds(step(5, 1250000000L)), reserved)
+    val done = step(5, 1750000000L)
+    assertEquals(m.bufferBounds(done), small.bounds)
+  }
+
+  test("an empty row and its first card crossfade and can reverse before settling") {
+    val m = new WorkspaceMotion
+    val a = expanded(Vector.empty)
+    val b = expanded(columnsOf(1))
+    m.reflow(a, 0, true)
+    m.reflow(b, 10000000, true)
+    val mid = m.reflow(b, 50000000, true)
+    val alpha = m.geometry.tileOpacity(1)
+    assert(alpha > 0 && alpha < 1)
+    assertEqualsFloat(m.geometry.empty(12), 1 - alpha, .001f)
+    assert(tileOf(mid, 1).w < tileOf(b, 1).w)
+    val removed = m.reflow(a, 50000000, true)
+    assertEquals(removed.panel, mid.panel)
+    assertEquals(removed.workspaceOf(1), None)
+    assertEquals(WorkspacePreview.demand(removed), Vector.empty)
+    assert(!m.geometry.live(1))
+    assertEquals(m.geometry.departingTiles.toList, List(tileOf(mid, 1) -> alpha))
+    assertEquals(m.reflow(a, 700000000, true), a)
+    assert(m.geometry.departingTiles.isEmpty && !m.moving)
+  }
+
+  test("a window crossing another workspace stays on top for painting and input") {
+    val m = new WorkspaceMotion
+    val a = expanded(columnsOf(2))
+    val b = expanded(columnsOf(2).updated(0, columnsOf(1).head.copy(workspace = Some(14L))))
+    m.reflow(a, 0, true)
+    val first = m.reflow(b, 10000000, true)
+    assertEquals(tileOf(first, 1), tileOf(a, 1))
+    val mid = m.reflow(b, 40000000, true)
+    val tile = tileOf(mid, 1)
+    assertEquals(mid.transfers, Set(1L))
+    assertEquals(mid.workspaceOf(1), Some(14L))
+    assert(!rowOf(mid, 14).rect.contains(center(tile)))
+    assertEquals(mid.hit(center(tile)), Some(Hit.Tile(1L)))
+    assert(m.geometry.departingTiles.isEmpty)
+    assertEquals(m.reflow(b, 800000000, true), b)
+    assert(!m.moving)
+  }
+
+  test("row order follows workspace IDs, and removed rows leave no input") {
+    val m = new WorkspaceMotion
+    val ws = columnsOf(2)
+    val a = expanded(ws)
+    val b = expanded(ws, spaces.reverse)
+    m.reflow(a, 0, true)
+    m.reflow(b, 10000000, true)
+    val mid = m.reflow(b, 50000000, true)
+    val id = spaces.head.id
+    assert(rowOf(mid, id).rect.cy > rowOf(a, id).rect.cy)
+    assert(rowOf(mid, id).rect.cy < rowOf(b, id).rect.cy)
+    val c = expanded(ws, spaces.reverse.dropRight(1))
+    val removed = m.reflow(c, 60000000, true)
+    assert(!removed.rows.exists(_.space.id == id))
+    assert(m.geometry.departingRows.nonEmpty)
+    m.reflow(c, 600000000, true)
+    assert(m.geometry.departingRows.isEmpty && !m.moving)
+    m.reflow(b, 610000000, true)
+    m.reflow(b, 650000000, true)
+    assert(m.geometry.rowOpacity(id) > 0 && m.geometry.rowOpacity(id) < 1)
+    assertEquals(m.reflow(b, 660000000, false), b)
+    assert(!m.moving)
+  }
+
+  test("active workspace and window focus fade without displacing hit targets") {
+    val m = new WorkspaceMotion
+    def at(w: Long, id: Long) = expanded(
+      columnsOf(2).map(t => t.copy(focused = t.id == w)),
+      spaces.map(s => s.copy(active = s.id == id)),
+    )
+    val a = at(1, 12)
+    val b = at(2, 13)
+    m.reflow(a, 0, true)
+    m.reflow(b, 10000000, true)
+    assertEquals(m.reflow(b, 50000000, true), b)
+    val g = m.geometry
+    assert(g.focus(1) > 0 && g.focus(2) > 0)
+    assertEqualsFloat(g.focus(1) + g.focus(2), 1, .001f)
+    assert(g.active(12) > 0 && g.active(13) > 0)
+    m.reflow(b, 60000000, false)
+    assertEquals(g.active(13), 1f)
+    assertEquals(g.focus(1), 0f)
     assert(!m.moving)
   }
 

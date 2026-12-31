@@ -17,7 +17,13 @@ private[shell] object WorkspaceLayout {
   }
 
   /** Horizontal extent on the map and the rise of each end in logical pixels. */
-  final case class Viewport(left: Float, right: Float, leftRise: Float, rightRise: Float)
+  final case class Viewport(
+      left: Float,
+      right: Float,
+      leftRise: Float,
+      rightRise: Float,
+      opacity: Float = 1,
+  )
 
   final case class Row(
       space: Workspace,
@@ -44,10 +50,20 @@ private[shell] object WorkspaceLayout {
       scroll: Float,
       overflow: Float,
       marker: Float,
+      transfers: Set[Long] = Set.empty,
   ) {
     def input: Vector[Rect] = if (spread == 0) Vector(panel) else Vector(panel, strip)
     def workspaceOf(window: Long): Option[Long] =
       rows.find(_.tiles.exists(_._1.id == window)).map(_.space.id)
+    // A window moving between rows is drawn above both. Hit it in the same stacking order.
+    val crossing: Vector[(Row, Window, Rect)] =
+      if (transfers.isEmpty) Vector.empty
+      else
+        rows.flatMap(row =>
+          row.tiles.collect {
+            case (w, rect) if transfers(w.id) => (row, w, rect)
+          }
+        )
     def bounds: Rect = {
       val y = strip.y.min(panel.y)
       Rect(rail.x.min(panel.x), y, panel.w + rail.w, panel.bottom.max(strip.bottom) - y)
@@ -55,13 +71,16 @@ private[shell] object WorkspaceLayout {
     def hit(point: Point): Option[Hit] = {
       if (toggle.contains(point)) Some(Hit.Toggle)
       else if (spread > .65f && strip.contains(point))
-        rows
+        rows.reverseIterator
           .find(_.label.contains(point))
           .filter(_ => point.y >= body.y && point.y < body.bottom)
           .map(row => Hit.Space(row.space.id))
       else if (!body.contains(point)) None
-      else
-        rows.find(_.rect.contains(point)).flatMap { row =>
+      else {
+        val front = crossing.reverseIterator.collectFirst {
+          case (_, w, r) if r.contains(point) => Hit.Tile(w.id)
+        }
+        front.orElse(rows.reverseIterator.find(_.rect.contains(point)).flatMap { row =>
           if (row.dim > .35f) Some(Hit.Expand(row.space.id))
           else if (row.tiles.isEmpty) Some(Hit.Space(row.space.id))
           else
@@ -70,7 +89,8 @@ private[shell] object WorkspaceLayout {
               .orElse(row.tiles.reverseIterator.collectFirst {
                 case (w, r) if r.contains(point) => Hit.Tile(w.id)
               })
-        }
+        })
+      }
     }
   }
 
