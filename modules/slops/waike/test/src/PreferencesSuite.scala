@@ -459,6 +459,7 @@ class PreferencesSuite extends FunSuite {
       left.reserve.set(_, false),
       left.workspace.set(_, WorkspaceStyle.Dots),
       left.empty.set(_, false),
+      left.previews.set(_, false),
       left.date.set(_, ClockDate.MonthDay),
       left.battery.set(_, true),
       left.light.set(_, false),

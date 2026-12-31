@@ -124,6 +124,7 @@ private[waike] object Catalog {
       "图标 数字 圆点 icons numbers dots",
     ),
     "modules.show_empty" -> Title("Show empty workspaces", "显示空工作区", Icons.overview),
+    "modules.workspace_previews" -> Title("Window snapshots", "窗口快照", Icons.windows, "预览 previews"),
     "modules.clock_date" -> Title("Clock date", "时钟日期", Icons.calendar, "月日 时间 time"),
     "modules.hide_full_battery" -> Title("Hide full battery", "满电时隐藏电池", Icons.battery, "电量"),
     "modules.show_light" -> Title("Brightness slider", "显示亮度滑块", Icons.sun, "背光 light"),

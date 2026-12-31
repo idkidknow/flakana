@@ -38,7 +38,11 @@ private[preferences] final class ListPages(form: Form) {
     val options = m match {
       case Module.Launcher => group(choices(display.menuTab, MenuTab.values.toVector))
       case Module.Workspaces =>
-        group(choices(display.workspace, WorkspaceStyle.values.toVector), toggle(display.empty))
+        group(
+          choices(display.workspace, WorkspaceStyle.values.toVector),
+          toggle(display.empty),
+          toggle(display.previews, words("Show a still image of each window", "在工作区地图中显示窗口静态画面")),
+        )
       case Module.Windows => group(toggle(display.windowIcon))
       case Module.Clock =>
         group(choices(display.date, ClockDate.values.toVector), toggle(display.clock12H))

@@ -23,7 +23,6 @@ private[shell] object WorkspaceMapView {
       bar: Bar,
       motion: WorkspaceMotion,
       images: Map[Long, WindowImage],
-      sharing: Boolean,
   ): Unit = {
     val theme = state.theme
     val p = theme.colors
@@ -65,7 +64,7 @@ private[shell] object WorkspaceMapView {
       val header = Rect(r.x + 16, button.y, (button.x - r.x - 24).max(1), button.h)
       val pointed = motion.pointed
         .flatMap(id => state.desktop.windows.find(_.id == id))
-        .filter(w => !sharing && w.title.nonEmpty)
+        .filter(_.title.nonEmpty)
       def heading(caption: String, count: String, opacity: Float): Unit = if (opacity > 0) {
         c.text(caption, header, title, p.text.fade(opacity))
         val end = header.x + c.width(caption, title) + 10
@@ -114,7 +113,7 @@ private[shell] object WorkspaceMapView {
               c.text(words("Empty workspace", "空工作区"), rect, small, p.muted, Align.Center)
             }
             row.tiles.foreach { (w, tile) =>
-              window(c, state, w, tile, row, motion, images.get(w.id), sharing)
+              window(c, state, w, tile, row, motion, images.get(w.id))
             }
             row.arrows.foreach { (hit, area) =>
               c.icon(
@@ -181,7 +180,6 @@ private[shell] object WorkspaceMapView {
       row: Row,
       motion: WorkspaceMotion,
       image: Option[WindowImage],
-      sharing: Boolean,
   ): Unit = {
     val p = state.theme.colors
     val app = state.appFor(w.app)
@@ -198,13 +196,13 @@ private[shell] object WorkspaceMapView {
     val stroke = if (w.focused) 2f else 1f
     c.rect(rect, fill.mix(p.text, .065f * hover), radius)
     val name = app.fold(w.app)(_.name)
-    val caption = if (!sharing && w.title.nonEmpty) w.title else name
+    val caption = if (w.title.nonEmpty) w.title else name
     def icon(area: Rect, ink: Color): Unit =
       if (!file.exists(c.image(_, area)))
         Icons.symbol(c, name, w.app, area, ink, app.fold("")(_.command))
 
     val preview = for {
-      img <- image if !sharing
+      img <- image
       plan <- WorkspacePreview.fit(rect, img.aspect)
     } yield (img, plan)
     val alpha = if (preview.isDefined) motion.photo(w.id) else 0f

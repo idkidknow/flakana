@@ -278,6 +278,19 @@ class SettingsUISuite extends FunSuite {
     assert(Fields.output(right).trayLimit.locked(h.editor.values))
   }
 
+  test("window snapshots can be disabled for just the selected display") {
+    val h = new Harness()
+    h.click("page-modules")
+    h.click("customize-Workspaces")
+    h.click("display-profiles")
+    h.click("choose-display-" + right)
+    h.click("edit-modules.workspace_previews")
+    assert(!h.editor.values.bar(right).workspacePreviews)
+    assert(h.editor.values.bar(left).workspacePreviews)
+    h.key(Key.Undo)
+    assert(h.editor.values.bar(right).workspacePreviews)
+  }
+
   test("returning to Changes restores the display and the closest surviving row") {
     val h = new Harness()
     h.click("page-bar")

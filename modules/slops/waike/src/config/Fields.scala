@@ -439,6 +439,10 @@ object Fields {
       )
     val empty: Field[Boolean] =
       bar("modules.show_empty", boolean)(_.showEmpty)((b, a) => b.copy(showEmpty = a))
+    val previews: Field[Boolean] =
+      bar("modules.workspace_previews", boolean)(_.workspacePreviews)((b, a) =>
+        b.copy(workspacePreviews = a)
+      )
     val date: Field[ClockDate] =
       bar(
         "modules.clock_date",
@@ -506,7 +510,7 @@ object Fields {
     val layout: Vector[Field[?]] = Vector(enabled, side, width, margin, reserve)
     def options(module: Module): Vector[Field[?]] = module match {
       case Module.Launcher => Vector(menuTab)
-      case Module.Workspaces => Vector(workspace, empty)
+      case Module.Workspaces => Vector(workspace, empty, previews)
       case Module.Windows => Vector(windowIcon)
       case Module.Clock => Vector(date, clock12H)
       case Module.Media => Vector(mediaCover)

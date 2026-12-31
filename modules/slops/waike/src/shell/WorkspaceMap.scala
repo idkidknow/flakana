@@ -188,6 +188,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
 
   def frame(now: Long, state: Model, area: Size, ready: Set[Long] = Set.empty): Frame = {
     val id = selected.get
+    val bar = state.bar(name)
     val spaces = state.workspaces(name)
     val index = spaces.indexWhere(_.id == id)
     def width(expanded: Boolean) =
@@ -195,7 +196,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
         .min(area.w * .4f)
     val frame = WorkspaceLayout.layout(
       area,
-      state.bar(name),
+      bar,
       spaces,
       state.desktop.windows,
       index,
@@ -209,8 +210,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       motion.offset(index),
     )
     val placed = motion.reflow(frame, now, state.theme.motion)
-    val sharing = state.desktop.sharedOutputs.valuesIterator.contains(name)
-    val eligible = if (sharing) Vector.empty else WorkspacePreview.demand(placed)
+    val eligible = if (bar.workspacePreviews) WorkspacePreview.demand(placed) else Vector.empty
     requested = if (motion.closing) eligible.filter(ready) else eligible
     if (motion.images(requested.iterator.filter(ready).toSet, now, state.theme.motion)) dirty = true
     // Track a tile passing under a still pointer. Clicks continue to use the last painted frame.
@@ -222,8 +222,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
 
   def changed(state: Model, frame: Frame): Boolean =
     dirty || motion.moving || !painted.contains(frame) || previous.forall(m =>
-      m.theme != state.theme || m.apps != state.apps || m.settings != state.settings ||
-        m.desktop.sharedOutputs != state.desktop.sharedOutputs
+      m.theme != state.theme || m.apps != state.apps || m.settings != state.settings
     )
 
   def paint(c: Canvas, state: Model, frame: Frame, images: Map[Long, WindowImage]): Unit = {
@@ -231,14 +230,6 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     previous = Some(state)
     dirty = motion.moving
     slide = offset(frame)
-    WorkspaceMapView.paint(
-      c,
-      frame,
-      state,
-      state.bar(name),
-      motion,
-      images,
-      state.desktop.sharedOutputs.valuesIterator.contains(name),
-    )
+    WorkspaceMapView.paint(c, frame, state, state.bar(name), motion, images)
   }
 }

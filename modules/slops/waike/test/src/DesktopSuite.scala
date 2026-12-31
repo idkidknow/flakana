@@ -114,25 +114,6 @@ class DesktopSuite extends FunSuite {
     assertEquals(detached.windows.head.layout, WindowLayout())
   }
 
-  test("output casts follow stream IDs, including target changes and full replacement") {
-    val sharing = initial.update(ujson.read("""{"CastsChanged":{"casts":[
-      {"stream_id":1,"target":{"Output":{"name":"DP-1"}}},
-      {"stream_id":2,"target":{"Window":{"id":7}}}]}}"""))
-    assertEquals(sharing.sharedOutputs, Map(1L -> "DP-1"))
-    val changed = sharing.update(ujson.read("""{"CastStartedOrChanged":{"cast":{
-      "stream_id":1,"target":{"Output":{"name":"eDP-1"}}}}}"""))
-    assertEquals(changed.sharedOutputs, Map(1L -> "eDP-1"))
-    assert(changed.update(ujson.read("""{"CastStopped":{"stream_id":1}}""")).sharedOutputs.isEmpty)
-    assert(changed.update(ujson.read("""{"CastsChanged":{"casts":[]}}""")).sharedOutputs.isEmpty)
-    assert(
-      changed
-        .update(ujson.read("""{"CastStartedOrChanged":{"cast":{
-      "stream_id":1,"target":{"Nothing":{}}}}}"""))
-        .sharedOutputs
-        .isEmpty
-    )
-  }
-
   test("focus timestamps survive title changes and update with nanosecond precision") {
     val snapshot = initial.update(ujson.read("""{"WindowsChanged":{"windows":[
       {"id":7,"focus_timestamp":{"secs":12,"nanos":913}},

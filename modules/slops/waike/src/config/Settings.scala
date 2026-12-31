@@ -76,6 +76,7 @@ final case class Bar(
     ),
     wallpaper: Background = Background.External,
     workspaceStyle: WorkspaceStyle = WorkspaceStyle.Numbers,
+    workspacePreviews: Boolean = true,
     showLight: Boolean = true,
     hideFullBattery: Boolean = false,
     clockDate: ClockDate = ClockDate.Day,
