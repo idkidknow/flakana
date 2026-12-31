@@ -26,6 +26,7 @@ final case class WindowLayout(
     position: Option[(Int, Int)] = None,
     tileSize: Option[(Double, Double)] = None,
     windowSize: Option[(Double, Double)] = None,
+    viewPosition: Option[(Double, Double)] = None,
 ) {
   def aspect: Option[Double] = windowSize.orElse(tileSize).map((w, h) => w / h)
 }
@@ -191,6 +192,7 @@ object Niri {
       },
       pair("tile_size").filter((x, y) => x > 0 && y > 0),
       pair("window_size").filter((x, y) => x > 0 && y > 0),
+      pair("tile_pos_in_workspace_view"),
     )
   }
 

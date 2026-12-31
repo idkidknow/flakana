@@ -13,6 +13,7 @@ private[shell] final class WorkspaceMotion {
   private val icons = mutable.Map.empty[Long, Spring]
   private val headings = mutable.Map.empty[WorkspaceMotion.Heading, Spring]
   private val tiles = mutable.Map.empty[(Long, Long), SpringRect]
+  private val indicators = mutable.Map.empty[Long, WorkspaceMotion.Indicator]
   private val photos = mutable.Map.empty[Long, Spring]
   private var hovered = Option.empty[Long]
   private var rowSizes = Map.empty[Long, Size]
@@ -52,7 +53,7 @@ private[shell] final class WorkspaceMotion {
     aim.moving || expansion.moving || reveal.moving ||
       hover.valuesIterator.exists(_.moving) || icons.valuesIterator.exists(_.moving) ||
       headings.valuesIterator.exists(_.moving) || tiles.valuesIterator.exists(_.moving) ||
-      photos.valuesIterator.exists(_.moving)
+      photos.valuesIterator.exists(_.moving) || indicators.valuesIterator.exists(_.moving)
 
   def layout(index: Int, full: Boolean, now: Long, enabled: Boolean): Unit = {
     aim.to(index.toFloat, now, Spring.Layout, enabled && !fresh)
@@ -81,9 +82,14 @@ private[shell] final class WorkspaceMotion {
         else position.snap(local)
         w -> position.advance(now).offset(area.x, area.y)
       }
-      row.copy(tiles = placed)
+      val line = row.viewport.map { target =>
+        val track = indicators.getOrElseUpdate(row.space.id, new WorkspaceMotion.Indicator(target))
+        track.advance(target, now, stable)
+      }
+      row.copy(tiles = placed, viewport = line)
     }
     tiles.filterInPlace((key, _) => live.contains(key))
+    indicators.filterInPlace((id, _) => rows.exists(r => r.space.id == id && r.viewport.isDefined))
     rowSizes = rows.map(row => row.space.id -> row.rect.size).toMap
     frame.copy(rows = rows)
   }
@@ -114,4 +120,26 @@ private[shell] final class WorkspaceMotion {
 
 private[shell] object WorkspaceMotion {
   final case class Heading(index: Int, name: String, windows: Int)
+
+  private final class Indicator(initial: Viewport) {
+    private val left = new Spring(initial.left)
+    private val right = new Spring(initial.right)
+    private val leftRise = new Spring(initial.leftRise)
+    private val rightRise = new Spring(initial.rightRise)
+
+    def moving: Boolean = left.moving || right.moving || leftRise.moving || rightRise.moving
+
+    def advance(target: Viewport, now: Long, animate: Boolean): Viewport = {
+      def follow(spring: Spring, value: Float): Float = {
+        spring.to(value, now, Spring.Resize, animate)
+        spring.advance(now)
+      }
+      Viewport(
+        follow(left, target.left),
+        follow(right, target.right),
+        follow(leftRise, target.leftRise),
+        follow(rightRise, target.rightRise),
+      )
+    }
+  }
 }

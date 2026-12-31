@@ -13,6 +13,10 @@ private[shell] object WorkspaceLayout {
     case Tile(id: Long)
     case Page(id: Long, start: Int)
   }
+
+  /** Horizontal extent on the map and the rise of each end in logical pixels. */
+  final case class Viewport(left: Float, right: Float, leftRise: Float, rightRise: Float)
+
   final case class Row(
       space: Workspace,
       rect: Rect,
@@ -21,6 +25,7 @@ private[shell] object WorkspaceLayout {
       label: Rect,
       dim: Float,
       emphasis: Float,
+      viewport: Option[Viewport],
   )
 
   final case class Frame(
@@ -71,6 +76,39 @@ private[shell] object WorkspaceLayout {
     placed.groupBy(_.layout.position.get._1).toVector.sortBy(_._1).map { (_, column) =>
       column.sortBy(w => (w.layout.position.get._2, w.id))
     } ++ loose.sortBy(w => (w.floating, w.id)).map(Vector(_))
+  }
+
+  /** Project each tile separately: minimum target sizes, stacks and paging rule out a single
+   *  desktop-to-map scale. Off-screen columns still occupy their places but have no view position.
+   */
+  def viewport(tiles: Vector[(Window, Rect)], outputWidth: Float): Option[Viewport] = {
+    val tiled = tiles.filter((w, _) => !w.floating && w.layout.position.isDefined)
+    val spans = tiled.flatMap { (w, r) =>
+      for {
+        (x, _) <- w.layout.viewPosition
+        (width, _) <- w.layout.tileSize
+        if x < outputWidth && x + width > 0
+      } yield {
+        val left = r.x + r.w * (-x / width).max(0).toFloat
+        val right = r.x + r.w * ((outputWidth - x) / width).min(1).toFloat
+        (r, left, right)
+      }
+    }
+    if (spans.isEmpty) None
+    else {
+      val (first, left, _) = spans.minBy(_._2)
+      val (last, _, right) = spans.maxBy(_._3)
+      // Ignore subpixel rounding near a window edge. A gap between columns has flat ends.
+      val clipped = left - tiled.head._2.x > 1 || tiled.last._2.right - right > 1
+      Option.when(clipped && right > left) {
+        Viewport(
+          left,
+          right,
+          if (left - first.x > 1) 2f else 0f,
+          if (last.right - right > 1) 2f else 0f,
+        )
+      }
+    }
   }
 
   // Preserve the original ratios until the smallest tile would be too small to click.
@@ -242,7 +280,7 @@ private[shell] object WorkspaceLayout {
         val (tiles, arrows) = mosaic(space, grid(i), rect, body.w, pages.get(space.id))
         val cy = mix(anchor.cy + (i - index) * anchor.h, rect.cy)
         val label = Rect(rail.x, cy - rect.h / 2, rail.w, rect.h)
-        Row(space, rect, tiles, arrows, label, dim, emphasis)
+        Row(space, rect, tiles, arrows, label, dim, emphasis, viewport(tiles, area.w))
       }
     }.toVector
     Frame(

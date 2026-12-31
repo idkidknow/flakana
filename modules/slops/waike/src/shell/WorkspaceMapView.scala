@@ -126,6 +126,15 @@ private[shell] object WorkspaceMapView {
           }
         }
       }
+      // The last row's line lives in the panel padding, just beyond the body clip.
+      f.rows.foreach { row =>
+        if (row.dim < 1 && row.rect.bottom <= f.body.bottom + .5f) {
+          val strength = if (row.space.active) 1f else .6f
+          row.viewport.foreach { line =>
+            indicator(c, line, row.rect.bottom + 5, p.accent.fade(strength * (1 - row.dim)))
+          }
+        }
+      }
       if (f.spread > 0 && f.overflow > 0) {
         val height = f.body.h
         val scale = height / (height + f.overflow)
@@ -134,6 +143,32 @@ private[shell] object WorkspaceMapView {
           p.muted.opacity(.5f * f.spread),
           2,
         )
+      }
+    }
+  }
+
+  private def indicator(c: Canvas, line: Viewport, y: Float, color: Color): Unit = {
+    val a = line.left + 1
+    val b = line.right - 1
+    if (b <= a) return
+    if (line.leftRise == 0 && line.rightRise == 0) c.line(a, y, b, y, color, 2)
+    else {
+      // Fade only the raised tips. Short intersections must leave room for both curves.
+      val run = ((b - a) / 2).min(7)
+      c.gradient(Point(a, y - 5), Point(a, y - .5f), color.fade(0), color.fade(.55f), color) {
+        c.path(Color.White, 2) { path =>
+          path.move(a, y - line.leftRise)
+          path.cubic(a + run * .22f, y - line.leftRise / 3, a + run * .55f, y, a + run, y)
+          path.line(b - run, y)
+          path.cubic(
+            b - run * .55f,
+            y,
+            b - run * .22f,
+            y - line.rightRise / 3,
+            b,
+            y - line.rightRise,
+          )
+        }
       }
     }
   }

@@ -87,6 +87,8 @@ Hover over a bar icon to see its status. Linger a little longer to see available
 
 The map expands next to the workspace group in the bar. Its rows and columns stay in the same place whichever workspace you open it from. Scroll to reach more rows and use the arrows on a crowded row to page through columns. Moving focus or loading a thumbnail leaves the click targets in place.
 
+When tiled windows extend past the screen, a line under the row marks the visible range. An end curves up where the screen edge cuts through a window. The active workspace has a brighter line.
+
 On supported versions of niri, Waike takes a single snapshot for each visible window large enough to preview. Snapshots stay in memory and are released when they leave the map or the map closes. Small tiles and unavailable previews show app icons. When niri reports that a monitor is being shared, Waike hides snapshots and window titles in that monitor’s map.
 
 ### Searching in Home

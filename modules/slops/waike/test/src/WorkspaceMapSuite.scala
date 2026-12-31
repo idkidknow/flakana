@@ -135,6 +135,80 @@ class WorkspaceMapSuite extends FunSuite {
     }
   }
 
+  private def atX(w: Window, x: Double): Window =
+    w.copy(layout = w.layout.copy(viewPosition = Some(x -> 0.0)))
+
+  test("viewport edges follow individual tile widths and curl only inside clipped windows") {
+    val a = window(1, 1, 1, 600, 700)
+    val b = window(2, 2, 1, 1200, 700)
+    val left = Rect(10, 0, 100, 80)
+    val right = Rect(118, 0, 160, 80)
+    val floating = atX(a.copy(id = 3, floating = true), 5) -> Rect(286, 0, 110, 80)
+    def view(x: Double, width: Float) = viewport(
+      Vector(atX(a, x) -> left, atX(b, x + 620) -> right, floating),
+      width,
+    )
+    assertEquals(view(-300, 920), Some(Viewport(60, 198, 2, 2)))
+    assertEquals(view(0, 1220), Some(Viewport(10, 198, 0, 2)))
+    assertEquals(view(-300, 1520), Some(Viewport(60, 278, 2, 0)))
+    assertEquals(view(0, 610), Some(Viewport(10, 110, 0, 0)))
+    assertEquals(view(0, 1820), None)
+    assertEquals(view(-.5, 1820), None)
+    assertEquals(view(1000, 800), None)
+  }
+
+  test("off-screen columns keep their space, while a stacked column has just one span") {
+    val left = window(1, 1, 1, 600, 700) -> Rect(10, 0, 100, 80)
+    val upper = window(2, 2, 1, 600, 350) -> Rect(118, 0, 100, 37)
+    val lower = window(3, 2, 2, 600, 350) -> Rect(118, 43, 100, 37)
+    val right = window(4, 3, 1, 600, 700) -> Rect(226, 0, 100, 80)
+    val stack = Vector(upper, lower).map((w, r) => atX(w, 0) -> r)
+    assertEquals(viewport(Vector(left, upper, lower, right), 600), None)
+    assertEquals(viewport(stack, 600), None)
+    assertEquals(viewport(left +: stack :+ right, 600), Some(Viewport(118, 218, 0, 0)))
+    val next = atX(right._1, 612) -> right._2
+    assertEquals(viewport(left +: stack :+ next, 912), Some(Viewport(118, 276, 0, 2)))
+  }
+
+  test("panning animates the line and its tips without moving tiles or adding hit targets") {
+    val w = window(1, 1, 1, 2000, 900)
+    def at(x: Double) = layout(
+      screen,
+      Bar(),
+      spaces,
+      Vector(atX(w, x)),
+      2,
+      anchor,
+      group,
+      1,
+      None,
+      Map.empty,
+      110,
+    )
+    def row(f: Frame) = f.rows.find(_.space.id == 12).get
+    def line(f: Frame) = row(f).viewport.get
+    val left = at(0)
+    val right = at(-560)
+    val tile = row(left).tiles.head._2
+    assertEquals(row(right).tiles.head._2, tile)
+    assertEquals(WorkspacePreview.demand(right), WorkspacePreview.demand(left))
+    assertEquals(left.hit(Point(line(left).left + 10, tile.bottom + 5)), None)
+    val motion = new WorkspaceMotion
+    motion.reflow(left, 0, true)
+    assertEquals(line(motion.reflow(right, 10000000, true)), line(left))
+    val mid = motion.reflow(right, 40000000, true)
+    assert(motion.moving)
+    assert(line(mid).left > line(left).left && line(mid).left < line(right).left)
+    assert(line(mid).leftRise > 0 && line(mid).leftRise < 2)
+    assert(line(mid).rightRise > 0 && line(mid).rightRise < 2)
+    assertEquals(mid.hit(center(tile)), Some(Hit.Tile(1L)))
+    assertEquals(line(motion.reflow(right, 50000000, false)), line(right))
+    assert(!motion.moving)
+    motion.reflow(left, 60000000, true)
+    assertEquals(row(motion.reflow(at(-2000), 70000000, true)).viewport, None)
+    assert(!motion.moving)
+  }
+
   test("only near fits inset the whole row symmetrically, up to 14 px on each side") {
     def pair(width: Int) = {
       val ws = Vector(window(1, 1, 1, width, 114), window(2, 2, 1, width, 114))

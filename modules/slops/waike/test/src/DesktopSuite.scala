@@ -85,8 +85,10 @@ class DesktopSuite extends FunSuite {
     assertEquals(snapshot.windows.head.layout, WindowLayout(Some(1 -> 2), Some(420.5 -> 360.0)))
     assert(snapshot.windows(1).floating)
     val changed = snapshot.update(ujson.read("""{"WindowLayoutsChanged":{"changes":[
-      [9,{"pos_in_scrolling_layout":[2,1],"tile_size":[720,360],"window_size":[716,356]}],
-      [7,{"tile_size":[-1,0],"window_size":[0,50],"pos_in_scrolling_layout":null}],
+      [9,{"pos_in_scrolling_layout":[2,1],"tile_size":[720,360],"window_size":[716,356],
+          "tile_pos_in_workspace_view":[-19.5,12]}],
+      [7,{"tile_size":[-1,0],"window_size":[0,50],"pos_in_scrolling_layout":null,
+          "tile_pos_in_workspace_view":[2]}],
       [99,{}]]}}"""))
     assertEquals(changed.windows(1).layout, WindowLayout())
     val renamed = changed.update(
@@ -97,6 +99,11 @@ class DesktopSuite extends FunSuite {
     assertEquals(renamed.windows.head.layout.aspect, Some(716.0 / 356))
     assertEquals(renamed.windows.head.layout.tileSize, Some(720.0 -> 360.0))
     assertEquals(renamed.windows.head.layout.position, Some(2 -> 1))
+    assertEquals(renamed.windows.head.layout.viewPosition, Some(-19.5 -> 12.0))
+    val hidden = renamed.update(ujson.read("""{"WindowLayoutsChanged":{"changes":[
+      [9,{"pos_in_scrolling_layout":[2,1],"tile_size":[720,360],"tile_pos_in_workspace_view":null}]
+    ]}}"""))
+    assertEquals(hidden.windows.head.layout.viewPosition, None)
     assertEquals(renamed.windows.head.workspace, Some(10L))
     val detached = renamed.update(
       ujson.read(
