@@ -1,5 +1,6 @@
 package waike.shell
 
+import waike.desktop.Window
 import waike.graphics.Rect
 import WorkspaceLayout.Frame
 
@@ -33,14 +34,14 @@ private[shell] object WorkspacePreview {
     }
   }
 
-  def demand(frame: Frame): Vector[Long] =
+  def demand(frame: Frame): Vector[Window] =
     frame.rows.flatMap { row =>
       row.tiles.collect {
         case (window, tile)
             if (frame.spread > .65f || row.space.id == frame.main.id) &&
               tile.intersection(frame.body).h >= 32 &&
               fit(tile, window.layout.aspect.getOrElse(1.0).toFloat).isDefined =>
-          window.id
+          window
       }
     }
 }

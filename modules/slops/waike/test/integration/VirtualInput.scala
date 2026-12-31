@@ -146,9 +146,37 @@ object VirtualInput {
     } finally c.close(fd)
   }
 
+  final class TestWindow private[VirtualInput] (client: Client) {
+    private var nextId = 10
+
+    def rename(title: String): Unit = {
+      client.send(9, 2, string(title))
+      client.send(7, 6, Array.emptyByteArray)
+    }
+
+    def paint(color: Int, width: Int, height: Int): Unit = {
+      val pool = nextId
+      val buffer = nextId + 1
+      nextId += 2
+      val pixels = ByteBuffer.allocate(width * height * 4).order(ByteOrder.nativeOrder())
+      while (pixels.hasRemaining) pixels.putInt(0xff000000 | color)
+      val fd = checked(c.memfd_create("map-test", 1))
+      try {
+        val bytes = pixels.array()
+        assert(c.write(fd, bytes, bytes.length) == bytes.length)
+        client.send(5, 0, ints(pool, bytes.length), fd)
+      } finally c.close(fd)
+      client.send(pool, 0, ints(buffer, 0, width, height, width * 4, 0))
+      client.send(pool, 1, Array.emptyByteArray)
+      client.send(7, 1, ints(buffer, 0, 0))
+      client.send(7, 2, ints(0, 0, width, height))
+      client.send(7, 6, Array.emptyByteArray)
+    }
+  }
+
   /** A solid xdg-toplevel on nested niri. Its distinctive color must reach the map via wl_shm. */
   def window(s: Session, color: Int, title: String, width: Int = 360, height: Int = 220)(
-      test: => Unit
+      test: TestWindow => Unit
   ): Unit =
     connect(s, "wayland-2", Seq("wl_compositor", "wl_shm", "xdg_wm_base")) { client =>
       client.send(4, 0, ints(7)) // wl_surface
@@ -165,19 +193,9 @@ object VirtualInput {
           configured = true
         case _ =>
       }
-      val pixels = ByteBuffer.allocate(width * height * 4).order(ByteOrder.nativeOrder())
-      while (pixels.hasRemaining) pixels.putInt(0xff000000 | color)
-      val fd = checked(c.memfd_create("map-test", 1))
-      try {
-        val bytes = pixels.array()
-        assert(c.write(fd, bytes, bytes.length) == bytes.length)
-        client.send(5, 0, ints(10, bytes.length), fd)
-      } finally c.close(fd)
-      client.send(10, 0, ints(11, 0, width, height, width * 4, 0))
-      client.send(7, 1, ints(11, 0, 0))
-      client.send(7, 2, ints(0, 0, width, height))
-      client.send(7, 6, Array.emptyByteArray)
-      test
+      val window = new TestWindow(client)
+      window.paint(color, width, height)
+      test(window)
     }
 
   final class Selection private[VirtualInput] (fd: Int) {

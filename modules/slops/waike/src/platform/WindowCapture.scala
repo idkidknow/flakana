@@ -8,6 +8,7 @@ import scala.scalanative.posix.unistd
 import scala.scalanative.unsafe.*
 import scala.scalanative.unsigned.*
 import waike.bindings.Linux
+import waike.desktop.Window
 import waike.graphics.WindowImage
 import wayland4s.cats.client.protocol.*
 import wayland4s.protocols.cats.client.ext.foreign_toplevel_list.v1.*
@@ -21,14 +22,15 @@ private final class WindowCapture(
     sources: W[ExtForeignToplevelImageCaptureSourceManagerV1],
     manager: W[ExtImageCopyCaptureManagerV1],
     pending: Slot[WindowCapture.Job],
+    onRefresh: Long => Unit,
 ) {
   import WindowCapture.*
   private val handles = mutable.Map.empty[W[ExtForeignToplevelHandleV1], Long]
-  private var failed = Set.empty[Long]
+  private val requests = new Requests
   private var pictures = Map.empty[Long, WindowImage]
 
   def images: Map[Long, WindowImage] = pictures
-  def deadline: Long = pending.current.fold(Long.MaxValue)(_.until)
+  def deadline: Long = pending.current.fold(requests.deadline)(_.until)
 
   private def release(id: Long): Unit = {
     pictures.get(id).foreach(_.close())
@@ -36,9 +38,13 @@ private final class WindowCapture(
   }
 
   private def finish(job: Job, image: Option[WindowImage]): IO[Unit] = IO.defer {
-    image match {
-      case Some(value) => pictures += job.id -> value
-      case None => failed += job.id
+    image.foreach { value =>
+      val old = pictures.get(job.id)
+      pictures += job.id -> value
+      old.foreach { previous =>
+        previous.close()
+        onRefresh(job.id)
+      }
     }
     pending.clear
   }
@@ -52,29 +58,24 @@ private final class WindowCapture(
   } yield new Job(id, session, frame)
 
   // Re-evaluate priority after every frame. Scrolling past rows must not queue stale work.
-  def submit(ids: Vector[Long], now: Long): IO[Unit] =
-    if (ids.isEmpty && pending.current.isEmpty && pictures.isEmpty && failed.isEmpty) IO.unit
+  def submit(windows: Vector[Window], now: Long): IO[Unit] =
+    if (windows.isEmpty && requests.isEmpty) IO.unit
     else
       IO.defer {
-        val wanted = ids.distinct.take(24)
-        pictures.keysIterator.filterNot(wanted.contains).toList.foreach(release)
-        failed = failed.filter(wanted.contains)
+        val due = requests.update(windows, now)
+        pictures.keysIterator.filterNot(requests.contains).toList.foreach(release)
         val cancel = pending.current match {
-          case Some(job) if !wanted.contains(job.id) => pending.clear
+          case Some(job) if !requests.started(job.id) => pending.clear
           case Some(job) if now >= job.until => finish(job, None)
           case _ => IO.unit
         }
         cancel *> IO.defer {
           if (pending.current.nonEmpty) IO.unit
           else {
-            val next = wanted.iterator
-              .filterNot(id => pictures.contains(id) || failed(id))
-              .flatMap(id => handles.find(_._2 == id))
-              .nextOption()
+            val next = due.iterator.flatMap(id => handles.find(_._2 == id)).nextOption()
             next.traverse_ { (handle, id) =>
-              pending.show(true)(start(id, handle)).handleErrorWith { _ =>
-                IO { failed += id } *> submit(wanted, now)
-              }
+              requests.start(id)
+              pending.show(true)(start(id, handle)).handleErrorWith(_ => submit(windows, now))
             }
           }
         }
@@ -104,7 +105,10 @@ private final class WindowCapture(
       case (handle, ExtForeignToplevelHandleV1.Event.Closed()) =>
         IO.defer {
           val id = handles.remove(handle)
-          id.foreach(release)
+          id.foreach { value =>
+            requests.remove(value)
+            release(value)
+          }
           pending.current
             .filter(j => id.contains(j.id))
             .traverse_(_ => pending.clear) *> handle.destroy
@@ -140,9 +144,11 @@ private final class WindowCapture(
             event match {
               case Transform(t) => IO { buffer.normal = t == WlOutput.Transform.Normal }
               case Ready() if buffer.normal =>
-                IO(
-                  WindowImage.copy(buffer.pixels, buffer.width, buffer.height, buffer.opaque)
-                ).attempt.flatMap(result => finish(job, result.toOption))
+                IO.uncancelable { _ =>
+                  IO(
+                    WindowImage.copy(buffer.pixels, buffer.width, buffer.height, buffer.opaque)
+                  ).attempt.flatMap(result => finish(job, result.toOption))
+                }
               case Ready() | Failed(_) => finish(job, None)
               case _ => IO.unit
             }
@@ -158,6 +164,42 @@ private final class WindowCapture(
 }
 
 private[waike] object WindowCapture {
+  /** A new window is ready immediately. Coalesce title and size changes until they settle.
+   *  Each version gets one attempt, even on failure. The last good image stays visible meanwhile.
+   */
+  final class Requests {
+    private case class Entry(title: String, size: Option[(Double, Double)], due: Option[Long])
+    private var entries = Map.empty[Long, Entry]
+    private var wake = Long.MaxValue
+
+    def deadline: Long = if (entries.isEmpty) Long.MaxValue else wake
+    def isEmpty: Boolean = entries.isEmpty
+    def contains(id: Long): Boolean = entries.contains(id)
+    def remove(id: Long): Unit = entries -= id
+    def started(id: Long): Boolean = entries.get(id).exists(_.due.isEmpty)
+    def start(id: Long): Unit = entries += id -> entries(id).copy(due = None)
+
+    def update(windows: Vector[Window], now: Long): Vector[Long] = {
+      val ready = Vector.newBuilder[Long]
+      val previous = entries
+      wake = Long.MaxValue
+      entries = windows.iterator.distinctBy(_.id).take(24).map { w =>
+        val size = w.layout.windowSize.orElse(w.layout.tileSize)
+        val next = previous.get(w.id) match {
+          case Some(old) if old.title == w.title && old.size == size => old
+          case Some(_) => Entry(w.title, size, Some(now + 200000000L))
+          case None => Entry(w.title, size, Some(now))
+        }
+        next.due.foreach { at =>
+          if (at <= now) ready += w.id
+          else wake = wake.min(at)
+        }
+        w.id -> next
+      }.toMap
+      ready.result()
+    }
+  }
+
   private[platform] final class Job(
       val id: Long,
       val session: W[ExtImageCopyCaptureSessionV1],
@@ -206,7 +248,7 @@ private[waike] object WindowCapture {
     } yield new Buffer(frame, pixels, w, h, format == WlShm.Format.Xrgb8888)
   }
 
-  private[platform] def open(g: Globals): Resource[IO, Option[WindowCapture]] =
+  private[platform] def open(g: Globals)(onRefresh: Long => Unit): Resource[IO, Option[WindowCapture]] =
     (
       g.optional(WlShm, 2),
       g.optional(ExtForeignToplevelListV1),
@@ -219,7 +261,9 @@ private[waike] object WindowCapture {
         api <- sources.managed
         capture <- manager.managed
         slot <- Slot.empty[Job]
-        service <- Resource.make(IO(new WindowCapture(shm, list, api, capture, slot)))(_.close)
+        service <- Resource.make(IO(new WindowCapture(shm, list, api, capture, slot, onRefresh)))(
+          _.close
+        )
       } yield service
     }
 }

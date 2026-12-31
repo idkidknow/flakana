@@ -1,5 +1,6 @@
 package waike.shell
 
+import waike.desktop.Window
 import waike.graphics.*
 import waike.ui.{PointerButton, Scene}
 import WorkspaceLayout.*
@@ -27,8 +28,11 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   private var slide = 0f
   private var previous = Option.empty[Model]
   private var dirty = false
-  private var requested = Vector.empty[Long]
-  def demand: Vector[Long] = requested
+  private var requested = Vector.empty[Window]
+  def demand: Vector[Window] = requested
+
+  def imageChanged(id: Long): Unit =
+    if (requested.exists(_.id == id)) dirty = true
 
   def deadline: Long = timer.fold(Long.MaxValue)(_._2).min(closeBy)
   def visible: Boolean = selected.isDefined
@@ -211,8 +215,9 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     )
     val placed = motion.reflow(frame, now, state.theme.motion)
     val eligible = if (bar.workspacePreviews) WorkspacePreview.demand(placed) else Vector.empty
-    requested = if (motion.closing) eligible.filter(ready) else eligible
-    if (motion.images(requested.iterator.filter(ready).toSet, now, state.theme.motion)) dirty = true
+    requested = if (motion.closing) eligible.filter(w => ready(w.id)) else eligible
+    if (motion.images(requested.iterator.map(_.id).filter(ready).toSet, now, state.theme.motion))
+      dirty = true
     // Track a tile passing under a still pointer. Clicks continue to use the last painted frame.
     motion.feedback(placed, hit(placed, offset(placed)), now, state.theme.motion)
     placed

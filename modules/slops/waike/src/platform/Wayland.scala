@@ -283,6 +283,8 @@ private[waike] object Wayland {
       outputs <- Outputs.open(g, platform, session)
       input <- g.optional(WlSeat, 7).traverse(factory => Input.open(factory, g, outputs, session))
       idle <- Idle.open(g, input.map(_.seat), session)
-      capture <- WindowCapture.open(g)
+      capture <- WindowCapture.open(g) { id =>
+        outputs.monitors.foreach(_.workspaceMap.imageChanged(id))
+      }
     } yield new Wayland(c, socket, g, outputs, input, idle, session, pictures, capture, platform)
 }

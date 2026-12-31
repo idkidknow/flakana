@@ -306,19 +306,28 @@ workspace "Code"
       assert(report.contains("[OK] Niri IPC") && report.contains("[OK] Wayland"))
       eventually("workspace capsule")(frame().near(27, 80, accent))
       val sample = 0x15b875
-      VirtualInput.window(session, sample, "Studio notes") {
+      VirtualInput.window(session, sample, "Studio notes") { notes =>
         eventually("test window")(msg("windows").exists(_("app_id").str == "waike.test"))
         move(34, 80)
         eventually("workspace map leaves keyboard focus with niri")(
           layers.get("waike-workspace-map").contains("None") && !grabbed
         )
-        def previewVisible = {
+        def previewShows(color: Int) = {
           val image = frame()
           // The window itself can occupy the same pixels before the layer has been painted.
-          image.near(75, 140, accent) && image.near(160, 140, sample)
+          image.near(75, 140, accent) && image.near(160, 140, color)
         }
-        eventually("window snapshot inside the map")(previewVisible)
+        eventually("window snapshot inside the map")(previewShows(sample))
         snapshot("workspace-snapshot")
+        val revised = 0xdc7631
+        notes.paint(revised, 360, 220)
+        pause(350)
+        assert(previewShows(sample), "pixel changes alone should leave the snapshot alone")
+        notes.rename("Studio draft")
+        eventually("title change replaces the snapshot in place")(previewShows(revised))
+        snapshot("workspace-refreshed")
+        notes.paint(sample, 396, 242)
+        eventually("resize at the same aspect ratio refreshes the snapshot")(previewShows(sample))
         click(545, 36)
         eventually("expand in place at the top of the rail") {
           val image = frame()
@@ -338,9 +347,9 @@ workspace "Code"
         val blue = 0x3d76ca
         val violet = 0x9367cc
         // Wider than the output together. Focusing either window pans the same workspace.
-        VirtualInput.window(session, blue, "Editor", 920, 440) {
+        VirtualInput.window(session, blue, "Editor", 920, 440) { _ =>
           eventually("editor mapped")(msg("windows").size == 2)
-          VirtualInput.window(session, violet, "Terminal", 920, 440) {
+          VirtualInput.window(session, violet, "Terminal", 920, 440) { _ =>
             eventually("terminal mapped")(msg("windows").size == 3)
             click(34, 110, 2)
             eventually("snapshots stay bright and the viewport covers the right window") {
@@ -370,7 +379,7 @@ workspace "Code"
           }
         }
         move(34, 80)
-        eventually("snapshot after reopening the map")(previewVisible)
+        eventually("snapshot after reopening the map")(previewShows(sample))
       }
       eventually("closed window drops its snapshot")(
         layers.contains("waike-workspace-map") && !frame().near(160, 140, sample)

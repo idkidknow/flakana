@@ -91,7 +91,7 @@ The map widens from 560 to 760 px as the busiest row grows from five to eight co
 
 When tiled windows extend past the screen, a line under the row marks the visible range. An end curves up where the screen edge cuts through a window. The active workspace has a brighter line.
 
-On supported versions of niri, Waike takes a single snapshot for each visible window large enough to preview. Snapshots stay in memory and are released when they leave the map or the map closes. Small tiles and unavailable previews show app icons.
+On supported versions of niri, Waike takes a snapshot when a window becomes visible in the map at preview size. It refreshes the snapshot once the window title or size stops changing. Video playback, focus changes and panning leave the snapshot unchanged. Snapshots stay in memory until the window leaves the map or the map closes. Small tiles and unavailable previews show app icons.
 
 Window snapshots are on by default. To use app icons instead, turn off **Window snapshots** for a display in the Workspaces module or set `workspace_previews = false` under `[modules]`. Window titles remain available. Sharing a screen does not change what Waike shows in the map.
 

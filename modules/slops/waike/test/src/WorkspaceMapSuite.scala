@@ -4,6 +4,7 @@ import munit.FunSuite
 import waike.config.{Bar, Settings, Side}
 import waike.desktop.{Window, WindowLayout}
 import waike.graphics.*
+import waike.platform.WindowCapture
 import waike.ui.PointerButton
 import WorkspaceLayout.*
 
@@ -112,7 +113,7 @@ class WorkspaceMapSuite extends FunSuite {
       assertEquals(f.panel.w, widths((n - 5).max(0).min(3)))
       assertEquals(row.tiles.size, n)
       assert(row.arrows.isEmpty)
-      assertEquals(WorkspacePreview.demand(f), if (n <= 8) ws.take(n).map(_.id) else Vector.empty)
+      assertEquals(WorkspacePreview.demand(f), if (n <= 8) ws.take(n) else Vector.empty)
       row.tiles.foreach { (w, r) =>
         assert(r.w >= 44)
         assertEquals(f.hit(center(r)), Some(Hit.Tile(w.id)))
@@ -250,7 +251,7 @@ class WorkspaceMapSuite extends FunSuite {
     val right = at(-560)
     val tile = row(left).tiles.head._2
     assertEquals(row(right).tiles.head._2, tile)
-    assertEquals(WorkspacePreview.demand(right), WorkspacePreview.demand(left))
+    assertEquals(WorkspacePreview.demand(right).map(_.id), WorkspacePreview.demand(left).map(_.id))
     assertEquals(left.hit(Point(line(left).left + 10, tile.bottom + 5)), None)
     val motion = new WorkspaceMotion
     motion.reflow(left, 0, true)
@@ -319,10 +320,66 @@ class WorkspaceMapSuite extends FunSuite {
     )
     def requests(index: Int, spread: Float) = WorkspacePreview.demand(
       layout(screen, Bar(), spaces, ws, index, anchor, group, spread, None, Map.empty, 110)
-    )
+    ).map(_.id)
     assertEquals(requests(2, 0), Vector(1L))
     assertEquals(requests(0, 1), Vector(2L, 1L, 3L))
     assertEquals(requests(0, 1), requests(4, 1))
+  }
+
+  test("title changes supersede pending captures and settle before a single new attempt") {
+    val requests = new WindowCapture.Requests
+    val w = window(1, 1, 1, 600, 400)
+    assertEquals(requests.update(Vector(w), 0), Vector(1L))
+    requests.start(w.id)
+    val tab = w.copy(title = "New tab")
+    assertEquals(requests.update(Vector(tab), 100000000L), Vector.empty)
+    assert(!requests.started(w.id))
+    assertEquals(requests.deadline, 300000000L)
+    val page = tab.copy(title = "Notes")
+    assertEquals(requests.update(Vector(page), 200000000L), Vector.empty)
+    assertEquals(requests.update(Vector(page), 300000000L), Vector.empty)
+    assertEquals(requests.deadline, 400000000L)
+    assertEquals(requests.update(Vector(page), 400000000L), Vector(1L))
+    assertEquals(requests.deadline, Long.MaxValue)
+    requests.start(w.id)
+    assertEquals(requests.update(Vector(page), 5000000000L), Vector.empty)
+    assertEquals(requests.deadline, Long.MaxValue)
+  }
+
+  test("refresh on window size changes, ignoring focus, tile size and viewport movement") {
+    val requests = new WindowCapture.Requests
+    val w = window(1, 1, 1, 600, 400)
+    val a = w.copy(layout = w.layout.copy(windowSize = Some(540.0 -> 360.0)))
+    requests.update(Vector(a), 0)
+    requests.start(a.id)
+    val b = atX(a.copy(focused = true, lastFocus = 10), -480)
+    val c = b.copy(layout = b.layout.copy(tileSize = Some(700.0 -> 500.0)))
+    assertEquals(requests.update(Vector(c), 10), Vector.empty)
+    assert(requests.started(a.id))
+    assertEquals(requests.deadline, Long.MaxValue)
+    val resized = c.copy(layout = c.layout.copy(windowSize = Some(600.0 -> 400.0)))
+    assertEquals(requests.update(Vector(resized), 20), Vector.empty)
+    assertEquals(requests.update(Vector(resized), 200000020L), Vector(1L))
+  }
+
+  test("debounced captures do not block new windows or survive leaving the map") {
+    val requests = new WindowCapture.Requests
+    val a = window(1, 1, 1, 600, 400)
+    val b = window(2, 2, 1, 600, 400)
+    requests.update(Vector(a), 0)
+    requests.start(a.id)
+    val resized = window(1, 1, 1, 700, 400)
+    assertEquals(requests.update(Vector(resized, b, b), 10), Vector(2L))
+    assertEquals(requests.deadline, 200000010L)
+    requests.start(b.id)
+    assertEquals(requests.update(Vector(b), 20), Vector.empty)
+    assertEquals(requests.deadline, Long.MaxValue)
+    assertEquals(requests.update(Vector(resized, b), 30), Vector(1L))
+    requests.start(a.id)
+    requests.remove(a.id)
+    assertEquals(requests.update(Vector(resized, b), 40), Vector(1L))
+    requests.update(Vector.empty, 50)
+    assert(requests.isEmpty)
   }
 
   test("new thumbnails fade in, expire immediately and respect reduced motion") {
@@ -549,14 +606,14 @@ class WorkspaceMapSuite extends FunSuite {
     val full = m.frame(1300000001, model, screen)
     assertEquals(full.spread, 1f)
     assert(m.demand.nonEmpty)
-    val ready = m.demand.toSet
+    val ready = m.demand.map(_.id).toSet
     assertEquals(m.frame(1300000002, model, screen, ready), full)
     val bar = model.bar(output).copy(workspacePreviews = false)
     val disabled = model.copy(settings = model.settings.copy(outputs = Map(output -> bar)))
     assertEquals(m.frame(1300000003, disabled, screen, ready), full)
     assert(m.demand.isEmpty)
     assertEquals(m.frame(1300000004, model, screen), full)
-    assertEquals(m.demand.toSet, ready)
+    assertEquals(m.demand.map(_.id).toSet, ready)
     m.leave(1310000000)
     m.tick(1580000000, model, false)
     assert(m.deadline < Long.MaxValue)
