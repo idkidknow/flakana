@@ -59,7 +59,11 @@ class WorkspaceMapSuite extends FunSuite {
       assertEquals(rects(1).x, rects(2).x)
       assert(rects(1).h > rects(2).h)
       assert(rects(1).bottom < rects(2).y)
-      tiles.foreach { (w, r) => assertEquals(f.hit(center(r)), Some(Hit.Tile(w.id))) }
+      tiles.foreach { (w, r) =>
+        assertEquals(f.hit(center(r)), Some(Hit.Tile(w.id)))
+        assertEquals(f.workspaceOf(w.id), Some(12L))
+      }
+      assertEquals(f.workspaceOf(6L), None)
       assertEquals(f.hit(center(f.rows.head.rect)), Some(Hit.Expand(f.rows.head.space.id)))
       assertEquals(f.hit(center(f.toggle)), Some(Hit.Toggle))
       assertEquals(f.hit(center(f.rail)), None)
@@ -527,6 +531,37 @@ class WorkspaceMapSuite extends FunSuite {
     assertEquals(moving.hit(center(tile(moving))), Some(Hit.Tile(2)))
     assertEquals(tile(m.reflow(b, 800000000, true)), tile(b))
     assert(!m.moving)
+  }
+
+  test("collapse starts on the chosen row without sweeping through intermediate previews") {
+    val m = new WorkspaceMotion
+    def frame(i: Int) = layout(
+      screen,
+      Bar(),
+      spaces,
+      windows,
+      i,
+      anchor.offset(0, (i - 2) * 30f),
+      group,
+      m.spread,
+      None,
+      Map.empty,
+      110,
+      aimOffset = m.offset(i),
+    )
+    m.opening(0, true)
+    m.layout(0, true, 0, true)
+    val entry = frame(0)
+    m.feedback(entry, None, 0, true)
+    m.layout(2, false, 500000000, true)
+    val chosen = frame(2)
+    assertEquals(chosen.rows, entry.rows)
+    m.feedback(chosen, None, 500000000, true)
+    assertEquals(m.captions.toList.map(_._1.index), List(spaces(2).index))
+    m.layout(2, false, 550000000, true)
+    assert(m.spread > 0 && m.spread < 1)
+    assertEquals(m.offset(2), 0f)
+    assertEquals(frame(2).rows.filter(_.emphasis > 0).map(_.space.id), Vector(12L))
   }
 
   test("map dismissal can reverse, and reduced motion finishes a transition in place") {

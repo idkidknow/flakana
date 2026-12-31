@@ -204,6 +204,26 @@ Exec=${run("which", "touch")} $marker
       move(200, 328)
       eventually("dwell expands neighboring workspaces")(frame().near(100, 230, 0x3e373e, 6))
       snapshot("workspace-map")
+      def activeInSecond(id: Int): Unit =
+        feed.publish(
+          "WorkspaceActiveWindowChanged",
+          Obj("workspace_id" -> 404, "active_window_id" -> id),
+        )
+      activeInSecond(16)
+      move(34, 350)
+      eventually("a workspace number highlights only its active window and preserves focus") {
+        val image = frame()
+        image.near(345, 350, lavender) && !image.near(75, 350, lavender) &&
+        image.near(604, 480, accent)
+      }
+      snapshot("workspace-destination")
+      activeInSecond(15)
+      eventually("a stationary pointer follows a change of destination") {
+        val image = frame()
+        image.near(75, 350, lavender) && !image.near(345, 350, lavender)
+      }
+      move(34, 700)
+      eventually("leaving the number clears its window highlight")(!frame().near(75, 350, lavender))
       click(315, 485)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 12)))
       click(315, 445)
@@ -214,8 +234,10 @@ Exec=${run("which", "touch")} $marker
       eventually("workspace preview reopens")(frame().near(100, 410, 0x3e373e, 6))
       click(545, 282)
       eventually("expand button")(frame().near(100, 230, 0x3e373e, 6))
+      move(34, 350)
+      eventually("preview without selecting a workspace")(frame().near(75, 350, lavender))
       click(550, 154)
-      eventually("collapse button")(!frame().near(100, 230, 0x3e373e, 6))
+      eventually("hover alone preserves the original preview")(frame().near(57, 450, accent))
       move(850, 450)
       eventually("moving away dismisses the preview")(frame().near(100, 410, outside))
       // Enter on a different workspace. The stacked lower tile stays at the same coordinates.
@@ -227,8 +249,14 @@ Exec=${run("which", "touch")} $marker
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 402))))
       click(34, 350)
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 404))))
-      click(315, 485)
-      feed.expect(Obj("FocusWindow" -> Obj("id" -> 12)))
+      click(430, 605)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 18)))
+      // The entry is 1 and the feed still reports 3 as active. Only the last click chose 4.
+      move(34, 350)
+      click(550, 154)
+      eventually("collapse to the last clicked window's workspace")(frame().near(57, 480, accent))
+      click(430, 480)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 18)))
       move(1440 + 1128, 103)
       eventually("right-hand preview")(frame(secondary).near(670, 155, 0x253549, 12))
       snapshot("workspace-right", secondary)
@@ -374,6 +402,8 @@ workspace "Code"
             snapshot("workspace-pan-left")
             click(34, 108)
             eventually("workspace focus updates in the expanded map")(frame().near(27, 108, accent))
+            click(545, 36)
+            eventually("collapse to the workspace chosen by number")(previewShows(sample))
             move(900, 450)
             eventually("leave after switching focus")(!layers.contains("waike-workspace-map"))
           }

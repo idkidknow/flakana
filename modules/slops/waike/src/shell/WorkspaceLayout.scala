@@ -44,6 +44,8 @@ private[shell] object WorkspaceLayout {
       marker: Float,
   ) {
     def input: Vector[Rect] = if (spread == 0) Vector(panel) else Vector(panel, strip)
+    def workspaceOf(window: Long): Option[Long] =
+      rows.find(_.tiles.exists(_._1.id == window)).map(_.space.id)
     def bounds: Rect = {
       val y = strip.y.min(panel.y)
       Rect(rail.x.min(panel.x), y, panel.w + rail.w, panel.bottom.max(strip.bottom) - y)

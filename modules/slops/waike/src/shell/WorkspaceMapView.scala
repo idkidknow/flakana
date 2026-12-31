@@ -188,12 +188,15 @@ private[shell] object WorkspaceMapView {
     val color = tint.fold(p.surface)(p.surface.mix(_, .14f))
     val fill = if (w.focused) color.mix(p.accent, .14f) else color
     val hover = motion.strength(Hit.Tile(w.id))
+    // A workspace number previews its destination without simulating a pointer over the tile.
+    val destination =
+      if (row.space.window.contains(w.id)) motion.strength(Hit.Space(row.space.id)) else 0f
     val radius = (rect.h / 4).min(11 + row.emphasis * 3)
     val edge =
       if (w.focused) p.accent
       else if (w.urgent) p.warm
-      else p.line.mix(p.secondary, hover)
-    val stroke = if (w.focused) 2f else 1f
+      else p.line.mix(p.secondary, hover.max(destination))
+    val stroke = if (w.focused) 2f else 1f + destination
     c.rect(rect, fill.mix(p.text, .065f * hover), radius)
     val name = app.fold(w.app)(_.name)
     val caption = if (w.title.nonEmpty) w.title else name

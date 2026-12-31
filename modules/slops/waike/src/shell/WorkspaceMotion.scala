@@ -56,7 +56,8 @@ private[shell] final class WorkspaceMotion {
       photos.valuesIterator.exists(_.moving) || indicators.valuesIterator.exists(_.moving)
 
   def layout(index: Int, full: Boolean, now: Long, enabled: Boolean): Unit = {
-    aim.to(index.toFloat, now, Spring.Layout, enabled && !fresh)
+    // While fully expanded the compact anchor is invisible. Collapse directly onto the chosen row.
+    aim.to(index.toFloat, now, Spring.Layout, enabled && !fresh && spread < 1)
     expansion.to(if (full) 1 else 0, now, Spring.Layout, enabled && !fresh)
     if (!enabled) reveal.snap(reveal.target)
     aim.advance(now)
@@ -114,7 +115,8 @@ private[shell] final class WorkspaceMotion {
     follow(hover, hot, Spring.Feedback, now, enabled)
     follow(icons, hovered, Spring.Accent, now, enabled)
     val heading = WorkspaceMotion.Heading(f.main.index, f.main.name, f.count)
-    follow(headings, Some(heading), Spring.Feedback, now, enabled && headings.nonEmpty)
+    val animateHeading = enabled && headings.nonEmpty && f.spread < 1
+    follow(headings, Some(heading), Spring.Feedback, now, animateHeading)
   }
 }
 

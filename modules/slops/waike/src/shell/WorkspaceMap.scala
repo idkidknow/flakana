@@ -16,6 +16,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   // An obscured layer (e.g. behind a lock screen) can stop getting frame callbacks mid-exit.
   private var closeBy = Long.MaxValue
   private var selected = Option.empty[Long]
+  private var collapseTo = Option.empty[Long]
   private var full = false
   private var armed = false
   private var motion = new WorkspaceMotion
@@ -86,6 +87,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   def close(): Unit = {
     if (visible) motion = new WorkspaceMotion
     selected = None
+    collapseTo = None
     requested = Vector.empty
     closeBy = Long.MaxValue
     timer = None
@@ -104,6 +106,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     motion.opening(now, expanded)
     closeBy = Long.MaxValue
     selected = Some(id)
+    collapseTo = None
     full = expanded
     timer = None
     armed = false
@@ -112,6 +115,10 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   }
 
   private def expand(value: Boolean): Unit = {
+    // Keep the expanded view anchored until collapse. The chosen row may have left the rail.
+    if (!value)
+      selected = collapseTo.filter(id => rail.bounds(s"workspace-$id").isDefined).orElse(selected)
+    collapseTo = None
     full = value
     armed = false
     timer = None
@@ -148,8 +155,12 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
         case Hit.Toggle => expand(!full); None
         case Hit.Expand(_) => expand(true); None
         case Hit.Page(id, first) => pages = pages.updated(id, first); dirty = true; None
-        case Hit.Tile(id) => Some(Message.Window(id))
-        case Hit.Space(id) => Some(Message.Workspace(id))
+        case Hit.Tile(id) =>
+          if (full) collapseTo = painted.flatMap(_.workspaceOf(id))
+          Some(Message.Window(id))
+        case Hit.Space(id) =>
+          if (full) collapseTo = Some(id)
+          Some(Message.Workspace(id))
       }
     }
   }
