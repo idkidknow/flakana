@@ -10,7 +10,6 @@ import wayland4s.cats.client.protocol.*
 import wayland4s.egl.cats.EglWindow
 import wayland4s.protocols.cats.client.wp.fractional_scale.v1.*
 import wayland4s.protocols.cats.client.wp.viewporter.*
-import wayland4s.protocols.cats.client.wp.single_pixel_buffer.v1.*
 import wayland4s.protocols.cats.client.wlr.layer_shell.v1.*
 
 private enum Role(val namespace: String) {
@@ -78,14 +77,14 @@ private final class Overlay(
 private object Overlay {
   final case class Support(
       sub: W[WlSubcompositor],
-      pixels: W[WpSinglePixelBufferManagerV1],
+      pixel: Resource[IO, W[WlBuffer]],
       viewporter: W[WpViewporter],
   )
 
   def open(comp: W[WlCompositor], support: Support, parent: W[WlSurface]): Resource[IO, Overlay] =
     for {
       viewport <- support.viewporter.getViewport(parent).managed
-      pixel <- support.pixels.createU32RgbaBuffer(0, 0, 0, 0).managed
+      pixel <- support.pixel
       child <- comp.createSurface.managed
       sub <- support.sub.getSubsurface(child, parent).managed
       _ <- Resource.eval(comp.createRegion.managed.use(r => child.setInputRegion(Some(r))))
@@ -138,6 +137,7 @@ private final class Layer(
   private def left = bar.side == Side.Left
 
   def size: Size = area
+  def bufferScale: Float = factor
   def pixels: Size = Size((area.w * factor).round.toFloat, (area.h * factor).round.toFloat)
   def awaiting(callback: W[WlCallback]): Boolean = pending.contains(callback)
   def invalidate(): Unit = dirty = true

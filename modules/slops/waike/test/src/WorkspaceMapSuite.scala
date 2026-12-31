@@ -322,9 +322,11 @@ class WorkspaceMapSuite extends FunSuite {
       window(2, 1, 1, 640, 400).copy(workspace = Some(11L)),
       window(3, 1, 1, 640, 400).copy(workspace = Some(13L)),
     )
-    def requests(index: Int, spread: Float) = WorkspacePreview.demand(
-      layout(screen, Bar(), spaces, ws, index, anchor, group, spread, None, Map.empty, 110)
-    ).map(_.id)
+    def requests(index: Int, spread: Float) = WorkspacePreview
+      .demand(
+        layout(screen, Bar(), spaces, ws, index, anchor, group, spread, None, Map.empty, 110)
+      )
+      .map(_.id)
     assertEquals(requests(2, 0), Vector(1L))
     assertEquals(requests(0, 1), Vector(2L, 1L, 3L))
     assertEquals(requests(0, 1), requests(4, 1))
@@ -332,7 +334,7 @@ class WorkspaceMapSuite extends FunSuite {
 
   test("title changes supersede pending captures and settle before a single new attempt") {
     val requests = new WindowCapture.Requests
-    val w = window(1, 1, 1, 600, 400)
+    val w = WindowCapture.Request(window(1, 1, 1, 600, 400), 184)
     assertEquals(requests.update(Vector(w), 0), Vector(1L))
     requests.start(w.id)
     val tab = w.copy(title = "New tab")
@@ -352,27 +354,55 @@ class WorkspaceMapSuite extends FunSuite {
 
   test("refresh on window size changes, ignoring focus, tile size and viewport movement") {
     val requests = new WindowCapture.Requests
+    def preview(w: Window) = Vector(WindowCapture.Request(w, 184))
     val w = window(1, 1, 1, 600, 400)
     val a = w.copy(layout = w.layout.copy(windowSize = Some(540.0 -> 360.0)))
-    requests.update(Vector(a), 0)
+    requests.update(preview(a), 0)
     requests.start(a.id)
     val b = atX(a.copy(focused = true, lastFocus = 10), -480)
     val c = b.copy(layout = b.layout.copy(tileSize = Some(700.0 -> 500.0)))
-    assertEquals(requests.update(Vector(c), 10), Vector.empty)
+    assertEquals(requests.update(preview(c), 10), Vector.empty)
     assert(requests.started(a.id))
     assertEquals(requests.deadline, Long.MaxValue)
     val resized = c.copy(layout = c.layout.copy(windowSize = Some(600.0 -> 400.0)))
-    assertEquals(requests.update(Vector(resized), 20), Vector.empty)
-    assertEquals(requests.update(Vector(resized), 200000020L), Vector(1L))
+    assertEquals(requests.update(preview(resized), 20), Vector.empty)
+    assertEquals(requests.update(preview(resized), 200000020L), Vector(1L))
+  }
+
+  test("a scale change refreshes only the affected output's previews") {
+    val requests = new WindowCapture.Requests
+    val a = WindowCapture.Request(window(1, 1, 1, 1280, 800), WorkspaceMap.previewHeight(1))
+    val b = WindowCapture.Request(window(2, 1, 1, 1280, 800), WorkspaceMap.previewHeight(2))
+    assertEquals(requests.update(Vector(a, b), 0), Vector(1L, 2L))
+    requests.start(a.id)
+    requests.start(b.id)
+    assertEquals(requests.maxHeight(a.id), 184)
+    assertEquals(requests.maxHeight(b.id), 368)
+    val changed = Vector(a.copy(maxHeight = WorkspaceMap.previewHeight(1.25f)), b)
+    assertEquals(requests.update(changed, 10), Vector.empty)
+    assertEquals(requests.update(changed, 200000010L), Vector(1L))
+    assertEquals(requests.maxHeight(a.id), 230)
+    assert(requests.started(b.id))
+  }
+
+  test("preview pixels fit the tallest row at output scale without enlarging small sources") {
+    def size(w: Int, h: Int, scale: Float) =
+      WindowImage.thumbnailSize(w, h, WorkspaceMap.previewHeight(scale))
+    assertEquals(size(1280, 800, 1), (294, 184))
+    assertEquals(size(1280, 800, 1.25f), (368, 230))
+    assertEquals(size(1280, 800, 2), (589, 368))
+    assertEquals(size(1280, 800, 3), (614, 384))
+    assertEquals(size(2560, 400, 1), (640, 100))
+    assertEquals(size(80, 60, 1), (80, 60))
   }
 
   test("debounced captures do not block new windows or survive leaving the map") {
     val requests = new WindowCapture.Requests
-    val a = window(1, 1, 1, 600, 400)
-    val b = window(2, 2, 1, 600, 400)
+    val a = WindowCapture.Request(window(1, 1, 1, 600, 400), 184)
+    val b = WindowCapture.Request(window(2, 2, 1, 600, 400), 184)
     requests.update(Vector(a), 0)
     requests.start(a.id)
-    val resized = window(1, 1, 1, 700, 400)
+    val resized = WindowCapture.Request(window(1, 1, 1, 700, 400), 184)
     assertEquals(requests.update(Vector(resized, b, b), 10), Vector(2L))
     assertEquals(requests.deadline, 200000010L)
     requests.start(b.id)

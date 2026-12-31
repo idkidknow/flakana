@@ -5,6 +5,11 @@ import waike.graphics.*
 import waike.ui.{PointerButton, Scene}
 import WorkspaceLayout.*
 
+private[waike] object WorkspaceMap {
+  // The compact row is tallest. Keep the same snapshot while expanding and collapsing.
+  def previewHeight(scale: Float): Int = (maxRowHeight * scale).ceil.toInt
+}
+
 /** Transient, per-output pointer interaction. The map never becomes a keyboard popup. */
 private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metrics: Metrics) {
   private enum Delay {

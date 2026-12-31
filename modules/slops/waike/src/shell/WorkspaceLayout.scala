@@ -6,6 +6,8 @@ import waike.graphics.*
 
 /** Both painting and hit testing use the same output-local coordinates. */
 private[shell] object WorkspaceLayout {
+  val maxRowHeight = 184f
+
   enum Hit {
     case Toggle
     case Expand(id: Long)
@@ -224,7 +226,7 @@ private[shell] object WorkspaceLayout {
     val width = (area.w - bar.margin - bar.width - 12).max(1).min(preferred)
     val x = if (bar.side == Side.Left) rail.right else rail.x - width
     val height = (area.h - 84).max(1)
-    val main = (width * .34f).max(120).min(184).min(height * .62f)
+    val main = (width * .34f).max(120).min(maxRowHeight).min(height * .62f)
     val nearby = ((height - main - 16) / 2).min(44).max(0)
     // The expanded map has one resting geometry per output. Only explicit user scrolling
     // and paging can displace it. Neither focus nor the rail entry point selects a page.

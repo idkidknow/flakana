@@ -224,9 +224,7 @@ private[waike] final class Wayland private (
       _ <- loaded.traverse_(path => IO(session.imageReady(path, now)))
       images = capture.fold(Map.empty[Long, waike.graphics.WindowImage])(_.images)
       _ <- visible.traverse_(_.draw(now, pictures, loaded, images))
-      _ <- capture.traverse_(
-        _.submit(visible.iterator.flatMap(_.workspaceMap.demand).toVector, now)
-      )
+      _ <- capture.traverse_(_.submit(visible.iterator.flatMap(_.previews).toVector, now))
       captureDeadline = capture.fold(Long.MaxValue)(_.deadline)
       imageDeadline <- pictures.submit(now)
       cleanupDeadline <- IO(platform.maintain(now, session.model))
@@ -267,12 +265,14 @@ private[waike] object Wayland {
       scales <- (g.optional(WpViewporter), g.optional(WpFractionalScaleManagerV1)).tupled.traverse {
         (vp, fs) => (vp.managed, fs.managed).tupled
       }
-      overlay <- (
-        g.optional(WlSubcompositor),
-        g.optional(WpSinglePixelBufferManagerV1),
-        scales,
-      ).tupled.traverse { (sub, pixels, scaling) =>
-        (sub.managed, pixels.managed).mapN(Overlay.Support(_, _, scaling._1))
+      shm <- g.optional(WlShm, 2).traverse(_.managed)
+      pixels <- g.optional(WpSinglePixelBufferManagerV1).traverse(_.managed)
+      // A transparent shm pixel keeps the EGL surface panel-sized without single-pixel support.
+      pixel = pixels
+        .map(_.createU32RgbaBuffer(0, 0, 0, 0).managed)
+        .orElse(shm.map(SharedBuffer.transparent))
+      overlay <- (g.optional(WlSubcompositor), pixel, scales).tupled.traverse {
+        (sub, buffer, scaling) => sub.managed.map(Overlay.Support(_, buffer, scaling._1))
       }
       address <- Resource.eval(c.display.unsafeAddress)
       device <- Device.open(address)
@@ -283,7 +283,7 @@ private[waike] object Wayland {
       outputs <- Outputs.open(g, platform, session)
       input <- g.optional(WlSeat, 7).traverse(factory => Input.open(factory, g, outputs, session))
       idle <- Idle.open(g, input.map(_.seat), session)
-      capture <- WindowCapture.open(g) { id =>
+      capture <- WindowCapture.open(g, shm) { id =>
         outputs.monitors.foreach(_.workspaceMap.imageChanged(id))
       }
     } yield new Wayland(c, socket, g, outputs, input, idle, session, pictures, capture, platform)

@@ -50,6 +50,11 @@ private final class Monitor(
   private var overSheet = false
   private var overRail = false
 
+  def previews: Iterator[WindowCapture.Request] = mapLayer.current.iterator.flatMap { layer =>
+    val height = WorkspaceMap.previewHeight(layer.bufferScale)
+    workspaceMap.demand.iterator.map(w => WindowCapture.Request(w, height))
+  }
+
   def layers: List[Layer] =
     rail :: List(
       wallpaper.current,
