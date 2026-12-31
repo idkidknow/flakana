@@ -184,12 +184,14 @@ private[waike] final class Wayland private (
     idle: Idle,
     session: Session,
     pictures: WallpaperImages,
+    capture: Option[WindowCapture],
     platform: Platform,
 ) {
   private val handler =
     globals.events
       .orElse(idle.events)
       .orElse(outputs.events)
+      .orElse(capture.fold(Handler.empty[IO])(_.events))
       .orElse(input.fold(Handler.empty[IO])(_.events))
 
   private def waitForEvents(deadline: Long): IO[Unit] = c.defaultQueue.prepareRead.use {
@@ -220,7 +222,12 @@ private[waike] final class Wayland private (
       visible = outputs.monitors.toList
       loaded <- pictures.begin
       _ <- loaded.traverse_(path => IO(session.imageReady(path, now)))
-      _ <- visible.traverse_(_.draw(now, pictures, loaded))
+      images = capture.fold(Map.empty[Long, waike.graphics.WindowImage])(_.images)
+      _ <- visible.traverse_(_.draw(now, pictures, loaded, images))
+      _ <- capture.traverse_(
+        _.submit(visible.iterator.flatMap(_.workspaceMap.demand).toVector, now)
+      )
+      captureDeadline = capture.fold(Long.MaxValue)(_.deadline)
       imageDeadline <- pictures.submit(now)
       cleanupDeadline <- IO(platform.maintain(now, session.model))
       _ <- input.traverse_(_.sync)
@@ -228,7 +235,9 @@ private[waike] final class Wayland private (
         d.min(m.deadline)
       )
       done = session.reloaded.isDefined
-      _ <- if (done) IO.unit else waitForEvents(deadline.min(imageDeadline).min(cleanupDeadline))
+      _ <-
+        if (done) IO.unit
+        else waitForEvents(deadline.min(imageDeadline).min(cleanupDeadline).min(captureDeadline))
     } yield done
     step.iterateUntil(identity).void
   }
@@ -274,5 +283,6 @@ private[waike] object Wayland {
       outputs <- Outputs.open(g, platform, session)
       input <- g.optional(WlSeat, 7).traverse(factory => Input.open(factory, g, outputs, session))
       idle <- Idle.open(g, input.map(_.seat), session)
-    } yield new Wayland(c, socket, g, outputs, input, idle, session, pictures, platform)
+      capture <- WindowCapture.open(g)
+    } yield new Wayland(c, socket, g, outputs, input, idle, session, pictures, capture, platform)
 }

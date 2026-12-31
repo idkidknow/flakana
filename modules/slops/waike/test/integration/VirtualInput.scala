@@ -125,13 +125,18 @@ object VirtualInput {
     }
   }
 
-  private def devices[A](s: Session, interfaces: String*)(test: Client => A): A = {
+  private def devices[A](s: Session, interfaces: String*)(test: Client => A): A =
+    connect(s, "wayland-1", interfaces)(test)
+
+  private def connect[A](s: Session, display: String, interfaces: Seq[String])(
+      test: Client => A
+  ): A = {
     require(os.isFile(s.root / "isolated-waike-test") && s.env("WLR_BACKENDS") == "headless")
     require(s.env("XDG_RUNTIME_DIR") == s.root.toString && s.env("WAYLAND_DISPLAY") == "wayland-1")
     val address = new Memory(110)
     address.clear()
     address.setShort(0, 1)
-    address.setString(2, (s.root / "wayland-1").toString)
+    address.setString(2, (s.root / display).toString)
     val fd = checked(c.socket(1, 1 | cloexec, 0))
     try {
       checked(c.connect(fd, address, 110))
@@ -140,6 +145,40 @@ object VirtualInput {
       test(client)
     } finally c.close(fd)
   }
+
+  /** A solid xdg-toplevel on nested niri. Its distinctive color must reach the map via wl_shm. */
+  def window(s: Session, color: Int, title: String, width: Int = 360, height: Int = 220)(
+      test: => Unit
+  ): Unit =
+    connect(s, "wayland-2", Seq("wl_compositor", "wl_shm", "xdg_wm_base")) { client =>
+      client.send(4, 0, ints(7)) // wl_surface
+      client.send(6, 2, ints(8, 7)) // xdg_surface
+      client.send(8, 1, ints(9)) // xdg_toplevel
+      client.send(9, 2, string(title))
+      client.send(9, 3, string("waike.test"))
+      client.send(7, 6, Array.emptyByteArray)
+      var configured = false
+      while (!configured) client.receive() match {
+        case (6, 0, args) => client.send(6, 3, ints(args.getInt()))
+        case (8, 0, args) =>
+          client.send(8, 4, ints(args.getInt()))
+          configured = true
+        case _ =>
+      }
+      val pixels = ByteBuffer.allocate(width * height * 4).order(ByteOrder.nativeOrder())
+      while (pixels.hasRemaining) pixels.putInt(0xff000000 | color)
+      val fd = checked(c.memfd_create("map-test", 1))
+      try {
+        val bytes = pixels.array()
+        assert(c.write(fd, bytes, bytes.length) == bytes.length)
+        client.send(5, 0, ints(10, bytes.length), fd)
+      } finally c.close(fd)
+      client.send(10, 0, ints(11, 0, width, height, width * 4, 0))
+      client.send(7, 1, ints(11, 0, 0))
+      client.send(7, 2, ints(0, 0, width, height))
+      client.send(7, 6, Array.emptyByteArray)
+      test
+    }
 
   final class Selection private[VirtualInput] (fd: Int) {
     def awaitHangup(): Unit =

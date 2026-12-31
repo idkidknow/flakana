@@ -73,7 +73,7 @@ private[shell] object WorkspaceLayout {
     } ++ loose.sortBy(w => (w.floating, w.id)).map(Vector(_))
   }
 
-  // Reserve a usable minimum before distributing the remaining space by niri tile size.
+  // Preserve the original ratios until the smallest tile would be too small to click.
   private def divide(length: Float, sizes: Vector[Double], gap: Float, minimum: Float) = {
     val n = sizes.size
     val space = (length - gap * (n - 1)).max(0)
@@ -83,13 +83,39 @@ private[shell] object WorkspaceLayout {
       case _ => 1.0
     }
     val weights = sizes.map(s => if (s > 0) s / average else 1.0)
-    val extra = (space - floor * n) / weights.sum
+    val mean = space / n
+    val smallest = weights.min
+    val scale = if (smallest * mean < floor) (mean - floor) / (1 - smallest) else mean.toDouble
     var offset = 0f
     weights.map { weight =>
-      val size = floor + (extra * weight).toFloat
+      val size = (mean + (weight - 1) * scale).toFloat
       val pair = (offset, size)
       offset += size + gap
       pair
+    }
+  }
+
+  private val columnGap = 8f
+  private def stackGap(height: Float, count: Int): Float = 6f.min(height / (count * 4))
+
+  // A column of stacked windows shares a width. At that width their heights add up to
+  // width * sum(1 / aspect). Use IPC geometry only, even before any pixels arrive.
+  private def rowInset(columns: Vector[Vector[Window]], width: Float, height: Float): Float = {
+    if (columns.isEmpty || columns.size * 62 > width) return 0f
+    val border = 2 * WorkspacePreview.padding
+    val natural = columns.map { column =>
+      val ratios = column.flatMap(_.layout.aspect)
+      val gap = stackGap(height, column.size)
+      val usable = height - gap * (column.size - 1) - border * column.size
+      if (ratios.size == column.size) border + (usable / ratios.map(1 / _).sum).toFloat else 0f
+    }
+    if (natural.min < 44) 0f
+    else {
+      val spare = width - natural.sum - columnGap * (columns.size - 1)
+      // Center near fits. Taper back to full width for wider gaps instead of jumping
+      // between two layouts during a resize.
+      val limit = 14f
+      (spare / 2).min(2 * limit - spare / 2).max(0)
     }
   }
 
@@ -97,20 +123,20 @@ private[shell] object WorkspaceLayout {
       space: Workspace,
       columns: Vector[Vector[Window]],
       r: Rect,
+      available: Float,
       page: Option[Int],
   ): (Vector[(Window, Rect)], Vector[(Hit.Page, Rect)]) = {
     if (columns.isEmpty) return (Vector.empty, Vector.empty)
-    val paging = columns.size > (r.w / 62).toInt.max(1)
+    val paging = columns.size > (available / 62).toInt.max(1)
     val gutter = if (paging) 24f.min(r.w / 4) else 0f
     val width = r.w - 2 * gutter
-    val capacity = (width / 62).toInt.max(1)
+    val capacity = ((available - 2 * gutter) / 62).toInt.max(1)
     val last = (columns.size - capacity).max(0)
-    val active = columns.indexWhere(_.exists(w => space.window.contains(w.id)))
-    val first = page.getOrElse(active - capacity / 2).max(0).min(last)
+    val first = page.getOrElse(0).max(0).min(last)
     val visible = columns.slice(first, first + capacity)
-    val widths = divide(width, visible.map(_.head.layout.tileSize.fold(0.0)(_._1)), 8, 44)
+    val widths = divide(width, visible.map(_.head.layout.tileSize.fold(0.0)(_._1)), columnGap, 44)
     val tiles = visible.zip(widths).flatMap { (column, span) =>
-      val gap = 6f.min(r.h / (column.size * 4))
+      val gap = stackGap(r.h, column.size)
       val heights = divide(r.h, column.map(_.layout.tileSize.fold(0.0)(_._2)), gap, 20)
       column.zip(heights).map { (window, band) =>
         window -> Rect(r.x + gutter + span._1, r.y + band._1, span._2, band._2)
@@ -148,20 +174,25 @@ private[shell] object WorkspaceLayout {
     val bySpace = windows.groupBy(_.workspace)
     val grid = spaces.map(s => columns(bySpace.getOrElse(Some(s.id), Vector.empty)))
     val height = (area.h - 84).max(1)
-    val main = 144f.min(height * .62f)
+    val main = (width * .34f).max(120).min(184).min(height * .62f)
     val nearby = ((height - main - 16) / 2).min(44).max(0)
-    val ideal = grid.zipWithIndex.map { (cols, i) =>
-      if (i == index) main
-      else if (cols.isEmpty) 52f
-      else if (cols.exists(_.size > 1)) 96f
-      else 78f
+    // The expanded map has one resting geometry per output. Only explicit user scrolling
+    // and paging can displace it. Neither focus nor the rail entry point selects a page.
+    val gap = 12f
+    val ideal = grid.map { cols =>
+      if (cols.isEmpty) 44f
+      else if (cols.exists(_.size > 1)) 116f
+      else if (cols.size == 2) 120f
+      else if (cols.size == 3) 106f
+      else 96f
     }
-    val room = height - main - (spaces.size - 1) * 8
-    val factor = (room / (ideal.sum - main).max(1)).max(0).min(1)
-    def mix(a: Float, b: Float) = a + (b - a) * spread
-    val full = ideal.zipWithIndex.map { (h, i) =>
-      if (i == index) main else (h * factor).max(46)
+    val minimum = grid.map { cols =>
+      if (cols.isEmpty) 44f else if (cols.exists(_.size > 1)) 94f else 72f
     }
+    val room = height - (spaces.size - 1) * gap - minimum.sum
+    val factor = (room / (ideal.sum - minimum.sum).max(1)).max(0).min(1)
+    val full = minimum.zip(ideal).map((lo, hi) => lo + (hi - lo) * factor)
+    def mix(a: Float, b: Float) = a * (1 - spread) + b * spread
     // Interpolate the focus in workspace coordinates. Adjacent rows exchange height,
     // so the viewport travels through the same mosaic even when reversing mid-flight.
     val aim = (index + aimOffset).max(0).min((spaces.size - 1).toFloat)
@@ -169,21 +200,23 @@ private[shell] object WorkspaceLayout {
     val heights = full.zipWithIndex.map { (h, i) =>
       mix(nearby + (main - nearby) * weight(i), h)
     }
-    val positions = heights.scanLeft(0f)((y, h) => y + h + 8)
+    val positions = heights.scanLeft(0f)((y, h) => y + h + mix(8, gap))
     val above = aim.min(1) * (nearby + 8)
     val below = (spaces.size - 1 - aim).min(1) * (nearby + 8)
-    val fullHeight = full.sum + (spaces.size - 1) * 8
-    val visible = mix(main + above + below, fullHeight.min(height))
+    val fullHeight = full.sum + (spaces.size - 1) * gap
+    val compact = main + above + below
+    val expanded = fullHeight.min(height)
+    val visible = mix(compact, expanded)
     val overflow = (fullHeight - height).max(0)
-    val fullAbove = full.take(index).sum + index * 8
-    val initial = fullAbove + main / 2 - (anchor.cy - 60)
-    val scroll = offset.getOrElse(initial).max(0).min(overflow)
-    val before = mix(above, fullAbove - scroll)
+    val scroll = offset.getOrElse(0f).max(0).min(overflow)
     val origin = mix(aim * (nearby + 8) - above, scroll)
     val focusY = anchor.cy + (aim - index) * anchor.h
-    val top = (mix(focusY, anchor.cy) - 48 - before - main / 2)
-      .min(area.h - visible - 72)
-      .max(12)
+    def clamp(y: Float, h: Float) = y.min(area.h - h - 72).max(12)
+    // Anchor the expanded rows to the whole workspace group, independent of the entry tile.
+    val top = mix(
+      clamp(focusY - 48 - above - main / 2, compact),
+      clamp(group.cy - 48 - expanded / 2, expanded),
+    )
     val panel = Rect(x, top, width, visible + 60)
     val body = Rect(x + 14, top + 48, (width - 28).max(1), visible)
     val toggle = Rect(panel.right - 12 - toggleWidth, top + 8, toggleWidth, 32)
@@ -195,14 +228,18 @@ private[shell] object WorkspaceLayout {
     }
     val strip = Rect(rail.x, start, rail.w, end - start)
     val rows = spaces.indices.flatMap { i =>
-      val emphasis = mix(weight(i), if (i == index) 1f else 0f)
+      val emphasis = weight(i) * (1 - spread)
       val dim = (1 - weight(i)) * (1 - spread)
-      val inset = body.w * .0225f * dim
-      val rect =
-        Rect(body.x + inset, body.y + positions(i) - origin, body.w - 2 * inset, heights(i))
-      Option.when(rect.intersects(body)) {
+      val band = Rect(body.x, body.y + positions(i) - origin, body.w, heights(i))
+      Option.when(band.intersects(body)) {
         val space = spaces(i)
-        val (tiles, arrows) = mosaic(space, grid(i), rect, pages.get(space.id))
+        // Interpolate the two resting insets. Fitting the intermediate height would
+        // briefly shrink and then widen a row as it passes through a matching aspect.
+        val inset = body.w * .0225f * dim +
+          (if (emphasis > 0) rowInset(grid(i), body.w, main) * emphasis else 0f) +
+          (if (spread > 0) rowInset(grid(i), body.w, full(i)) * spread else 0f)
+        val rect = band.copy(x = band.x + inset, w = band.w - 2 * inset)
+        val (tiles, arrows) = mosaic(space, grid(i), rect, body.w, pages.get(space.id))
         val cy = mix(anchor.cy + (i - index) * anchor.h, rect.cy)
         val label = Rect(rail.x, cy - rect.h / 2, rail.w, rect.h)
         Row(space, rect, tiles, arrows, label, dim, emphasis)
@@ -221,7 +258,7 @@ private[shell] object WorkspaceLayout {
       spread,
       scroll,
       overflow,
-      mix(focusY, body.y + fullAbove - scroll + main / 2),
+      focusY,
     )
   }
 }

@@ -13,11 +13,27 @@ private[shell] final class WorkspaceMotion {
   private val icons = mutable.Map.empty[Long, Spring]
   private val headings = mutable.Map.empty[WorkspaceMotion.Heading, Spring]
   private val tiles = mutable.Map.empty[(Long, Long), SpringRect]
-  private var viewports = Map.empty[Long, Size]
+  private val photos = mutable.Map.empty[Long, Spring]
+  private var hovered = Option.empty[Long]
+  private var rowSizes = Map.empty[Long, Size]
   private val aim = new Spring()
   private val expansion = new Spring()
   private val reveal = new Spring()
   private var fresh = true
+
+  def pointed: Option[Long] = hovered
+  def photo(id: Long): Float = photos.get(id).fold(0f)(_.value)
+
+  def images(ready: Set[Long], now: Long, enabled: Boolean): Boolean = {
+    val changed = photos.keySet != ready
+    photos.filterInPlace((id, _) => ready(id))
+    ready.foreach { id =>
+      val value = photos.getOrElseUpdate(id, new Spring)
+      value.to(1, now, Spring.Feedback, enabled)
+      value.advance(now)
+    }
+    changed
+  }
 
   def opening(now: Long, full: Boolean): Unit = {
     if (fresh) expansion.snap(if (full) 1 else 0)
@@ -35,7 +51,8 @@ private[shell] final class WorkspaceMotion {
   def moving: Boolean =
     aim.moving || expansion.moving || reveal.moving ||
       hover.valuesIterator.exists(_.moving) || icons.valuesIterator.exists(_.moving) ||
-      headings.valuesIterator.exists(_.moving) || tiles.valuesIterator.exists(_.moving)
+      headings.valuesIterator.exists(_.moving) || tiles.valuesIterator.exists(_.moving) ||
+      photos.valuesIterator.exists(_.moving)
 
   def layout(index: Int, full: Boolean, now: Long, enabled: Boolean): Unit = {
     aim.to(index.toFloat, now, Spring.Layout, enabled && !fresh)
@@ -54,7 +71,7 @@ private[shell] final class WorkspaceMotion {
     val live = mutable.Set.empty[(Long, Long)]
     val rows = frame.rows.map { row =>
       val area = row.rect
-      val stable = enabled && viewports.get(row.space.id).contains(area.size)
+      val stable = enabled && rowSizes.get(row.space.id).contains(area.size)
       val placed = row.tiles.map { (w, rect) =>
         val key = (row.space.id, w.id)
         live += key
@@ -67,7 +84,7 @@ private[shell] final class WorkspaceMotion {
       row.copy(tiles = placed)
     }
     tiles.filterInPlace((key, _) => live.contains(key))
-    viewports = rows.map(row => row.space.id -> row.rect.size).toMap
+    rowSizes = rows.map(row => row.space.id -> row.rect.size).toMap
     frame.copy(rows = rows)
   }
 
@@ -87,8 +104,9 @@ private[shell] final class WorkspaceMotion {
   }
 
   def feedback(f: Frame, hot: Option[Hit], now: Long, enabled: Boolean): Unit = {
+    hovered = hot.collect { case Hit.Tile(id) => id }
     follow(hover, hot, Spring.Feedback, now, enabled)
-    follow(icons, hot.collect { case Hit.Tile(id) => id }, Spring.Accent, now, enabled)
+    follow(icons, hovered, Spring.Accent, now, enabled)
     val heading = WorkspaceMotion.Heading(f.main.index, f.main.name, f.count)
     follow(headings, Some(heading), Spring.Feedback, now, enabled && headings.nonEmpty)
   }

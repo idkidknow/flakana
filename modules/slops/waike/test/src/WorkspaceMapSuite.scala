@@ -65,11 +65,11 @@ class WorkspaceMapSuite extends FunSuite {
     }
   }
 
-  test("unfolding anchors the large workspace, aligns the rail and exposes empty workspaces") {
+  test("unfolding moves the rail labels with the rows and exposes empty workspaces") {
     for (step <- 0 to 10) {
       val f =
         layout(screen, Bar(), spaces, windows, 2, anchor, group, step / 10f, None, Map.empty, 110)
-      assertEqualsFloat(f.rows.find(_.space == f.main).get.rect.cy, anchor.cy, .001f)
+      if (step == 0) assertEqualsFloat(f.rows(1).rect.cy, anchor.cy, .001f)
       if (step == 10) {
         assertEquals(f.rows.size, spaces.size)
         f.rows.foreach { row =>
@@ -81,8 +81,139 @@ class WorkspaceMapSuite extends FunSuite {
     }
   }
 
+  test("expansion follows the workspace group and stays within the screen margins") {
+    def at(dy: Float, index: Int, spread: Float) = layout(
+      screen,
+      Bar(),
+      spaces,
+      windows,
+      index,
+      anchor.offset(0, dy + (index - 2) * 30f),
+      group.offset(0, dy),
+      spread,
+      None,
+      Map.empty,
+      110,
+    )
+    for (i <- spaces.indices) {
+      assertEquals(at(-100, i, 1).body.cy, group.cy - 100)
+      assertEquals(at(310, i, 1).panel.bottom, screen.h - 12)
+      for (step <- 0 to 10)
+        assertEqualsFloat(at(-310, i, step / 10f).toggle.cy, 36f, .001f)
+    }
+  }
+
+  test("all entry points converge on the same expanded rows, labels, pages and click targets") {
+    val many = Vector.tabulate(16)(i => window(i + 1, i + 1, 1, 640, 900))
+    for (side <- Side.values; size <- Vector(screen, Size(340, 360))) {
+      def open(index: Int, active: Long) = layout(
+        size,
+        Bar(side = side),
+        spaces.map(s => if (s.id == 12) s.copy(window = Some(active)) else s),
+        many.map(w => w.copy(focused = w.id == active)),
+        index,
+        anchor.offset(0, (index - 2) * 30f),
+        group,
+        1,
+        None,
+        Map.empty,
+        110,
+      )
+      val first = open(0, 1)
+      def positions(f: Frame) =
+        f.rows.map(row => (row.rect, row.label, row.arrows, row.tiles.map((w, r) => w.id -> r)))
+      for (i <- spaces.indices) {
+        val f = open(i, 16)
+        assertEquals(f.panel, first.panel)
+        assertEquals(f.scroll, 0f)
+        assertEquals(positions(f), positions(first))
+        assert(f.rows.forall(r => r.emphasis == 0 && r.dim == 0))
+        val row = f.rows.find(_.space.id == 12L).get
+        assertEquals(row.tiles.head._1.id, 1L)
+        assertEquals(f.hit(center(row.tiles.head._2)), Some(Hit.Tile(1L)))
+      }
+    }
+  }
+
+  test("only near fits inset the whole row symmetrically, up to 14 px on each side") {
+    def pair(width: Int) = {
+      val ws = Vector(window(1, 1, 1, width, 114), window(2, 2, 1, width, 114))
+      val f = layout(screen, Bar(), spaces, ws, 0, anchor, group, 1, None, Map.empty, 110)
+      val row = f.rows.find(_.space.id == 12).get
+      assertEqualsFloat(row.rect.cx, f.body.cx, .001f)
+      assertEqualsFloat(row.tiles.last._2.right, row.rect.right, .001f)
+      row.rect.x - f.body.x
+    }
+    assertEquals(pair(244), 12f)
+    assertEquals(pair(242), 14f)
+    assertEquals(pair(100), 0f)
+    assertEquals(pair(320), 0f)
+  }
+
+  test("fit whole images and place a single caption beside, below or over the preview") {
+    import WorkspacePreview.*
+    for (
+      (rect, aspect, mode) <- Vector(
+        (Rect(10, 30, 532, 96), 1.1f, Caption.Beside),
+        (Rect(10, 30, 240, 55), 2.2f, Caption.Beside),
+        (Rect(10, 30, 170, 106), 2.4f, Caption.Below),
+        (Rect(10, 30, 250, 120), 2.1f, Caption.Overlay),
+      )
+    ) {
+      val plan = fit(rect, aspect).get
+      assertEquals(plan.caption, mode)
+      assertEqualsFloat(plan.image.w / plan.image.h, aspect, .001f)
+      for (part <- Vector(plan.image, plan.label)) {
+        val visible = part.intersection(rect)
+        assertEqualsFloat(visible.w, part.w, .001f)
+        assertEqualsFloat(visible.h, part.h, .001f)
+      }
+      assertEquals(plan.label.intersects(plan.image), mode == Caption.Overlay)
+      if (mode == Caption.Beside)
+        assertEqualsFloat((plan.image.x + plan.label.right) / 2, rect.cx, .001f)
+    }
+    assertEquals(fit(Rect(0, 0, 69, 110), 1), None)
+    assertEquals(fit(Rect(0, 0, 200, 42), 2), None)
+    assertEquals(fit(Rect(0, 0, 200, 100), 20), None)
+    assertEquals(fit(Rect(0, 0, 200, 100), Float.NaN), None)
+  }
+
+  test("captures follow visible tiles only and ignore the expanded map's entry point") {
+    val ws = Vector(
+      window(1, 1, 1, 600, 700),
+      window(2, 1, 1, 640, 400).copy(workspace = Some(11L)),
+      window(3, 1, 1, 640, 400).copy(workspace = Some(13L)),
+    )
+    def requests(index: Int, spread: Float) = WorkspacePreview.demand(
+      layout(screen, Bar(), spaces, ws, index, anchor, group, spread, None, Map.empty, 110)
+    )
+    assertEquals(requests(2, 0), Vector(1L))
+    assertEquals(requests(0, 1), Vector(2L, 1L, 3L))
+    assertEquals(requests(0, 1), requests(4, 1))
+  }
+
+  test("new thumbnails fade in, expire immediately and respect reduced motion") {
+    val m = new WorkspaceMotion
+    assert(m.images(Set(1L), 0, true))
+    assertEquals(m.photo(1), 0f)
+    assert(!m.images(Set(1L), 60000000L, true))
+    assert(m.photo(1) > 0 && m.photo(1) < 1)
+    assert(m.images(Set(2L), 70000000L, false))
+    assertEquals(m.photo(1), 0f)
+    assertEquals(m.photo(2), 1f)
+    assert(!m.moving)
+  }
+
+  test("capture buffer sizes are bounded before any stride or allocation arithmetic") {
+    import waike.platform.WindowCapture.validSize
+    assert(validSize(3840, 2160))
+    assert(!validSize(Int.MaxValue, Int.MaxValue))
+    assert(!validSize(0, 500))
+    assert(!validSize(500, -1))
+  }
+
   test("the expanded strip covers intersecting rail buttons completely") {
-    val button = Rect(15, 600, 38, 94)
+    val button = Rect(15, 550, 38, 94)
     val f = layout(
       screen,
       Bar(),
@@ -228,6 +359,32 @@ class WorkspaceMapSuite extends FunSuite {
     assert(!m.moving)
   }
 
+  test("the expanded map survives a focus switch that moves its entry off a crowded rail") {
+    val metrics = new Metrics { def width(text: String, font: Font): Float = text.length * 7f }
+    val s = new Screen(output, Bar(), model.theme, metrics)
+    val m = new WorkspaceMap(output, s.rail, metrics)
+    def focus(index: Int, now: Long): Frame = {
+      val many = Vector.tabulate(48) { i =>
+        spaces.head.copy(id = 10L + i, index = i + 1, active = i == index, focused = i == index)
+      }
+      val state = model.copy(desktop = model.desktop.copy(workspaces = many))
+      s.update(state, screen, screen, Size(376, 100), now)
+      if (index == 0) {
+        s.rail.move(center(s.rail.bounds("workspace-10").get))
+        m.railButton(PointerButton.Middle, true, now)
+        m.railButton(PointerButton.Middle, false, now)
+      }
+      m.tick(now, state, false)
+      assert(m.visible)
+      m.frame(now, state, screen)
+    }
+    val before = focus(0, 0)
+    val after = focus(47, 500000000L)
+    assert(s.rail.bounds("workspace-10").isEmpty)
+    assertEquals(after.spread, 1f)
+    assertEquals(after.rows.map(_.rect), before.rows.map(_.rect))
+  }
+
   test("rail dwell is cancellable, re-targets faster and closes on popups or workspace removal") {
     val metrics = new Metrics { def width(text: String, font: Font): Float = text.length * 7f }
     val s = new Screen(output, Bar(), model.theme, metrics)
@@ -256,8 +413,24 @@ class WorkspaceMapSuite extends FunSuite {
     hover(11, 1300000000)
     assert(m.railButton(PointerButton.Middle, true, 1300000000))
     assert(m.railButton(PointerButton.Middle, false, 1300000001))
-    assertEquals(m.frame(1300000001, model, screen).spread, 1f)
-    m.tick(1400000000, model.copy(desktop = model.desktop.copy(workspaces = Vector.empty)), false)
+    val full = m.frame(1300000001, model, screen)
+    assertEquals(full.spread, 1f)
+    assert(m.demand.nonEmpty)
+    val ready = m.demand.toSet
+    assertEquals(m.frame(1300000002, model, screen, ready), full)
+    val cast = model.copy(desktop = model.desktop.copy(sharedOutputs = Map(7L -> output)))
+    assertEquals(m.frame(1300000003, cast, screen, ready), full)
+    assert(m.demand.isEmpty)
+    m.frame(1300000004, model, screen, ready)
+    m.leave(1310000000)
+    m.tick(1580000000, model, false)
+    assert(m.deadline < Long.MaxValue)
+    m.tick(m.deadline, model, false)
+    assert(!m.visible && m.demand.isEmpty)
+    hover(11, 1900000000)
+    m.tick(2200000000L, model, false)
+    assert(m.visible)
+    m.tick(2300000000L, model.copy(desktop = model.desktop.copy(workspaces = Vector.empty)), false)
     assert(!m.visible)
   }
 }

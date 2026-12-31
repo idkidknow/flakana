@@ -6,6 +6,7 @@ import scala.scalanative.unsafe.*
 /** Linux and glibc calls missing from scala.scalanative.posix. */
 @extern
 private[waike] object Linux {
+  def memfd_create(name: CString, flags: CUnsignedInt): CInt = extern
   def posix_spawn_file_actions_addclosefrom_np(
       actions: Ptr[posix_spawn_file_actions_t],
       low: CInt,

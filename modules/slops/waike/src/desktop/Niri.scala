@@ -25,7 +25,10 @@ final case class Workspace(
 final case class WindowLayout(
     position: Option[(Int, Int)] = None,
     tileSize: Option[(Double, Double)] = None,
-)
+    windowSize: Option[(Double, Double)] = None,
+) {
+  def aspect: Option[Double] = windowSize.orElse(tileSize).map((w, h) => w / h)
+}
 
 final case class Window(
     id: Long,
@@ -44,6 +47,7 @@ final case class Desktop(
     windows: Vector[Window] = Vector.empty,
     overview: Boolean = false,
     connected: Boolean = false,
+    sharedOutputs: Map[Long, String] = Map.empty,
 ) {
   def on(output: String): Vector[Workspace] =
     workspaces.filter(_.output == output).sortBy(_.index)
@@ -111,6 +115,13 @@ final case class Desktop(
           windows.map(w => if (w.id == id) w.copy(urgent = data("urgent").bool) else w)
         )
       case Some(("OverviewOpenedOrClosed", data)) => copy(overview = data("is_open").bool)
+      case Some(("CastsChanged", data)) =>
+        copy(sharedOutputs = data("casts").arr.iterator.flatMap(outputCast).toMap)
+      case Some(("CastStartedOrChanged", data)) =>
+        val cast = data("cast")
+        copy(sharedOutputs = sharedOutputs - cast("stream_id").num.toLong ++ outputCast(cast))
+      case Some(("CastStopped", data)) =>
+        copy(sharedOutputs = sharedOutputs - data("stream_id").num.toLong)
       case _ => this
     }
   }
@@ -140,6 +151,12 @@ object Niri {
 
   private[desktop] def number(data: Value, field: String): Option[Long] =
     data.obj.get(field).flatMap(_.numOpt).map(_.toLong)
+  private[desktop] def outputCast(cast: Value): Option[(Long, String)] = for {
+    id <- number(cast, "stream_id")
+    target <- cast.obj.get("target").flatMap(_.objOpt)
+    output <- target.get("Output").flatMap(_.objOpt)
+    name <- output.get("name").flatMap(_.strOpt)
+  } yield id -> name
   private def string(data: Value, field: String): String =
     data.obj.get(field).flatMap(_.strOpt).getOrElse("")
   private def flag(data: Value, field: String): Boolean =
@@ -173,6 +190,7 @@ object Niri {
         case (x, y) if x.isValidInt && y.isValidInt && x >= 0 && y >= 0 => (x.toInt, y.toInt)
       },
       pair("tile_size").filter((x, y) => x > 0 && y > 0),
+      pair("window_size").filter((x, y) => x > 0 && y > 0),
     )
   }
 

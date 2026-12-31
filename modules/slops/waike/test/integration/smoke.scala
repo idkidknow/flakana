@@ -17,7 +17,11 @@ object Smoke {
         val hardware = new Hardware(session)
         val settings = new Settings(session, drag)
         if (cycles > 0) stress(session, cycles)
-        else if (enabled("WAIKE_ONLY_LOCK")) {
+        else if (enabled("WAIKE_ONLY_MAP")) {
+          val outputs = new Outputs(session)
+          outputs.dual()
+          outputs.niri()
+        } else if (enabled("WAIKE_ONLY_LOCK")) {
           new Locking(session).check()
           new Outputs(session).idle()
         } else if (enabled("WAIKE_ONLY_HARDWARE")) hardware.check()

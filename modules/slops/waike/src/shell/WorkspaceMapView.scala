@@ -3,7 +3,9 @@ package waike.shell
 import waike.config.Bar
 import waike.desktop.Window
 import waike.graphics.*
+import waike.ui.Palette
 import WorkspaceLayout.*
+import WorkspacePreview.Caption
 
 private[shell] object WorkspaceMapView {
   val small = Font(12, 550)
@@ -20,6 +22,8 @@ private[shell] object WorkspaceMapView {
       state: Model,
       bar: Bar,
       motion: WorkspaceMotion,
+      images: Map[Long, WindowImage],
+      sharing: Boolean,
   ): Unit = {
     val theme = state.theme
     val p = theme.colors
@@ -54,20 +58,23 @@ private[shell] object WorkspaceMapView {
     val edge = if (r.x > f.rail.x) r.x - 5 else r.right + 2
     val marker = Rect(edge, f.marker - 8, 3, 16)
     val visible = if (f.spread == 0) marker else marker.intersection(f.strip)
-    c.rect(visible, p.accent.opacity(motion.amount), 2)
+    c.rect(visible, p.accent.opacity(motion.amount * (1 - f.spread)), 2)
 
     Chrome.attached(c, r, bar.side, theme, motion.amount) {
       val button = f.toggle
       val header = Rect(r.x + 16, button.y, (button.x - r.x - 24).max(1), button.h)
+      val pointed = motion.pointed
+        .flatMap(id => state.desktop.windows.find(_.id == id))
+        .filter(w => !sharing && w.title.nonEmpty)
       def heading(caption: String, count: String, opacity: Float): Unit = if (opacity > 0) {
         c.text(caption, header, title, p.text.fade(opacity))
         val end = header.x + c.width(caption, title) + 10
-        if (end + c.width(count, small) < header.right)
+        if (end + pointed.fold(c.width(count, small))(_ => 48f) < header.right)
           c.text(
-            count,
+            pointed.fold(count)(_.title),
             Rect(end, header.y, header.right - end, header.h),
             small,
-            p.muted.fade(opacity),
+            (if (pointed.isDefined) p.accent else p.muted).fade(opacity),
           )
       }
       motion.captions.foreach { (h, amount) =>
@@ -107,14 +114,7 @@ private[shell] object WorkspaceMapView {
               c.text(words("Empty workspace", "空工作区"), rect, small, p.muted, Align.Center)
             }
             row.tiles.foreach { (w, tile) =>
-              window(
-                c,
-                state,
-                w,
-                tile,
-                row,
-                motion,
-              )
+              window(c, state, w, tile, row, motion, images.get(w.id), sharing)
             }
             row.arrows.foreach { (hit, area) =>
               c.icon(
@@ -145,6 +145,8 @@ private[shell] object WorkspaceMapView {
       rect: Rect,
       row: Row,
       motion: WorkspaceMotion,
+      image: Option[WindowImage],
+      sharing: Boolean,
   ): Unit = {
     val p = state.theme.colors
     val app = state.appFor(w.app)
@@ -157,11 +159,89 @@ private[shell] object WorkspaceMapView {
     val edge =
       if (w.focused) p.accent
       else if (w.urgent) p.warm
-      else p.line.mix(p.accent.opacity(.6f), hover)
+      else p.line.mix(p.secondary, hover)
     val stroke = if (w.focused) 2f else 1f
     c.rect(rect, fill.mix(p.text, .065f * hover), radius)
+    val name = app.fold(w.app)(_.name)
+    val caption = if (!sharing && w.title.nonEmpty) w.title else name
+    def icon(area: Rect, ink: Color): Unit =
+      if (!file.exists(c.image(_, area)))
+        Icons.symbol(c, name, w.app, area, ink, app.fold("")(_.command))
+
+    val preview = for {
+      img <- image if !sharing
+      plan <- WorkspacePreview.fit(rect, img.aspect)
+    } yield (img, plan)
+    val alpha = if (preview.isDefined) motion.photo(w.id) else 0f
+    c.opacity(rect, 1 - alpha) {
+      placeholder(c, state, w, rect, row, motion, caption, icon)
+    }
+    preview.foreach { (img, plan) =>
+      c.opacity(rect, alpha) {
+        c.saved {
+          c.roundClip(rect, radius)
+          c.saved {
+            c.roundClip(plan.image, 7)
+            c.thumbnail(img, plan.image)
+            if (hover > 0) c.rect(plan.image, Color.White.opacity(.08f * hover))
+          }
+          if (plan.caption == Caption.Overlay) {
+            val bottom = Rect(rect.x, rect.bottom - 42, rect.w, 42)
+            c.gradient(
+              bottom.origin,
+              Point(bottom.x, bottom.bottom),
+              Color.Transparent,
+              Color.Black.opacity(.63f),
+              Color.Black.opacity(.85f),
+            )(c.rect(bottom, Color.White))
+          }
+        }
+        previewLabel(c, p, plan, caption, name, icon)
+      }
+    }
     c.rect(rect.inset(stroke / 2), edge, radius, stroke)
-    val caption = if (w.title.nonEmpty) w.title else app.fold(w.app)(_.name)
+    if ((w.focused || w.urgent) && rect.h > 20)
+      c.circle(rect.right - 11, rect.y + 11, 2.7f, edge.fade(if (w.urgent) 1 else 1 - alpha))
+    if (w.floating && rect.h > 30) c.icon(Icons.copy, Rect(rect.x + 7, rect.y + 7, 12, 12), p.muted)
+  }
+
+  private def previewLabel(
+      c: Canvas,
+      p: Palette,
+      plan: WorkspacePreview.Fit,
+      caption: String,
+      name: String,
+      drawIcon: (Rect, Color) => Unit,
+  ): Unit = {
+    val label = plan.label
+    val ink = if (plan.caption == Caption.Overlay) Color.White else p.text
+    val detail = plan.caption == Caption.Beside && label.w >= 105 && label.h >= 56 &&
+      name.nonEmpty && name != caption
+    val large = detail && label.w >= 160
+    val size = if (large) 30f else if (detail) 22f else 18f
+    val gap = if (large) 12 else 6
+    val font = if (large) Font(13, 550) else small
+    val space = label.w - size - gap
+    val shift =
+      if (plan.caption == Caption.Below) (space - c.width(caption, font)).max(0) / 2 else 0f
+    drawIcon(Rect(label.x + shift, label.cy - size / 2, size, size), ink)
+    val text = Rect(label.x + shift + size + gap, label.cy - 9, space - shift, 18)
+    c.text(caption, text.offset(0, if (detail) -10 else 0), font, ink)
+    if (detail) c.text(name, text.offset(0, 10), small, p.muted)
+  }
+
+  private def placeholder(
+      c: Canvas,
+      state: Model,
+      w: Window,
+      rect: Rect,
+      row: Row,
+      motion: WorkspaceMotion,
+      caption: String,
+      drawIcon: (Rect, Color) => Unit,
+  ): Unit = {
+    val p = state.theme.colors
+    val hover = motion.strength(Hit.Tile(w.id))
     val stacked = rect.h < row.rect.h - .5f
     val size = (28 + (if (stacked) 0f else row.emphasis * 12) - row.dim * 8)
       .min(rect.w - 14)
@@ -182,8 +262,7 @@ private[shell] object WorkspaceMapView {
           -(textWidth + 7) / 2 * shift * (1 - vertical),
           -14 * shift * vertical,
         )
-      if (!file.exists(c.image(_, icon)))
-        Icons.symbol(c, app.fold(w.app)(_.name), w.app, icon, p.text, app.fold("")(_.command))
+      drawIcon(icon, p.text)
       // Even in a compressed overview a tile has just one caption, beside or below the icon.
       if (alpha > 0) c.saved {
         c.clip(rect.inset(3))
@@ -200,7 +279,5 @@ private[shell] object WorkspaceMapView {
         )
       }
     }
-    if ((w.focused || w.urgent) && rect.h > 20) c.circle(rect.right - 11, rect.y + 11, 2.7f, edge)
-    if (w.floating && rect.h > 30) c.icon(Icons.copy, Rect(rect.x + 7, rect.y + 7, 12, 12), p.muted)
   }
 }

@@ -85,8 +85,8 @@ class DesktopSuite extends FunSuite {
     assertEquals(snapshot.windows.head.layout, WindowLayout(Some(1 -> 2), Some(420.5 -> 360.0)))
     assert(snapshot.windows(1).floating)
     val changed = snapshot.update(ujson.read("""{"WindowLayoutsChanged":{"changes":[
-      [9,{"pos_in_scrolling_layout":[2,1],"tile_size":[720,360]}],
-      [7,{"tile_size":[-1,0],"pos_in_scrolling_layout":null}],
+      [9,{"pos_in_scrolling_layout":[2,1],"tile_size":[720,360],"window_size":[716,356]}],
+      [7,{"tile_size":[-1,0],"window_size":[0,50],"pos_in_scrolling_layout":null}],
       [99,{}]]}}"""))
     assertEquals(changed.windows(1).layout, WindowLayout())
     val renamed = changed.update(
@@ -94,7 +94,9 @@ class DesktopSuite extends FunSuite {
         """{"WindowOpenedOrChanged":{"window":{"id":9,"title":"Notes"}}}"""
       )
     )
-    assertEquals(renamed.windows.head.layout, WindowLayout(Some(2 -> 1), Some(720.0 -> 360.0)))
+    assertEquals(renamed.windows.head.layout.aspect, Some(716.0 / 356))
+    assertEquals(renamed.windows.head.layout.tileSize, Some(720.0 -> 360.0))
+    assertEquals(renamed.windows.head.layout.position, Some(2 -> 1))
     assertEquals(renamed.windows.head.workspace, Some(10L))
     val detached = renamed.update(
       ujson.read(
@@ -103,6 +105,25 @@ class DesktopSuite extends FunSuite {
     )
     assertEquals(detached.windows.head.workspace, None)
     assertEquals(detached.windows.head.layout, WindowLayout())
+  }
+
+  test("output casts follow stream IDs, including target changes and full replacement") {
+    val sharing = initial.update(ujson.read("""{"CastsChanged":{"casts":[
+      {"stream_id":1,"target":{"Output":{"name":"DP-1"}}},
+      {"stream_id":2,"target":{"Window":{"id":7}}}]}}"""))
+    assertEquals(sharing.sharedOutputs, Map(1L -> "DP-1"))
+    val changed = sharing.update(ujson.read("""{"CastStartedOrChanged":{"cast":{
+      "stream_id":1,"target":{"Output":{"name":"eDP-1"}}}}}"""))
+    assertEquals(changed.sharedOutputs, Map(1L -> "eDP-1"))
+    assert(changed.update(ujson.read("""{"CastStopped":{"stream_id":1}}""")).sharedOutputs.isEmpty)
+    assert(changed.update(ujson.read("""{"CastsChanged":{"casts":[]}}""")).sharedOutputs.isEmpty)
+    assert(
+      changed
+        .update(ujson.read("""{"CastStartedOrChanged":{"cast":{
+      "stream_id":1,"target":{"Nothing":{}}}}}"""))
+        .sharedOutputs
+        .isEmpty
+    )
   }
 
   test("focus timestamps survive title changes and update with nanosecond precision") {

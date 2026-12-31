@@ -53,6 +53,9 @@ private[waike] object Skia {
   def sk_surface_peek_pixels(surface: Handle, pixmap: Handle): Boolean = extern
   def sk_pixmap_get_pixel_color(pixmap: Handle, x: Int, y: Int): Int = extern
   def sk_pixmap_new(): Handle = extern
+  def sk_pixmap_new_with_params(info: Ptr[ImageInfo], pixels: Handle, stride: CSize): Handle =
+    extern
+  def sk_pixmap_scale_pixels(src: Handle, dst: Handle, sampling: Ptr[Sampling]): Boolean = extern
   def sk_pixmap_destructor(pixmap: Handle): Unit = extern
   def sk_filewstream_new(path: CString): Handle = extern
   def sk_filewstream_is_valid(stream: Handle): Boolean = extern

@@ -1,0 +1,225 @@
+package waike.platform
+
+import cats.effect.{IO, Resource}
+import cats.syntax.all.*
+import scala.collection.mutable
+import scala.scalanative.posix.sys.mman
+import scala.scalanative.posix.unistd
+import scala.scalanative.unsafe.*
+import scala.scalanative.unsigned.*
+import waike.bindings.Linux
+import waike.graphics.WindowImage
+import wayland4s.cats.client.protocol.*
+import wayland4s.protocols.cats.client.ext.foreign_toplevel_list.v1.*
+import wayland4s.protocols.cats.client.ext.image_capture_source.v1.*
+import wayland4s.protocols.cats.client.ext.image_copy_capture.v1.*
+
+/** Confined to the display loop. Keep at most one full-sized buffer across all outputs. */
+private final class WindowCapture(
+    shm: W[WlShm],
+    list: W[ExtForeignToplevelListV1],
+    sources: W[ExtForeignToplevelImageCaptureSourceManagerV1],
+    manager: W[ExtImageCopyCaptureManagerV1],
+    pending: Slot[WindowCapture.Job],
+) {
+  import WindowCapture.*
+  private val handles = mutable.Map.empty[W[ExtForeignToplevelHandleV1], Long]
+  private var failed = Set.empty[Long]
+  private var pictures = Map.empty[Long, WindowImage]
+
+  def images: Map[Long, WindowImage] = pictures
+  def deadline: Long = pending.current.fold(Long.MaxValue)(_.until)
+
+  private def release(id: Long): Unit = {
+    pictures.get(id).foreach(_.close())
+    pictures -= id
+  }
+
+  private def finish(job: Job, image: Option[WindowImage]): IO[Unit] = IO.defer {
+    image match {
+      case Some(value) => pictures += job.id -> value
+      case None => failed += job.id
+    }
+    pending.clear
+  }
+
+  private def start(id: Long, handle: W[ExtForeignToplevelHandleV1]): Resource[IO, Job] = for {
+    source <- sources.createSource(handle).managed
+    session <- manager
+      .createSession(source, ExtImageCopyCaptureManagerV1.Options.fromBits(0))
+      .managed
+    frame <- Slot.empty[Buffer]
+  } yield new Job(id, session, frame)
+
+  // Re-evaluate priority after every frame. Scrolling past rows must not queue stale work.
+  def submit(ids: Vector[Long], now: Long): IO[Unit] =
+    if (ids.isEmpty && pending.current.isEmpty && pictures.isEmpty && failed.isEmpty) IO.unit
+    else
+      IO.defer {
+        val wanted = ids.distinct.take(24)
+        pictures.keysIterator.filterNot(wanted.contains).toList.foreach(release)
+        failed = failed.filter(wanted.contains)
+        val cancel = pending.current match {
+          case Some(job) if !wanted.contains(job.id) => pending.clear
+          case Some(job) if now >= job.until => finish(job, None)
+          case _ => IO.unit
+        }
+        cancel *> IO.defer {
+          if (pending.current.nonEmpty) IO.unit
+          else {
+            val next = wanted.iterator
+              .filterNot(id => pictures.contains(id) || failed(id))
+              .flatMap(id => handles.find(_._2 == id))
+              .nextOption()
+            next.traverse_ { (handle, id) =>
+              pending.show(true)(start(id, handle)).handleErrorWith { _ =>
+                IO { failed += id } *> submit(wanted, now)
+              }
+            }
+          }
+        }
+      }
+
+  private def request(job: Job): IO[Unit] = IO.defer {
+    if (job.frame.current.nonEmpty) IO.unit
+    else if (!validSize(job.w, job.h) || job.format.isEmpty) finish(job, None)
+    else
+      job.frame
+        .show(true)(buffer(shm, job, job.format.get))
+        .handleErrorWith(_ => finish(job, None))
+  }
+
+  private val toplevels = list.events
+    .collectMasked { case ExtForeignToplevelListV1.Event.Toplevel(handle) =>
+      _ => IO { handles(handle) = -1L }
+    }
+    .orElse(ExtForeignToplevelHandleV1.events[IO].collect {
+      case (handle, ExtForeignToplevelHandleV1.Event.Identifier(value)) =>
+        // niri uses the decimal IPC window ID. Never guess from app ID, title or arrival order.
+        IO {
+          value.toLongOption
+            .filter(id => id >= 0 && id.toString == value)
+            .foreach(id => handles(handle) = id)
+        }
+      case (handle, ExtForeignToplevelHandleV1.Event.Closed()) =>
+        IO.defer {
+          val id = handles.remove(handle)
+          id.foreach(release)
+          pending.current
+            .filter(j => id.contains(j.id))
+            .traverse_(_ => pending.clear) *> handle.destroy
+        }
+    })
+
+  private val sessions = ExtImageCopyCaptureSessionV1.events[IO].handle { (proxy, event) =>
+    import ExtImageCopyCaptureSessionV1.Event.*
+    pending.current.filter(_.session == proxy).traverse_ { job =>
+      event match {
+        case BufferSize(w, h) => IO { job.w = w; job.h = h }
+        case ShmFormat(format) =>
+          IO {
+            if (
+              format == WlShm.Format.Argb8888 ||
+              (format == WlShm.Format.Xrgb8888 && job.format.isEmpty)
+            ) job.format = Some(format)
+          }
+        case Done() => request(job)
+        case Stopped() => finish(job, None)
+        case _ => IO.unit
+      }
+    }
+  }
+
+  val events = toplevels
+    .orElse(sessions)
+    .orElse(
+      ExtImageCopyCaptureFrameV1.events[IO].handle { (proxy, event) =>
+        import ExtImageCopyCaptureFrameV1.Event.*
+        pending.current.traverse_ { job =>
+          job.frame.current.filter(_.frame == proxy).traverse_ { buffer =>
+            event match {
+              case Transform(t) => IO { buffer.normal = t == WlOutput.Transform.Normal }
+              case Ready() if buffer.normal =>
+                IO(
+                  WindowImage.copy(buffer.pixels, buffer.width, buffer.height, buffer.opaque)
+                ).attempt.flatMap(result => finish(job, result.toOption))
+              case Ready() | Failed(_) => finish(job, None)
+              case _ => IO.unit
+            }
+          }
+        }
+      }
+    )
+
+  private def close: IO[Unit] = IO.defer {
+    pictures.valuesIterator.foreach(_.close())
+    pending.clear *> handles.keysIterator.toList.traverse_(_.destroy)
+  }
+}
+
+private[waike] object WindowCapture {
+  private[platform] final class Job(
+      val id: Long,
+      val session: W[ExtImageCopyCaptureSessionV1],
+      val frame: Slot[Buffer],
+  ) {
+    val until = System.nanoTime() + 2000000000L
+    var w = 0
+    var h = 0
+    var format = Option.empty[WlShm.Format]
+  }
+
+  private[platform] final class Buffer(
+      val frame: W[ExtImageCopyCaptureFrameV1],
+      val pixels: Ptr[Byte],
+      val width: Int,
+      val height: Int,
+      val opaque: Boolean,
+  ) {
+    var normal = true
+  }
+
+  def validSize(w: Int, h: Int): Boolean = w > 0 && h > 0 && w.toLong * h <= 16L * 1024 * 1024
+
+  private def buffer(shm: W[WlShm], job: Job, format: WlShm.Format): Resource[IO, Buffer] = {
+    val w = job.w
+    val h = job.h
+    val bytes = w * h * 4
+    for {
+      fd <- Resource.make(IO {
+        val n = Linux.memfd_create(c"waike-thumbnail", 1.toUInt) // MFD_CLOEXEC
+        require(n >= 0, "memfd_create failed")
+        n
+      })(n => IO(unistd.close(n)).void)
+      _ <- Resource.eval(IO(require(unistd.ftruncate(fd, bytes.toSize) == 0)))
+      pixels <- Resource.make(IO {
+        val p = mman.mmap(null, bytes.toUSize, mman.PROT_READ, mman.MAP_SHARED, fd, 0.toSize)
+        require(p != mman.MAP_FAILED, "cannot map capture buffer")
+        p
+      })(p => IO(mman.munmap(p, bytes.toUSize)).void)
+      pool <- shm.createPool(fd, bytes).managed
+      target <- pool.createBuffer(0, w, h, w * 4, format).managed
+      frame <- job.session.createFrame.managed
+      _ <- Resource.eval(
+        frame.attachBuffer(target) *> frame.damageBuffer(0, 0, w, h) *> frame.capture
+      )
+    } yield new Buffer(frame, pixels, w, h, format == WlShm.Format.Xrgb8888)
+  }
+
+  private[platform] def open(g: Globals): Resource[IO, Option[WindowCapture]] =
+    (
+      g.optional(WlShm, 2),
+      g.optional(ExtForeignToplevelListV1),
+      g.optional(ExtForeignToplevelImageCaptureSourceManagerV1),
+      g.optional(ExtImageCopyCaptureManagerV1),
+    ).tupled.traverse { (s, l, sources, manager) =>
+      for {
+        shm <- s.managed
+        list <- l.managed
+        api <- sources.managed
+        capture <- manager.managed
+        slot <- Slot.empty[Job]
+        service <- Resource.make(IO(new WindowCapture(shm, list, api, capture, slot)))(_.close)
+      } yield service
+    }
+}

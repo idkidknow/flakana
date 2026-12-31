@@ -337,6 +337,11 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
   def image(file: String, r: Rect, cover: Boolean = false): Boolean =
     drawImage(graphics.image(file, r.w.max(r.h)), r, cover)
 
+  private[waike] def thumbnail(image: WindowImage, r: Rect): Unit = {
+    drawImage(image.handle, r, cover = false)
+    ()
+  }
+
   private[waike] def photoReady(file: String): Boolean =
     graphics.pictures.forall(_.preview(file, large = true, allowTile = false).isDefined)
 

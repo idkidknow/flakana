@@ -201,24 +201,34 @@ Exec=${run("which", "touch")} $marker
       eventually("workspace preview")(frame().near(100, 410, 0x3e373e, 6))
       snapshot("workspace-preview")
       move(200, 440)
-      move(200, 350)
+      move(200, 328)
       eventually("dwell expands neighboring workspaces")(frame().near(100, 230, 0x3e373e, 6))
       snapshot("workspace-map")
       click(315, 485)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 12)))
-      eventually("map releases pointer")(frame().near(100, 410, outside))
+      click(315, 445)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 14)))
+      move(850, 450)
+      eventually("map releases pointer on leave")(frame().near(100, 410, outside))
       move(34, 450)
       eventually("workspace preview reopens")(frame().near(100, 410, 0x3e373e, 6))
-      click(545, 300)
+      click(545, 282)
       eventually("expand button")(frame().near(100, 230, 0x3e373e, 6))
-      click(550, 180)
+      click(550, 154)
       eventually("collapse button")(!frame().near(100, 230, 0x3e373e, 6))
       move(850, 450)
       eventually("moving away dismisses the preview")(frame().near(100, 410, outside))
-      click(34, 450, 2)
+      // Enter on a different workspace. The stacked lower tile stays at the same coordinates.
+      click(34, 390, 2)
       eventually("middle click opens the full map")(frame().near(100, 230, 0x3e373e, 6))
-      click(130, 640)
+      click(315, 485)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 12)))
+      click(130, 700)
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 402))))
+      click(34, 350)
+      feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 404))))
+      click(315, 485)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 12)))
       move(1440 + 1128, 103)
       eventually("right-hand preview")(frame(secondary).near(670, 155, 0x253549, 12))
       snapshot("workspace-right", secondary)
@@ -226,6 +236,8 @@ Exec=${run("which", "touch")} $marker
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
       click(1440 + 1128, 103)
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 902))))
+      click(1440 + 840, 175)
+      feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
       toggle("home")
       run("wtype", "-s", "100", "termi", "-M", "alt", "-k", "Down", "-m", "alt")
       snapshot("home-expanded")
@@ -293,12 +305,73 @@ workspace "Code"
       val report = call(nested, bin, "--doctor")
       assert(report.contains("[OK] Niri IPC") && report.contains("[OK] Wayland"))
       eventually("workspace capsule")(frame().near(27, 80, accent))
-      move(34, 80)
-      eventually("workspace map leaves keyboard focus with niri")(
-        layers.get("waike-workspace-map").contains("None") && !grabbed
+      val sample = 0x15b875
+      VirtualInput.window(session, sample, "Studio notes") {
+        eventually("test window")(msg("windows").exists(_("app_id").str == "waike.test"))
+        move(34, 80)
+        eventually("workspace map leaves keyboard focus with niri")(
+          layers.get("waike-workspace-map").contains("None") && !grabbed
+        )
+        def previewVisible = {
+          val image = frame()
+          // The window itself can occupy the same pixels before the layer has been painted.
+          image.near(75, 140, accent) && image.near(160, 140, sample)
+        }
+        eventually("window snapshot inside the map")(previewVisible)
+        snapshot("workspace-snapshot")
+        click(545, 36)
+        eventually("expand in place at the top of the rail") {
+          val image = frame()
+          image.near(27, 108, accent) && image.near(220, 108, sample)
+        }
+        // The button stays under the pointer through expansion.
+        click(545, 36)
+        eventually("collapse without chasing the button") {
+          val image = frame()
+          image.near(27, 80, accent) && image.near(75, 210, accent)
+        }
+        move(900, 450)
+        eventually("workspace map dismisses on leave")(!layers.contains("waike-workspace-map"))
+        click(34, 110)
+        eventually("second workspace")(frame().near(27, 110, accent))
+        // The same app owns all three windows. Match each by ID, even off the active workspace.
+        val blue = 0x3d76ca
+        val violet = 0x9367cc
+        VirtualInput.window(session, blue, "Editor", 460) {
+          eventually("editor mapped")(msg("windows").size == 2)
+          VirtualInput.window(session, violet, "Terminal", 460) {
+            eventually("terminal mapped")(msg("windows").size == 3)
+            click(34, 110, 2)
+            eventually("inactive workspace and two adjacent window snapshots") {
+              val image = frame()
+              image.near(220, 108, sample) && image.near(180, 208, blue) &&
+              image.near(470, 208, violet)
+            }
+            snapshot("workspace-snapshots")
+            assert(msg("casts").isEmpty, "one-shot previews should not start a screencast")
+            click(220, 108)
+            eventually("window focus updates in the expanded map") {
+              layers.get("waike-workspace-map").contains("None") && frame().near(27, 108, accent)
+            }
+            click(180, 208)
+            eventually("correct the selection without reopening the map") {
+              msg("windows").exists(w => w("title").str == "Editor" && w("is_focused").bool) &&
+              frame().near(27, 228, accent)
+            }
+            click(34, 108)
+            eventually("workspace focus updates in the expanded map")(frame().near(27, 108, accent))
+            move(900, 450)
+            eventually("leave after switching focus")(!layers.contains("waike-workspace-map"))
+          }
+        }
+        move(34, 80)
+        eventually("snapshot after reopening the map")(previewVisible)
+      }
+      eventually("closed window drops its snapshot")(
+        layers.contains("waike-workspace-map") && !frame().near(160, 140, sample)
       )
       move(900, 450)
-      eventually("workspace map dismisses on leave")(!layers.contains("waike-workspace-map"))
+      eventually("map dismissed")(!layers.contains("waike-workspace-map"))
       click(34, 110)
       eventually("niri action")(
         msg("workspaces").exists(w => w("is_focused").bool && w("idx").num == 2)

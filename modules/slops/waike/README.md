@@ -72,7 +72,7 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | --- | --- |
 | Open settings | Middle-click the star, right-click empty bar space or press **Ctrl+,** in a panel. The command above also works with every bar hidden. |
 | Launch or switch | Type in Home to search. **Ctrl+Tab** cycles tabs. Prefix a query with `>` for custom shortcuts. Window search spans all monitors. |
-| Preview a workspace | Hover over it in the bar. Click a window in the map to focus it. Move away to dismiss the map. |
+| Preview a workspace | Hover over it in the bar. Click a window or workspace to switch focus. The map stays open until you move away. |
 | Expand the map | Middle-click a workspace, click All workspaces or linger over a faded row. Click an empty workspace to switch to it. |
 | Focus timer | Right-click the clock or click the Focus card in Home to start or pause. Right-click the card to open the calendar, where you can reset the timer. |
 | Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
@@ -82,6 +82,12 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Change the wallpaper | Open `waike --toggle appearance` and use the arrow keys. Wallpaper changes apply to one monitor, palette changes to all. |
 
 Hover over a bar icon to see its status. Linger a little longer to see available gestures. While you scroll, the tooltip shows only the status.
+
+### Workspace map
+
+The map expands next to the workspace group in the bar. Its rows and columns stay in the same place whichever workspace you open it from. Scroll to reach more rows and use the arrows on a crowded row to page through columns. Moving focus or loading a thumbnail leaves the click targets in place.
+
+On supported versions of niri, Waike takes a single snapshot for each visible window large enough to preview. Snapshots stay in memory and are released when they leave the map or the map closes. Small tiles and unavailable previews show app icons. When niri reports that a monitor is being shared, Waike hides snapshots and window titles in that monitor’s map.
 
 ### Searching in Home
 

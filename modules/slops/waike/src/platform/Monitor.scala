@@ -192,7 +192,12 @@ private final class Monitor(
     }
   }
 
-  def draw(now: Long, pictures: WallpaperImages, loaded: Option[String]): IO[Unit] = IO.defer {
+  def draw(
+      now: Long,
+      pictures: WallpaperImages,
+      loaded: Option[String],
+      images: Map[Long, WindowImage],
+  ): IO[Unit] = IO.defer {
     if (loaded.nonEmpty) sheet.current.foreach(_.invalidate())
     val model = session.model
     val osd = model.settings.services.indicators
@@ -226,12 +231,12 @@ private final class Monitor(
       _ <- IO(workspaceMap.tick(now, model, model.popup.nonEmpty || screen.showing))
       _ <- mapLayer.show(workspaceMap.visible)(Layer.open(platform, output, bar, Role.WorkspaceMap))
       _ <- mapLayer.current.filter(_.size.w > 0).traverse_ { layer =>
-        val frame = workspaceMap.frame(now, model, layer.size)
+        val frame = workspaceMap.frame(now, model, layer.size, images.keySet)
         layer.mapInput(workspaceMap.input(frame)) *> layer.draw(
           workspaceMap.changed(model, frame),
           Some(frame.bounds),
         )(
-          workspaceMap.paint(_, model, frame)
+          workspaceMap.paint(_, model, frame, images)
         )
       }
       railHint = screen.railHint
