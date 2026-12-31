@@ -9,7 +9,6 @@
   flake.modules.homeManager."idkana@sakiko" =
     { pkgs, ... }:
     let
-      old-pkgs = inputs.nixpkgs-23bf3288.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       pkgs-master = withSystem pkgs.stdenv.hostPlatform.system (
         { config, ... }: config.nixpkgsInstances.master
       );
@@ -36,7 +35,7 @@
         google-chrome
         wev
         pwvucontrol
-        old-pkgs.mission-center
+        mission-center
         cage
         libnotify
         zed-editor
@@ -44,7 +43,7 @@
         vesktop
         vscode
         pkgs-master.intellij-idea
-        old-pkgs.isd
+        isd
         kdePackages.okular
         krita
         xournalpp

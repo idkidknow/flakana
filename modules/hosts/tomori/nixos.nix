@@ -1,4 +1,4 @@
-{ config, inputs, ... }:
+{ config, ... }:
 {
   flake.modules.nixos."hosts/tomori" =
     { pkgs, ... }:
@@ -24,7 +24,7 @@
       environment.systemPackages = with pkgs; [
         nushell
         uutils-coreutils-noprefix
-        inputs.nixpkgs-23bf3288.legacyPackages.${pkgs.stdenv.hostPlatform.system}.isd
+        isd
         somo
       ];
 

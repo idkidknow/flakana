@@ -1,16 +1,9 @@
-{ inputs, ... }:
 {
   flake.modules.homeManager."idkana@sakiko" =
     { pkgs, ... }:
-    let
-      old-pkgs = import inputs.nixpkgs-23bf3288 {
-        inherit (pkgs.stdenv.hostPlatform) system;
-        config.allowUnfree = true;
-      };
-    in
     {
       home.packages = with pkgs; [
-        old-pkgs.qq
+        qq
         telegram-desktop
         wechat
       ];

@@ -11,7 +11,7 @@
 
     nixpkgs-master.url = "github:NixOS/nixpkgs/master";
 
-    nixpkgs-23bf3288.url = "github:NixOS/nixpkgs?rev=23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+    # nixpkgs-23bf3288.url = "github:NixOS/nixpkgs?rev=23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
 
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
