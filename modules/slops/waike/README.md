@@ -85,7 +85,9 @@ Hover over a bar icon to see its status. Linger a little longer to see available
 
 ### Workspace map
 
-The map expands next to the workspace group in the bar. Its rows and columns stay in the same place whichever workspace you open it from. Scroll to reach more rows and use the arrows on a crowded row to page through columns. Moving focus or loading a thumbnail leaves the click targets in place.
+The map expands next to the workspace group in the bar. Its rows and columns stay in the same place whichever workspace you open it from. Moving focus or loading a thumbnail leaves the click targets in place.
+
+The map widens from 560 to 760 px as the busiest row grows from five to eight columns. Narrow screens limit the width. If a row still has too many columns to fit, use the arrows at its edges to turn the page. Scroll to reach more workspaces.
 
 When tiled windows extend past the screen, a line under the row marks the visible range. An end curves up where the screen edge cuts through a window. The active workspace has a brighter line.
 

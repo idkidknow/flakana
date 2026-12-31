@@ -134,12 +134,18 @@ private[shell] object WorkspaceLayout {
   }
 
   private val columnGap = 8f
+  private val minColumnWidth = 44f
+
+  // Only the spaces between columns need a gap. Page once even icon tiles no longer fit.
+  private def capacity(width: Float): Int =
+    ((width + columnGap) / (minColumnWidth + columnGap)).toInt.max(1)
+
   private def stackGap(height: Float, count: Int): Float = 6f.min(height / (count * 4))
 
   // A column of stacked windows shares a width. At that width their heights add up to
   // width * sum(1 / aspect). Use IPC geometry only, even before any pixels arrive.
   private def rowInset(columns: Vector[Vector[Window]], width: Float, height: Float): Float = {
-    if (columns.isEmpty || columns.size * 62 > width) return 0f
+    if (columns.isEmpty || columns.size > capacity(width)) return 0f
     val border = 2 * WorkspacePreview.padding
     val natural = columns.map { column =>
       val ratios = column.flatMap(_.layout.aspect)
@@ -147,7 +153,7 @@ private[shell] object WorkspaceLayout {
       val usable = height - gap * (column.size - 1) - border * column.size
       if (ratios.size == column.size) border + (usable / ratios.map(1 / _).sum).toFloat else 0f
     }
-    if (natural.min < 44) 0f
+    if (natural.min < minColumnWidth) 0f
     else {
       val spare = width - natural.sum - columnGap * (columns.size - 1)
       // Center near fits. Taper back to full width for wider gaps instead of jumping
@@ -165,14 +171,15 @@ private[shell] object WorkspaceLayout {
       page: Option[Int],
   ): (Vector[(Window, Rect)], Vector[(Hit.Page, Rect)]) = {
     if (columns.isEmpty) return (Vector.empty, Vector.empty)
-    val paging = columns.size > (available / 62).toInt.max(1)
+    val paging = columns.size > capacity(available)
     val gutter = if (paging) 24f.min(r.w / 4) else 0f
     val width = r.w - 2 * gutter
-    val capacity = ((available - 2 * gutter) / 62).toInt.max(1)
-    val last = (columns.size - capacity).max(0)
+    val pageSize = capacity(available - 2 * gutter)
+    val last = (columns.size - pageSize).max(0)
     val first = page.getOrElse(0).max(0).min(last)
-    val visible = columns.slice(first, first + capacity)
-    val widths = divide(width, visible.map(_.head.layout.tileSize.fold(0.0)(_._1)), columnGap, 44)
+    val visible = columns.slice(first, first + pageSize)
+    val sizes = visible.map(_.head.layout.tileSize.fold(0.0)(_._1))
+    val widths = divide(width, sizes, columnGap, minColumnWidth)
     val tiles = visible.zip(widths).flatMap { (column, span) =>
       val gap = stackGap(r.h, column.size)
       val heights = divide(r.h, column.map(_.layout.tileSize.fold(0.0)(_._2)), gap, 20)
@@ -182,10 +189,10 @@ private[shell] object WorkspaceLayout {
     }
     val arrows = Vector(
       Option.when(first > 0)(
-        Hit.Page(space.id, (first - capacity).max(0)) -> Rect(r.x, r.y, gutter, r.h)
+        Hit.Page(space.id, (first - pageSize).max(0)) -> Rect(r.x, r.y, gutter, r.h)
       ),
       Option.when(first < last)(
-        Hit.Page(space.id, (first + capacity).min(last)) -> Rect(r.right - gutter, r.y, gutter, r.h)
+        Hit.Page(space.id, (first + pageSize).min(last)) -> Rect(r.right - gutter, r.y, gutter, r.h)
       ),
     ).flatten
     (tiles, arrows)
@@ -207,10 +214,13 @@ private[shell] object WorkspaceLayout {
       aimOffset: Float = 0,
   ): Frame = {
     val rail = Chrome.rail(area, bar)
-    val width = (area.w - bar.margin - bar.width - 12).max(1).min(560)
-    val x = if (bar.side == Side.Left) rail.right else rail.x - width
     val bySpace = windows.groupBy(_.workspace)
     val grid = spaces.map(s => columns(bySpace.getOrElse(Some(s.id), Vector.empty)))
+    // Size both modes from the entire output, including rows outside the scroll area.
+    val widest = grid.iterator.map(_.size).max
+    val preferred = (560f + (widest - 5).max(0) * 68f).min(760)
+    val width = (area.w - bar.margin - bar.width - 12).max(1).min(preferred)
+    val x = if (bar.side == Side.Left) rail.right else rail.x - width
     val height = (area.h - 84).max(1)
     val main = (width * .34f).max(120).min(184).min(height * .62f)
     val nearby = ((height - main - 16) / 2).min(44).max(0)

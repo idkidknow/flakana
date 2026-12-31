@@ -103,6 +103,65 @@ class WorkspaceMapSuite extends FunSuite {
     }
   }
 
+  test("the map widens from six to eight columns, then falls back to icons before paging") {
+    val ws = Vector.tabulate(14)(i => window(i + 1, i + 1, 1, 960, 600))
+    val widths = Vector(560f, 628f, 696f, 760f)
+    for (n <- 3 to 14) {
+      val f = layout(screen, Bar(), spaces, ws.take(n), 2, anchor, group, 1, None, Map.empty, 110)
+      val row = f.rows.find(_.space.id == 12).get
+      assertEquals(f.panel.w, widths((n - 5).max(0).min(3)))
+      assertEquals(row.tiles.size, n)
+      assert(row.arrows.isEmpty)
+      assertEquals(WorkspacePreview.demand(f), if (n <= 8) ws.take(n).map(_.id) else Vector.empty)
+      row.tiles.foreach { (w, r) =>
+        assert(r.w >= 44)
+        assertEquals(f.hit(center(r)), Some(Hit.Tile(w.id)))
+      }
+    }
+  }
+
+  test("width follows the widest local row even outside the preview, counting stacks once") {
+    val five = Vector.tabulate(5)(i => window(i + 1, i + 1, 1, 960, 600))
+    val stack = window(6, 1, 2, 960, 300)
+    val other = Vector.tabulate(9) { i =>
+      window(i + 10, i + 1, 1, 960, 600).copy(workspace = Some(901L))
+    }
+    def open(ws: Vector[Window], index: Int, spread: Float) =
+      layout(screen, Bar(), spaces, ws, index, anchor, group, spread, None, Map.empty, 110)
+    val base = five ++ other :+ stack
+    assertEquals(open(base, 0, 1).panel.w, 560f)
+    val six = base :+ window(7, 6, 1, 960, 600)
+    val preview = open(six, 0, 0)
+    assert(!preview.rows.exists(_.space.id == 12))
+    assertEquals(preview.panel.w, 628f)
+    for (i <- spaces.indices; spread <- Vector(0f, .5f, 1f))
+      assertEquals(open(six, i, spread).panel.w, preview.panel.w)
+  }
+
+  test("both rail sides page only when the output cannot fit every click target") {
+    val ws = Vector.tabulate(5)(i => window(i + 1, i + 1, 1, 960, 600))
+    for (side <- Side.values) {
+      val bar = Bar(side = side)
+      val exact = bar.margin + bar.width + 12 + 28 + 5 * 44 + 4 * 8
+      def open(width: Int, first: Int) = {
+        val area = Size(width.toFloat, 900)
+        layout(area, bar, spaces, ws, 2, anchor, group, 1, None, Map(12L -> first), 110)
+      }
+      def row(f: Frame) = f.rows.find(_.space.id == 12).get
+      val fit = open(exact, 0)
+      assert(row(fit).arrows.isEmpty)
+      assertEquals(row(fit).tiles.map(_._2.w), Vector.fill(5)(44f))
+      val narrow = open(exact - 1, 0)
+      if (side == Side.Left) assertEquals(narrow.panel.right, exact - 13f)
+      else assertEquals(narrow.panel.x, 12f)
+      val (next, arrow) = row(narrow).arrows.head
+      assertEquals(narrow.hit(center(arrow)), Some(next))
+      val last = open(exact - 1, next.start)
+      assertEquals(last.hit(center(row(last).tiles.last._2)), Some(Hit.Tile(5L)))
+      assertEquals(row(last).arrows.head._1, Hit.Page(12L, 0))
+    }
+  }
+
   test("all entry points converge on the same expanded rows, labels, pages and click targets") {
     val many = Vector.tabulate(16)(i => window(i + 1, i + 1, 1, 640, 900))
     for (side <- Side.values; size <- Vector(screen, Size(340, 360))) {
