@@ -21,9 +21,11 @@ class SettingsSuite extends FunSuite {
   test("OSD settings have a master switch and reject invalid values") {
     val off = Settings.parse("[osd]\nenabled = false").services
     assertEquals(off, Services(osd = false))
+    assertEquals(off.indicators.gaugeStyle, GaugeStyle.Value)
     val options = Settings
       .parse("""[osd]
       |position = "top"
+      |gauge_style = "card"
       |duration_ms = 925
       |width = 220
       |margin = 160
@@ -35,6 +37,7 @@ class SettingsSuite extends FunSuite {
       options,
       OsdSettings(
         position = OsdPosition.Top,
+        gaugeStyle = GaugeStyle.Card,
         durationMs = 925,
         width = 220,
         margin = 160,
@@ -48,6 +51,7 @@ class SettingsSuite extends FunSuite {
         "brightness='yes'",
         "output=''",
         "position='left'",
+        "gauge_style='dots'",
         "margin=-1",
         "margin=161",
         "width=219",

@@ -62,7 +62,7 @@ waike --close
 waike --reload
 ```
 
-Without `--output`, Waike follows niri's focused monitor, then the last bar you used, then the first available bar. Use `niri msg outputs` for connector names and `waike --help` for panel and preview page names.
+Without `--output`, `--toggle` follows niri's focused monitor, then the last bar you used, then the first available bar. Use `niri msg outputs` for connector names and `waike --help` for panel and preview page names.
 
 Open **Settings → Services → System diagnostics** to check the running session. Expand a group for details, follow a row with an arrow to its setting, and use **Alt+←** to return. **Ctrl+C** copies the complete report, including collapsed groups, without personal paths or command arguments. Checks run on demand and never start configured programs or change services.
 
@@ -82,6 +82,50 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Change the wallpaper | Open `waike --toggle appearance` and use the arrow keys. Wallpaper changes apply to one monitor, palette changes to all. |
 
 Hover over a bar icon to see its status. Linger a little longer to see available gestures. While you scroll, the tooltip shows only the status.
+
+### On-screen displays
+
+Waike shows one OSD at a time. Repeated adjustments update it in place and restart the timer. If you adjust brightness while the volume bar is visible, brightness replaces volume. The volume bar stays dismissed.
+
+Under `[osd]`, `width` sets the fixed width of gauges. Text, toggles and choices fit their contents up to that limit. The panel resizes from the center when the message changes. Turning off animations makes the change immediate.
+
+Choose a layout for volume, microphone gain and brightness in **Settings → OSD → Gauge style**. The preview buttons at the top of the page leave your devices unchanged. You can also set `gauge_style` under `[osd]`.
+
+- `"value"` (default) shows a large number on the right, with the label and bar on the left.
+- `"card"` puts the label and number above a continuous bar.
+- `"capsule"` fits the icon, bar and number on one line and omits the label.
+
+Turn off **Show value** (`percentage = false`) to hide the number and unit on all gauges, including custom ones. When muted, the bar turns gray and retains the volume or gain level.
+
+#### Show an OSD from a script
+
+`waike --osd` displays feedback without changing a device or adding a notification to history. By default it follows the `output` setting under `[osd]`. This can follow focus or pin the OSD to a monitor. If the pinned monitor is unavailable, Waike falls back to an available one.
+
+```sh
+waike --osd text --label "Copied" --icon copy --output DP-1
+waike --osd toggle --label "Touchpad" --state on --icon touchpad --color secondary
+waike --osd choice --label "Layout" --value "US" --icon keyboard --color '#73B3FF'
+waike --osd gauge --label "Keyboard backlight" --value 75 --icon keyboard-light --color warm --id kbd
+waike --osd gauge --label "Fan speed" --value 1800 --max 2400 --unit " RPM" --duration-ms 900
+waike --osd gauge --label "Microphone" --value 35 --muted --icon mic-off --color secondary
+```
+
+For a gauge, `--value` takes a non-negative integer and `--max` takes a positive integer. Both accept up to 2147483647. The maximum defaults to 100 and the unit to `%`. Above the maximum, the bar stays full and the number shows the actual reading. The unit follows the number exactly as written. Include a leading space inside the quotes for separation or use `--unit ''` for no unit. Use `--muted` to show a muted device with its current reading.
+
+`--icon NAME` looks for a built-in icon first, then searches the current icon theme. Built-in icons use the OSD tint. Theme icons keep their original colors. Waike shows `info` if you omit the icon or it cannot be found or loaded. Run `waike --help` for built-in names. File paths and inline SVG are unsupported.
+
+`--color` defaults to `accent`. Named colors such as `secondary`, `warm` and `danger` follow the active palette. For a fixed color use `'#RRGGBB'`, including the quotes in your shell. The tint applies to built-in icons, toggle states, selected options, bars and numeric values. Titles and backgrounds keep their theme colors.
+
+`--duration-ms` (300–5000 ms) and `--output DP-1` override the settings for one call. If that monitor is disconnected or disabled, the command fails and leaves the current OSD in place. By default the type and label identify the source. Reuse an explicit `--id` to update the same OSD even when the label changes.
+
+Scripts can also call `ShowOsd` on the session bus with a kind, a label and a dictionary of options. This example assumes `WAYLAND_DISPLAY=wayland-0`.
+
+```sh
+busctl --user call org.waike.Shell.dwayland_0 /org/waike/Shell org.waike.Shell ShowOsd \
+  'ssa{sv}' gauge 'Fan speed' 3 value u 1800 max u 2400 unit s ' RPM'
+```
+
+All kinds accept the strings `id`, `icon`, `color`, `output` and the unsigned integer `duration_ms`. A toggle requires a boolean `state`. A choice requires a string `value`. A gauge requires an unsigned integer `value` and accepts an unsigned integer `max`, a string `unit` and a boolean `muted`. The same numeric limits apply as on the command line.
 
 ### Workspace map
 

@@ -62,6 +62,7 @@ private[waike] object SdBus {
   def sd_bus_message_get_path(m: Handle): CString = extern
   def sd_bus_message_get_interface(m: Handle): CString = extern
   def sd_bus_message_get_member(m: Handle): CString = extern
+  def sd_bus_message_has_signature(m: Handle, signature: CString): Int = extern
   def sd_bus_message_get_reply_cookie(m: Handle, cookie: Ptr[Long]): Int = extern
   def sd_bus_message_append_basic(m: Handle, kind: Byte, value: Handle): Int = extern
   def sd_bus_message_open_container(m: Handle, kind: Byte, contents: CString): Int = extern

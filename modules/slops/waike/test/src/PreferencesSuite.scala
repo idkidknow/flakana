@@ -47,6 +47,7 @@ class PreferencesSuite extends FunSuite {
     assert(find("通知屏幕").contains("notifications.output"))
     assertEquals(find("屏显 麦克风"), Vector("osd.microphone"))
     assertEquals(find("OSD brightness").head, "osd.brightness")
+    assertEquals(find("屏显 胶囊").head, "osd.gauge_style")
   }
 
   test("only selected images enter the playlist, and one undo restores the previous wallpaper") {
@@ -437,6 +438,7 @@ class PreferencesSuite extends FunSuite {
       Fields.osdOutput.set(_, right.name),
       Fields.osdPosition.set(_, OsdPosition.Center),
       Fields.osdMargin.set(_, 0),
+      Fields.osdGaugeStyle.set(_, GaugeStyle.Capsule),
       Fields.osdWidth.set(_, 420),
       Fields.osdDurationMs.set(_, 800),
       Fields.osdPercentage.set(_, false),

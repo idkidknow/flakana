@@ -322,7 +322,10 @@ class ControllerSuite extends FunSuite {
     val next = initial.info.preview(Control.Volume(37))
     val awake = Controller.readings(initial, next, Some(other), 100L)
     val hud = awake.indicator.get
-    assertEquals((hud.output, hud.gauge, hud.level), (other, Gauge.Speaker, 37))
+    assertEquals(
+      (hud.output, hud.source, hud.osd.content),
+      (other, LevelSource.Speaker, Osd.Gauge(37)),
+    )
     assertEquals(hud.until, 1450000100L)
     assertEquals(Controller.deadline(awake), hud.until)
     val done = Controller.tick(awake, Some(other), hud.until).model
@@ -354,16 +357,20 @@ class ControllerSuite extends FunSuite {
       .preview(Control.MicVolume(38))
       .preview(Control.Brightness(72))
     val mic = Controller.readings(s, next, Some(output), 50L)
-    assertEquals(mic.indicator, Some(Indicator(output, Gauge.Microphone, 38, false, 825000050L)))
+    val source = LevelSource.Microphone
+    assertEquals(
+      mic.indicator,
+      Some(Indicator(output, source, source.reading(s.labels, 38), 825000050L)),
+    )
     val repeated = act(mic, Message.Adjust(Control.MuteMic)).model
     assertEquals(
       repeated.indicator,
-      Some(Indicator(output, Gauge.Microphone, 38, true, 825000100L)),
+      Some(Indicator(output, source, source.reading(s.labels, 38, muted = true), 825000100L)),
     )
     val quiet = repeated.committed(Fields.osdMicrophone.set(repeated.preferences, false), true)
     assertEquals(quiet.indicator, None)
     val light = Controller.readings(quiet, s.info, Some(output), 100L)
-    assertEquals(light.indicator.map(_.gauge), Some(Gauge.Light))
+    assertEquals(light.indicator.map(_.source), Some(LevelSource.Light))
     val off = light.committed(Fields.osdBrightness.set(light.preferences, false), true)
     assertEquals(Controller.readings(off, next, Some(output), 200L).indicator, None)
   }
@@ -392,7 +399,7 @@ class ControllerSuite extends FunSuite {
     assertEquals(step.effects, List(Effect.Change(Control.DefaultDevice(17))))
     val mic = act(step.model, Message.Adjust(Control.MuteMic)).model
     assertEquals(mic.info.sound, step.model.info.sound)
-    assertEquals(mic.indicator.map(_.gauge), Some(Gauge.Microphone))
+    assertEquals(mic.indicator.map(_.source), Some(LevelSource.Microphone))
     assert(mic.info.microphone.exists(_.muted))
   }
 
@@ -435,15 +442,15 @@ class ControllerSuite extends FunSuite {
   }
 
   test("transient animations rest between fade-in and expiry and survive volume repeats") {
-    val motion = new Appearance[Gauge](true)
-    motion.update(Some(Gauge.Speaker -> 1500000000L), 0)
+    val motion = new Appearance[OsdSource](true)
+    motion.update(Some(LevelSource.Speaker -> 1500000000L), 0)
     assertEquals(motion.opacity(0), 0f)
     assert(motion.needsFrame(50000000))
     assertEquals(motion.opacity(180000000), 1f)
     assert(!motion.needsFrame(180000000))
     val due = motion.deadline(200000000)
     assert(due > 1200000000L && due < 1500000000L)
-    motion.update(Some(Gauge.Speaker -> 2400000000L), 1200000000L)
+    motion.update(Some(LevelSource.Speaker -> 2400000000L), 1200000000L)
     assertEquals(motion.opacity(1200000000L), 1f)
     assert(!motion.needsFrame(due))
     assert(motion.needsFrame(2350000000L))
@@ -703,13 +710,13 @@ class ControllerSuite extends FunSuite {
   }
 
   test("an OSD repeat during exit reverses the same spring without replaying the entrance") {
-    val m = new Appearance[Gauge](true)
-    m.update(Some(Gauge.Speaker -> 1000000000L), 0)
+    val m = new Appearance[OsdSource](true)
+    m.update(Some(LevelSource.Speaker -> 1000000000L), 0)
     assertEquals(m.opacity(500000000), 1f)
     val t = 890000000L
     val midway = m.opacity(t)
     assert(midway > 0 && midway < 1)
-    m.update(Some(Gauge.Speaker -> 1800000000L), t)
+    m.update(Some(LevelSource.Speaker -> 1800000000L), t)
     assertEquals(m.opacity(t), midway)
     assert(m.opacity(t + 85000000L) > midway)
     assertEquals(m.opacity(1250000000), 1f)

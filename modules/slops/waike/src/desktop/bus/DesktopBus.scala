@@ -7,11 +7,13 @@ import scala.util.control.NonFatal
 import waike.config.Services
 import waike.desktop.{Track, Transport}
 import waike.platform.Readiness
+import waike.shell.{CustomOsd, Osd}
 
 enum BusEvent {
   case Disconnected
   case NotificationServer
   case Command(name: String, output: String)
+  case ShowOsd(request: CustomOsd, output: Option[String], themed: Option[Osd.ThemeIcon] = None)
   case Post(notice: Notice)
   case Withdraw(id: Int)
   case Items(items: Vector[TrayItem])
@@ -80,6 +82,10 @@ final class DesktopBus private (
       if (m.kind == 1) {
         if (notifications && m.path == Notifications.path) notices.receive(m)
         else if (watcher.exists(_.owner) && m.path == Tray.path) watcher.foreach(_.receive(m))
+        else if (
+          m.path == path && m.api == "org.freedesktop.DBus.Introspectable" && m.member == "Introspect"
+        )
+          bus.reply(m)(_.put(xml))
         else bus.reject(m, "unknown method")
       } else if (
         m.kind == 4 && m.sender == "org.freedesktop.DBus" && m.api == "org.freedesktop.DBus" && m.member == "NameOwnerChanged"
@@ -127,8 +133,14 @@ final class DesktopBus private (
       values.traverse_(handle)
     }
     def deliver(m: Message): IO[Unit] = IO.defer {
-      if (m.kind == 1 && m.path == path && m.api == api && m.member == "Command")
-        IO(BusEvent.Command(m.read(), m.read())).flatMap(handle).attempt.flatMap {
+      if (m.kind == 1 && m.path == path && m.api == api)
+        IO {
+          m.member match {
+            case "Command" => BusEvent.Command(m.read(), m.read())
+            case "ShowOsd" => readOsd(m)
+            case _ => throw new IllegalArgumentException("unknown method")
+          }
+        }.flatMap(handle).attempt.flatMap {
           case Right(_) => IO(bus.ack(m))
           case Left(e) => IO(bus.reject(m, Option(e.getMessage).getOrElse("Invalid command")))
         }
@@ -155,6 +167,20 @@ final class DesktopBus private (
 object DesktopBus {
   private val api = "org.waike.Shell"
   private val path = "/org/waike/Shell"
+  private val xml = s"""<node>
+    |  <interface name="$api">
+    |    <method name="Command">
+    |      <arg name="command" type="s" direction="in"/>
+    |      <arg name="output" type="s" direction="in"/>
+    |    </method>
+    |    <method name="ShowOsd">
+    |      <arg name="kind" type="s" direction="in"/>
+    |      <arg name="label" type="s" direction="in"/>
+    |      <arg name="options" type="a{sv}" direction="in"/>
+    |    </method>
+    |  </interface>
+    |</node>""".stripMargin
+
   private[bus] def name: String =
     api + ".d" + sys.env
       .getOrElse("WAYLAND_DISPLAY", "wayland-0")
@@ -163,15 +189,62 @@ object DesktopBus {
       }
       .takeRight(160)
 
-  def command(command: String, output: String): IO[Unit] =
-    Bus.open.use(b =>
-      IO.blocking {
-        b.call(name, path, api, "Command") { m =>
-          m.put(command)
-          m.put(output)
-        }
+  private def call(method: String)(write: Message => Unit): IO[Unit] =
+    Bus.open.use(b => IO.blocking(b.call(name, path, api, method)(write)))
+
+  def command(command: String, output: String): IO[Unit] = call("Command") { m =>
+    m.put(command)
+    m.put(output)
+  }
+
+  def showOsd(request: CustomOsd, output: Option[String]): IO[Unit] = call("ShowOsd") { m =>
+    def field(key: String, signature: String)(write: => Unit): Unit = m.group('e', "sv") {
+      m.put(key)
+      m.group('v', signature)(write)
+    }
+    m.put(request.kind)
+    m.put(request.label)
+    m.group('a', "{sv}") {
+      request.id.foreach(s => field("id", "s")(m.put(s)))
+      request.icon.foreach(s => field("icon", "s")(m.put(s)))
+      request.color.foreach(s => field("color", "s")(m.put(s)))
+      request.durationMs.foreach(n => field("duration_ms", "u")(m.putUnsigned(n)))
+      output.foreach(s => field("output", "s")(m.put(s)))
+      request.content match {
+        case Osd.Text => ()
+        case Osd.Toggle(on) => field("state", "b")(m.putBool(on))
+        case Osd.Choice(text) => field("value", "s")(m.put(text))
+        case g: Osd.Gauge =>
+          field("value", "u")(m.putUnsigned(g.value))
+          field("max", "u")(m.putUnsigned(g.maximum))
+          field("unit", "s")(m.put(g.unit))
+          field("muted", "b")(m.putBool(g.muted))
       }
-    )
+    }
+  }
+
+  private def readOsd(m: Message): BusEvent = {
+    require(m.hasSignature("ssa{sv}"), "ShowOsd expects ssa{sv}")
+    val kind = m.read()
+    val label = m.read()
+    var options = Map.empty[String, String]
+    m.fields { case (key, signature) =>
+      val option = if (key == "duration_ms") "duration-ms" else key
+      require(!options.contains(option), s"repeated ShowOsd option '$key'")
+      val value = (key, signature) match {
+        case ("id" | "icon" | "color" | "output" | "unit", "s") => m.read()
+        case ("value", "s") if kind == "choice" => m.read()
+        case ("value", "u") if kind == "gauge" => m.unsigned().toString
+        case ("max" | "duration_ms", "u") => m.unsigned().toString
+        case ("state" | "muted", "b") => if (m.bool()) "on" else "off"
+        case _ => throw new IllegalArgumentException(s"invalid ShowOsd option '$key' ($signature)")
+      }
+      options = options.updated(option, value)
+    }
+    val output = options.get("output")
+    CustomOsd.validateOutput(output)
+    BusEvent.ShowOsd(CustomOsd.parse(kind, label, options - "output"), output)
+  }
 
   private[bus] def open(ids: Iterator[Int]): Resource[IO, DesktopBus] = for {
     b <- Bus.open

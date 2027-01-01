@@ -358,6 +358,16 @@ private[waike] final class Session private (
   }
 
   private def receive(event: BusEvent): IO[Unit] = IO.defer {
+    def deliver(requested: String, command: BusEvent): IO[Unit] = target(requested) match {
+      case Some(name) =>
+        applyUpdate(Controller.receive(state, Some(name), command, System.nanoTime()))
+      case None =>
+        IO.raiseError(
+          new IllegalArgumentException(
+            if (requested.isEmpty) "no enabled output" else s"no enabled output '$requested'"
+          )
+        )
+    }
     event match {
       case BusEvent.Command("reload", _) =>
         flush *> IO
@@ -377,16 +387,18 @@ private[waike] final class Session private (
             case Right(settings) => IO { next = Some(settings) }
           }
       case BusEvent.Command(command, requested) if command != "close" =>
-        val selected = target(requested)
         if (Panel.parse(command).isEmpty)
           IO.raiseError(new IllegalArgumentException(s"unknown command '$command'"))
-        else if (selected.isEmpty)
-          IO.raiseError(
-            new IllegalArgumentException(
-              if (requested.isEmpty) "no enabled output" else s"no enabled output '$requested'"
-            )
-          )
-        else applyUpdate(Controller.receive(state, selected, event, System.nanoTime()))
+        else deliver(requested, event)
+      case show @ BusEvent.ShowOsd(request, requested, _) =>
+        val output = requested.getOrElse("")
+        request.icon match {
+          case Some(name) if request.builtin.isEmpty && state.settings.services.osd =>
+            IO.blocking(icons.notification(name)).flatMap { file =>
+              deliver(output, show.copy(themed = file.map(Osd.ThemeIcon(_))))
+            }
+          case _ => deliver(output, event)
+        }
       case BusEvent.Post(n) =>
         val resolve =
           if (

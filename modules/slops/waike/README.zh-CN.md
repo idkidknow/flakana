@@ -62,7 +62,7 @@ waike --close
 waike --reload
 ```
 
-省略 `--output` 时，Waike 优先选择 niri 当前聚焦的屏幕，其次是最近操作过的侧栏，最后是第一条可用侧栏。用 `niri msg outputs` 查看连接器名称，用 `waike --help` 查看面板和预览页面名称。
+`--toggle` 省略 `--output` 时，Waike 优先选择 niri 当前聚焦的屏幕，其次是最近操作过的侧栏，最后是第一条可用侧栏。用 `niri msg outputs` 查看连接器名称，用 `waike --help` 查看面板和预览页面名称。
 
 在**设置 → 桌面服务 → 系统诊断**检查当前会话。点击带箭头的条目可跳转到对应设置，按 **Alt+←** 返回。**Ctrl+C** 复制完整报告，包含折叠项，省略个人路径和命令参数。检查按需运行，不执行配置的命令，也不改变服务状态。
 
@@ -82,6 +82,50 @@ waike --reload
 | 更换壁纸 | 用 `waike --toggle appearance` 打开外观面板，按方向键切换本屏壁纸。配色在所有屏幕间同步。 |
 
 悬停在侧栏图标上可以查看当前状态。再停留片刻，有快捷手势的图标会在提示下方显示一行说明。滚轮操作时只保留状态。
+
+### 屏显提示
+
+Waike 同一时间只显示一条提示。连续调节音量时，音量条原位更新并重新计时。此时调节亮度，亮度条会取代音量条。亮度条消失后，音量条也不会再出现。
+
+`[osd]` 中的 `width` 决定数值型提示的固定宽度。文字、开关和选项提示根据内容调整宽度，上限为 `width`。切换提示时，浮层以中心为轴平滑伸缩。关闭动效后，宽度会立即更新。
+
+在 **设置 → 屏显提示 → 数值提示样式** 选择音量、麦克风增益和亮度的布局。点击页面顶部的预览按钮可查看效果，设备状态保持不变。也可以在 `[osd]` 中设置 `gauge_style`。
+
+- `"value"`（默认）为**数值优先**，右侧用大号数字显示当前值，左侧显示名称和进度条。
+- `"card"` 为**卡片**，名称和数值并排，下一行是无刻度的进度条。
+- `"capsule"` 为**单行胶囊**，只显示图标、进度条和数值。
+
+关闭**显示数值**（`percentage = false`）会隐藏所有数值型提示的读数和单位，包括自定义提示。静音时进度条变灰并保留原来的音量或增益。
+
+#### 从脚本显示提示
+
+`waike --osd` 只显示提示，不会操作设备或写入通知历史。默认遵循 `[osd]` 的 `output` 设置，可跟随焦点或固定到指定屏幕。固定屏幕不可用时，Waike 会回退到当前可用屏幕。
+
+```sh
+waike --osd text --label "已复制" --icon copy --output DP-1
+waike --osd toggle --label "触控板" --state on --icon touchpad --color secondary
+waike --osd choice --label "输入法" --value "中文" --icon keyboard --color '#73B3FF'
+waike --osd gauge --label "键盘背光" --value 75 --icon keyboard-light --color warm --id kbd
+waike --osd gauge --label "风扇转速" --value 1800 --max 2400 --unit " RPM" --duration-ms 900
+waike --osd gauge --label "麦克风" --value 35 --muted --icon mic-off --color secondary
+```
+
+`gauge` 的 `--value` 接受非负整数，`--max` 接受正整数，均不超过 2147483647。默认上限为 100，单位为 `%`。超过上限时进度条填满，读数保留实际值。单位直接接在数字后面，需要间隔时在引号内保留前导空格，用 `--unit ''` 隐藏单位。`--muted` 显示静音状态并保留读数。
+
+`--icon NAME` 优先使用 Waike 内建图标，其次在当前图标主题中按名称查找。内建图标随提示配色，主题图标保留原色。省略图标、找不到图标或加载失败时显示 `info`。用 `waike --help` 查看内建名称。参数只接受名称，不接受文件路径或 SVG 内容。
+
+`--color` 默认使用 `accent`。主题色会随配色方案变化，常用的还有 `secondary`、`warm` 和 `danger`。也可以用 `'#RRGGBB'` 指定固定色，在 shell 中请保留引号。颜色作用于内建图标、开关状态、当前选项、进度条和数值。标题和背景沿用主题配色。
+
+`--duration-ms`（300–5000 毫秒）和 `--output DP-1` 只对这次调用生效。显式指定的屏幕未连接或未启用时，命令报错并保留当前提示。省略 `--id` 时，类型和标签共同标识来源。指定相同的 `--id` 可以在更改标签时原位更新。
+
+脚本也可以通过会话 D-Bus 调用 `ShowOsd`，依次传入类型、标签和选项字典。下面的示例假设 `WAYLAND_DISPLAY=wayland-0`。
+
+```sh
+busctl --user call org.waike.Shell.dwayland_0 /org/waike/Shell org.waike.Shell ShowOsd \
+  'ssa{sv}' gauge '风扇转速' 3 value u 1800 max u 2400 unit s ' RPM'
+```
+
+通用选项有字符串 `id`、`icon`、`color`、`output` 和无符号整数 `duration_ms`。`toggle` 需要布尔值 `state`，`choice` 需要字符串 `value`。`gauge` 需要无符号整数 `value`，还可传入无符号整数 `max`、字符串 `unit` 和布尔值 `muted`。数值范围与命令行相同。
 
 ### 工作区地图
 

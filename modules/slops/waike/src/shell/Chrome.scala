@@ -9,6 +9,7 @@ private[waike] object Chrome {
   def railSize(bar: Bar): Int = bar.width + bar.margin + 32
   val hintWidth = 282
   val hintHeight = 108
+  val osdHeight = 82
 
   def rail(size: Size, bar: Bar): Rect = {
     val x = if (bar.side == Side.Left) bar.margin.toFloat else size.w - bar.margin - bar.width

@@ -51,6 +51,7 @@ object NotificationRule {
 }
 enum ToastPosition { case Auto, TopLeft, TopRight, BottomLeft, BottomRight }
 enum OsdPosition { case Top, Center, Bottom }
+enum GaugeStyle { case Value, Card, Capsule }
 enum ClockDate { case Day, MonthDay, None }
 enum Module {
   case Launcher, Workspaces, Windows, Clock, Media, Stats, Tray, Notifications, Status,
@@ -127,6 +128,7 @@ final case class OsdSettings(
     width: Int = 304,
     durationMs: Int = 1450,
     percentage: Boolean = true,
+    gaugeStyle: GaugeStyle = GaugeStyle.Value,
 )
 
 final case class IdleSettings(

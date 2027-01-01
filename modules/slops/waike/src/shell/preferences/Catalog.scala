@@ -164,9 +164,15 @@ private[waike] object Catalog {
     "osd.output" -> Title("OSD display", "目标屏幕", Icons.monitor, "焦点 显示器"),
     "osd.position" -> Title("OSD position", "显示位置", Icons.windows, "顶部 居中 底部"),
     "osd.margin" -> Title("Top or bottom margin", "顶部或底部边距", Icons.rail),
+    "osd.gauge_style" -> Title(
+      "Gauge style",
+      "数值提示样式",
+      Icons.sliders,
+      "value card capsule meter layout 数值优先 卡片 单行胶囊 进度条 布局",
+    ),
     "osd.width" -> Title("OSD width", "浮层宽度", Icons.swap, "大小 size"),
     "osd.duration_ms" -> Title("OSD duration", "停留时长", Icons.timer, "时间 timeout"),
-    "osd.percentage" -> Title("Show percentage", "显示百分比", Icons.pulse, "数字 数值"),
+    "osd.percentage" -> Title("Show value", "显示数值", Icons.pulse, "数字 百分比 percentage"),
     "services.tray" -> Title("System tray", "系统托盘", Icons.apps, "状态栏 status notifier"),
     "services.audio" -> Title(
       "Audio controls",
@@ -251,11 +257,10 @@ private[waike] object Catalog {
     case Background.Image(path) => Option(path.getFileName).getOrElse(path).toString
   }
 
-  def valueName(
-      value: Side | WorkspaceStyle | ClockDate | Language | MenuTab | Transition | PlayOrder |
-        ToastPosition | OsdPosition,
-      words: Labels,
-  ): String =
+  type Choice = Side | WorkspaceStyle | ClockDate | Language | MenuTab | Transition | PlayOrder |
+    ToastPosition | OsdPosition | GaugeStyle
+
+  def valueName(value: Choice, words: Labels): String =
     value match {
       case s: Side => if (s == Side.Left) words("Left", "左侧") else words("Right", "右侧")
       case WorkspaceStyle.Icons => words("Icons", "图标")
@@ -289,6 +294,9 @@ private[waike] object Catalog {
       case OsdPosition.Top => words("Top", "顶部")
       case OsdPosition.Center => words("Center", "居中")
       case OsdPosition.Bottom => words("Bottom", "底部")
+      case GaugeStyle.Value => words("Value", "数值优先")
+      case GaugeStyle.Card => words("Card", "卡片")
+      case GaugeStyle.Capsule => words("Capsule", "单行胶囊")
       case Language.Auto => words("System", "跟随系统")
       case Language.English => "English"
       case Language.Chinese => "中文"
@@ -320,9 +328,7 @@ private[waike] object Catalog {
   }
 
   def format(field: Field[?], p: Preferences, words: Labels): String = field.get(p) match {
-    case v: (Side | WorkspaceStyle | ClockDate | Language | MenuTab | Transition | PlayOrder |
-          ToastPosition | OsdPosition) =>
-      valueName(v, words)
+    case v: Choice => valueName(v, words)
     case pool: Transitions =>
       if (pool.selected.isEmpty) transitions(pool, words)
       else Transition.values.iterator.filter(pool.selected).map(valueName(_, words)).mkString(" · ")

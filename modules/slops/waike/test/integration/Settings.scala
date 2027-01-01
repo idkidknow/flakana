@@ -343,7 +343,18 @@ duration_ms = 2500
         val image = frame(secondary)
         image.near(452, y, accent) && image.near(628, y, accent)
       }
-      eventually("wide OSD at top margin")(meter(88))
+      eventually("wide value OSD at top margin")(meter(100))
+      snapshot("osd-value", secondary)
+      click(710, 652)
+      eventually("card has a full-width track below the caption") {
+        val image = frame(secondary)
+        image.near(452, 104, accent) && image.near(628, 104, accent)
+      }
+      snapshot("osd-card", secondary)
+      click(795, 652)
+      eventually("capsule centers its track")(meter(88))
+      snapshot("osd-capsule", secondary)
+      click(435, 190)
       click(708, 532)
       eventually("live OSD repositioning")(meter(360))
       assert(!meter(88))

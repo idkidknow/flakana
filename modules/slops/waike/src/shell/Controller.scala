@@ -50,30 +50,14 @@ private[waike] object Controller {
       .orElse(output(outputs, state.desktop, pointer, ""))
   }
 
-  private def indicator(
-      state: Model,
-      name: String,
-      gauge: Gauge,
-      level: Int,
-      muted: Boolean,
-      now: Long,
-  ): Indicator =
-    Indicator(
-      name,
-      gauge,
-      level,
-      muted,
-      now + state.settings.services.indicators.durationMs * 1000000L,
-    )
-
   def readings(state: Model, info: SystemInfo, output: Option[String], now: Long): Model = {
     val services = state.settings.services
-    def diff(g: Gauge, before: Option[AudioDevice], after: Option[AudioDevice]) =
+    def diff(source: LevelSource, before: Option[AudioDevice], after: Option[AudioDevice]) =
       for {
-        a <- before if g.enabled(services)
+        a <- before if source.enabled(services)
         b <- after
         if a.name == b.name && (a.muted != b.muted || a.level != b.level)
-      } yield (g, b.level, b.muted)
+      } yield source -> source.reading(state.labels, b.level, b.muted)
 
     val old = state.info
     val changed = for {
@@ -82,20 +66,20 @@ private[waike] object Controller {
       if !state.popup.exists(p =>
         (p.output == origin || p.output == name) && (p.panel == Panel.Controls || p.panel == Panel.Audio)
       )
-      (g, level, muted) <- diff(Gauge.Speaker, old.sound, info.sound)
-        .orElse(diff(Gauge.Microphone, old.microphone, info.microphone))
+      (source, osd) <- diff(LevelSource.Speaker, old.sound, info.sound)
+        .orElse(diff(LevelSource.Microphone, old.microphone, info.microphone))
         .orElse(for {
-          a <- old.machine.light if Gauge.Light.enabled(services)
+          a <- old.machine.light if LevelSource.Light.enabled(services)
           b <- info.machine.light if a != b && state.bar(name).showLight
-        } yield (Gauge.Light, b, false))
-    } yield indicator(state, name, g, level, muted, now)
+        } yield LevelSource.Light -> LevelSource.Light.reading(state.labels, b))
+    } yield state.showOsd(name, source, osd, now)
     val popup =
       if (info.network == old.network) state.popup
       else
         state.popup.map { p =>
           if (p.panel == Panel.Network) p.copy(wifi = p.wifi.reconcile(info.network)) else p
         }
-    state.copy(info = info, indicator = changed.orElse(state.indicator), popup = popup)
+    changed.getOrElse(state).copy(info = info, popup = popup)
   }
 
   private def open(state: Model, output: String, panel: Panel): Update = {
@@ -152,10 +136,8 @@ private[waike] object Controller {
       state.inbox.entries.find(_.notice.id == id).fold(Update(state))(e => f(e.notice))
     def configure(editor: Editor, edit: Edit): Update = {
       edit match {
-        case Edit.PreviewOsd(gauge)
-            if editor.isPage(Page.Osd) && gauge.enabled(state.settings.services) =>
-          val sample = indicator(state, state.osdOutput(output), gauge, 65, false, now)
-          Update(state.copy(indicator = Some(sample)))
+        case Edit.PreviewOsd(source, osd) if editor.isPage(Page.Osd) =>
+          Update(state.showOsd(state.osdOutput(output), source, osd, now))
         case Edit.Copy(target) =>
           val text = target match {
             case CopyTarget.Report => editor.report.map(_.text)
@@ -449,6 +431,11 @@ private[waike] object Controller {
           )
         )
       case BusEvent.NotificationServer => Update(state.copy(notificationServer = true))
+      case BusEvent.ShowOsd(request, requested, themed) =>
+        Update(output.fold(state) { name =>
+          val target = if (requested.isDefined) name else state.osdOutput(name)
+          state.showOsd(target, request.source, request.osd(themed), now)
+        })
       case BusEvent.Post(n) => Notifications.post(state, output, n, now)
       case BusEvent.Withdraw(id) =>
         Update(

@@ -228,7 +228,7 @@ private final class Layer(
       case Role.Indicator =>
         val top = if (osd.position == OsdPosition.Top) osd.margin else 0
         val bottom = if (osd.position == OsdPosition.Bottom) osd.margin else 0
-        layer.setSize(osd.width, 82) *> layer.setMargin(top, 0, bottom, 0)
+        layer.setSize(osd.width, Chrome.osdHeight) *> layer.setMargin(top, 0, bottom, 0)
       case Role.Toast =>
         val gap = if (toastLeft == left && bar.enabled) bar.zone else 6
         layer.setSize(376, toastHeight) *> layer.setMargin(
@@ -287,7 +287,7 @@ private final class Layer(
         else
           role match {
             case Role.Toast => toastHeight
-            case Role.Indicator => 82
+            case Role.Indicator => Chrome.osdHeight
             case _ => 720
           }
       val next = Size(w.toFloat, h.toFloat)

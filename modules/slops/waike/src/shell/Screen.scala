@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Bar, Module, OsdPosition, OsdSettings, Side, Theme}
+import waike.config.{Bar, Module, Side, Theme}
 import waike.graphics.*
 import waike.shell.panels.PanelView
 import waike.ui.*
@@ -17,8 +17,6 @@ private[waike] final class Screen(
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private val settingsPositions = new preferences.SettingsPanel.Positions
   val toast = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
-  val indicator = new Scene[Nothing](metrics, theme.motion)
-  private var lastIndicator = Option.empty[(Indicator, Size, OsdSettings)]
   private var last = Option.empty[Popup]
   private var previous = Option.empty[Model]
   private var railSize = Size(0, 0)
@@ -39,7 +37,6 @@ private[waike] final class Screen(
   def toastVisible: Boolean = stack.visible
   def toastRegions: Vector[Rect] = stack.regions
   def toastAt(p: Point): Option[Int] = stack.at(p)
-  private val indicatorMotion = new Appearance[Gauge](theme.motion)
   private var anchorY = Option.empty[Float]
   private val reveal = new Spring()
   private def progress = reveal.value
@@ -117,9 +114,7 @@ private[waike] final class Screen(
   def panelBounds: Rect = frame
   def railBounds: Rect = if (bar.enabled) Chrome.rail(railSize, bar) else Rect(0, 0, 0, 0)
   def advanceToast(now: Long): Boolean = stack.advance(now)
-  def indicatorDirty(now: Long): Boolean = indicator.needsFrame || indicatorMotion.needsFrame(now)
-  def deadline(now: Long): Long =
-    hintDeadline.min(stack.deadline(now)).min(indicatorMotion.deadline(now))
+  def deadline(now: Long): Long = hintDeadline.min(stack.deadline(now))
   def showing = reveal.target > 0 || reveal.moving
   def closing = reveal.target == 0 && reveal.moving
   def animating = reveal.moving || geometry.moving || blend.moving ||
@@ -179,10 +174,7 @@ private[waike] final class Screen(
       return
     bar = state.bar(name)
     val recolor = state.theme != theme
-    if (recolor) {
-      theme = state.theme
-      lastIndicator = None
-    }
+    if (recolor) theme = state.theme
     val current = state.popup.filter(_.output == name)
     val position =
       settingsPositions.leaving(sheet, last.flatMap(_.editor), current.flatMap(_.editor))
@@ -273,10 +265,6 @@ private[waike] final class Screen(
     }
     val options = state.settings.services
     val banners = state.toasts.on(name).filter(t => current.isEmpty || t.notice.isEmpty)
-    indicatorMotion.update(
-      state.indicator.filter(_.output == name).map(i => (i.gauge, i.until)),
-      now,
-    )
     val moved = before.exists(_.settings.services.toastPosition != options.toastPosition)
     if (
       resized || toastSize != toastArea || recolor || before.forall(m =>
@@ -290,24 +278,6 @@ private[waike] final class Screen(
     last = current
     previous = Some(state)
   }
-
-  def updateIndicator(data: Indicator, size: Size, osd: OsdSettings): Unit = {
-    val key = (data, size, osd)
-    if (size.h > 0 && !lastIndicator.contains(key)) {
-      lastIndicator = Some(key)
-      indicator.update(Banner.indicator(data, theme, osd.percentage), size)
-    }
-  }
-
-  def paintIndicator(c: Canvas, now: Long): Unit =
-    lastIndicator.foreach { (_, area, osd) =>
-      val travel = osd.position match {
-        case OsdPosition.Top => -10f
-        case OsdPosition.Center => 0f
-        case OsdPosition.Bottom => 10f
-      }
-      indicatorMotion.paint(c, area, indicator, now, travel)
-    }
 
   def paintRail(c: Canvas, now: Long): Unit = {
     rail.advance(now)

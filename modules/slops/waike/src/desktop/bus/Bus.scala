@@ -213,6 +213,9 @@ private final class Message(val raw: Handle) {
   def path = string(sd_bus_message_get_path(raw))
   def api = string(sd_bus_message_get_interface(raw))
   def member = string(sd_bus_message_get_member(raw))
+  def hasSignature(signature: String): Boolean = Zone {
+    sd_bus_message_has_signature(raw, toCString(signature)) > 0
+  }
   def kind: Int = {
     val p = stackalloc[Byte]()
     check(sd_bus_message_get_type(raw, p))

@@ -361,11 +361,11 @@ private[preferences] final class Form(
     )
   }
 
-  def choices[
-      A <: waike.config.Side | waike.config.WorkspaceStyle | waike.config.ClockDate |
-        waike.config.Language | waike.config.MenuTab | waike.config.PlayOrder |
-        waike.config.Transition | waike.config.ToastPosition | waike.config.OsdPosition
-  ](field: Field[A], values: Vector[A], caption: String = ""): View[Edit] = {
+  def choices[A <: Catalog.Choice](
+      field: Field[A],
+      values: Vector[A],
+      caption: String = "",
+  ): View[Edit] = {
     val stacked = width < 488 || values.size > 3
     val options = values.map { item =>
       val selected = field.get(prefs) == item

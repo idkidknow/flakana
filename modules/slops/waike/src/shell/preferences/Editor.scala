@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import java.util.Locale
 import waike.ui.{MenuAnchor, SliderGesture}
-import waike.shell.{Doctor, Gauge}
+import waike.shell.{Doctor, Osd, OsdSource}
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
@@ -132,7 +132,7 @@ enum Edit {
   case RemoveTrack(image: Background)
   case Step(delta: Int)
   case ReplayTransition
-  case PreviewOsd(gauge: Gauge)
+  case PreviewOsd(source: OsdSource, osd: Osd)
   case BrowseWallpapers
   case PickWallpaper(wallpaper: Background)
   case Highlight(row: String)

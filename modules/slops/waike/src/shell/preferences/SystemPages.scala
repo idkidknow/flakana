@@ -1,8 +1,18 @@
 package waike.shell.preferences
 
-import waike.config.{Limits, Field, Fields, Group, Groups, Language, OsdPosition, Preferences}
+import waike.config.{
+  Limits,
+  Field,
+  Fields,
+  GaugeStyle,
+  Group,
+  Groups,
+  Language,
+  OsdPosition,
+  Preferences,
+}
 import waike.graphics.*
-import waike.shell.{Gauge, Icons}
+import waike.shell.{Icons, LevelSource, OsdView}
 import waike.ui.View
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
@@ -95,22 +105,25 @@ private[preferences] final class SystemPages(form: Form) {
   }
 
   def osd: View[Edit] = {
-    def sample(gauge: Gauge, path: String, name: String, tint: Color) = {
-      val glyph = icon(path, 17, tint)
+    def sample(source: LevelSource) = {
+      val osd = source.reading(words, 65)
+      val tint = osd.tint(p)
+      val glyph = OsdView.symbol(osd, 17, tint)
+      val name = osd.label
       val content = if (narrow) glyph else row(7)(glyph, label(name, body, p.text)).wrapWidth
       widgets
-        .button("preview-" + gauge, PreviewOsd(gauge), tint.opacity(.12f), 11)(content)
+        .button("preview-" + source.key, PreviewOsd(source, osd), tint.opacity(.12f), 11)(content)
         .grow()
         .tip(words("Preview", "预览") + " · " + name)
-        .enabled(gauge.enabled(prefs.settings.services))
+        .enabled(source.enabled(prefs.settings.services))
     }
     val speaker = words("Speaker", "扬声器")
     val mic = words("Microphone", "麦克风")
     val previewRow = row(8)(
       section(words("Preview", "预览")).wrapWidth,
-      sample(Gauge.Speaker, Icons.speaker, speaker, p.accent),
-      sample(Gauge.Microphone, Icons.mic, mic, p.secondary),
-      sample(Gauge.Light, Icons.sun, words("Brightness", "亮度"), p.warm),
+      sample(LevelSource.Speaker),
+      sample(LevelSource.Microphone),
+      sample(LevelSource.Light),
     ).height(38)
     scroll(
       column(10)(
@@ -127,9 +140,10 @@ private[preferences] final class SystemPages(form: Form) {
           number(Fields.osdMargin, Limits.osdMargin),
         ),
         group(
+          choices(Fields.osdGaugeStyle, GaugeStyle.values.toVector),
           number(Fields.osdDurationMs, Limits.osdDurationMs, step = 50),
           number(Fields.osdWidth, Limits.osdWidth),
-          toggle(Fields.osdPercentage, caption = if (tiny) words("Percentage", "百分比") else ""),
+          toggle(Fields.osdPercentage, caption = if (tiny) words("Value", "数值") else ""),
         ),
       )
     )

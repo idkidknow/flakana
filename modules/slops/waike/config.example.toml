@@ -145,9 +145,10 @@ brightness = true
 output = "focused"
 position = "bottom" # top / center / bottom
 margin = 32 # 0–160, ignored when centered
-width = 304 # 220–480
+gauge_style = "value" # value / card / capsule
+width = 304 # 220–480, fixed for gauges and a maximum for other OSDs
 duration_ms = 1450 # 300–5000
-percentage = true
+percentage = true # show the value and unit on all gauges
 
 [services]
 tray = true

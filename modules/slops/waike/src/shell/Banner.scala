@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Fields, Theme}
+import waike.config.Fields
 import waike.desktop.bus.Notice
 import waike.graphics.*
 import waike.ui.*
@@ -49,43 +49,16 @@ private[shell] final class Appearance[K](motion: => Boolean) {
     reveal.advance(now)
   }
 
-  def paint[A](c: Canvas, size: Size, scene: Scene[A], now: Long, travel: Float): Unit = {
+  def paint(c: Canvas, size: Size, now: Long, travel: Float)(draw: => Unit): Unit = {
     val amount = opacity(now)
-    scene.advance(now)
     c.saved {
       c.translate(0, travel * (1 - amount))
-      c.opacity(size.bounds, amount)(scene.paint(c))
+      c.opacity(size.bounds, amount)(draw)
     }
   }
 }
 
 private[shell] object Banner {
-  def indicator(data: Indicator, theme: Theme, percentage: Boolean): View[Nothing] = {
-    val p = theme.colors
-    val (path, tint) = data.gauge match {
-      case Gauge.Speaker => (if (data.muted) Icons.mute else Icons.speaker, p.accent)
-      case Gauge.Microphone => (if (data.muted) Icons.micOff else Icons.mic, p.secondary)
-      case Gauge.Light => (Icons.sun, p.warm)
-    }
-    val color = if (data.muted) p.muted else tint
-    val glyph = stack(icon(path, 18, if (data.muted) p.warm else tint))
-      .size(34, 34)
-      .surface(p.surface, 17)
-    val meter = new Widgets(p).meter(data.level / 100f, color, 6).grow()
-    val caption = Option.when(percentage)(
-      label(s"${data.level}%", Font(13, 650), color, Align.End).width(41)
-    )
-    val card = row(12)((Vector(glyph, meter) ++ caption)*)
-      .pad(Insets(12, 0, 19, 0))
-      .surface(p.base.opacity(theme.opacity), 29, p.line)
-    stack(card)
-      .pad(12)
-      .behind { (c, r, _) =>
-        c.shadow(6)(c.rect(r.inset(12).offset(0, 2), Color.Black.opacity(.25f), 29))
-      }
-      .keyed(data.gauge.toString)
-  }
-
   def iconFor(n: Notice, state: Model, side: Float): View[Nothing] = {
     val p = state.theme.colors
     val tint = if (n.critical) p.warm else p.accent

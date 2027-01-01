@@ -45,6 +45,7 @@ private final class Monitor(
   private def bar = session.model.bar(name)
   val screen = new Screen(name, bar, session.model.theme, platform.graphics)
   val workspaceMap = new WorkspaceMap(name, screen.rail, platform.graphics)
+  private val osdOverlay = new OsdOverlay(platform.graphics)
   private var overMap = false
   private var position = Option.empty[Point]
   private var overSheet = false
@@ -66,7 +67,10 @@ private final class Monitor(
     ).flatten
 
   def active = session.model.popup.filter(_.output == name)
-  def deadline: Long = screen.deadline(System.nanoTime()).min(workspaceMap.deadline)
+  def deadline: Long = {
+    val now = System.nanoTime()
+    screen.deadline(now).min(workspaceMap.deadline).min(osdOverlay.deadline(now))
+  }
   def leave(): Unit = {
     workspaceMap.leave(System.nanoTime())
     overMap = false
@@ -206,6 +210,7 @@ private final class Monitor(
     if (loaded.nonEmpty) sheet.current.foreach(_.invalidate())
     val model = session.model
     val osd = model.settings.services.indicators
+    val reading = model.indicator.filter(_.output == name)
     val open = active.isDefined
     val notify = model.toasts.visible.exists(t => t.output == name && (!open || t.notice.isEmpty))
     val source = model.wallpaper(name)
@@ -215,7 +220,7 @@ private final class Monitor(
       _ <- wallpaper.show(next.isDefined)(Layer.open(platform, output, bar, Role.Wallpaper))
       _ <- sheet.show(open || screen.showing)(Layer.open(platform, output, bar, Role.Sheet))
       _ <- toast.show(notify || screen.toastVisible)(Layer.open(platform, output, bar, Role.Toast))
-      _ <- indicator.show(model.indicator.exists(_.output == name))(
+      _ <- indicator.show(reading.isDefined)(
         Layer.open(platform, output, bar, Role.Indicator, osd)
       )
       _ <- layers.traverse_(_.updateLayout(bar, osd))
@@ -273,11 +278,11 @@ private final class Monitor(
         ) *>
           t.draw(toastDirty)(screen.paintToast(_, now))
       )
-      _ <- indicator.current.traverse_ { layer =>
-        model.indicator.traverse_ { data =>
-          IO(screen.updateIndicator(data, layer.size, osd)) *>
-            IO.defer(layer.draw(screen.indicatorDirty(now))(screen.paintIndicator(_, now)))
-        }
+      _ <- (indicator.current, reading) match {
+        case (Some(layer), Some(data)) =>
+          IO(osdOverlay.update(data, layer.size, model, now)) *>
+            IO.defer(layer.draw(osdOverlay.needsFrame(now))(osdOverlay.paint(_, now)))
+        case _ => IO(osdOverlay.clear(now))
       }
     } yield ()
   }

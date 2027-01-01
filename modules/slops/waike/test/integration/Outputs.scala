@@ -137,6 +137,164 @@ final class Outputs(session: Session) {
     println("PASS  display power on idle and activity")
   }
 
+  private def osdRouting(): Unit = {
+    // Check the padding above the label on each display, in logical pixels.
+    def visible(output: String): Boolean = {
+      val image = frame(output)
+      image.near(image.getWidth / 2, image.getHeight / 2 - 22, background)
+    }
+    def only(name: String): Boolean =
+      visible(primary) == (name == primary) && visible(secondary) == (name == secondary)
+
+    assert(!visible(primary) && !visible(secondary))
+    val sample = Seq(bin, "--osd", "gauge", "--label", "Volume", "--value", "72", "--id", "test")
+    run(sample*)
+    eventually("OSD follows pin despite focus on primary")(only(secondary))
+    run((sample ++ Seq("--output", primary))*)
+    eventually("one-shot OSD output takes precedence over pin")(only(primary))
+    val missing = attempt((sample ++ Seq("--output", "missing"))*)
+    assert(missing.exitCode != 0 && missing.err.text().contains("missing"))
+    assert(only(primary))
+    // All requests below update the same gauge. Compare just the icon on the unscaled output.
+    def glyph() = {
+      val image = frame()
+      image.getRGB(image.getWidth / 2 - 124, image.getHeight / 2 - 11, 23, 22, null, 0, 23).toVector
+    }
+    def icon(name: String): Unit = {
+      run((sample ++ Seq("--output", primary, "--icon", name))*)
+      ()
+    }
+    val info = glyph()
+    run((sample ++ Seq("--output", primary, "--icon", "org.waike.Test", "--color", "secondary"))*)
+    eventually("palette color on the meter, original colors on the theme icon") {
+      glyph().exists(p => (p & 0xffffff) == 0xe423af) && frame().near(663, 462, lavender)
+    }
+    snapshot("osd-themed")
+    icon("speaker")
+    eventually("built-in shadows a theme icon of the same name") {
+      val pixels = glyph()
+      pixels != info && !pixels.exists(p => (p & 0xffffff) == 0xe423af) &&
+      pixels.exists(p => (p & 0xffffff) == accent)
+    }
+    icon("waike-missing")
+    eventually("unknown icon falls back to info")(glyph() == info)
+    icon("org.waike.Test")
+    eventually("theme icon reappears")(glyph() != info)
+    icon("waike-broken")
+    eventually("unreadable icon falls back to info")(glyph() == info)
+    println("PASS  named theme icon, built-in precedence and fallback to info")
+    run(
+      bin,
+      "--osd",
+      "gauge",
+      "--label",
+      "Volume",
+      "--value",
+      "125",
+      "--id",
+      "test",
+      "--output",
+      primary,
+      "--icon",
+      "speaker",
+      "--color",
+      "#73B3FF",
+    )
+    eventually("custom overdrive keeps the fixed color on icon, meter and value") {
+      val image = frame()
+      def contains(x: Int, y: Int, w: Int, h: Int, color: Int): Boolean =
+        image.getRGB(x, y, w, h, null, 0, w).exists(p => (p & 0xffffff) == color)
+      image.near(663, 462, 0x73b3ff) && contains(596, 438, 23, 23, 0x73b3ff) &&
+      contains(770, 434, 75, 32, 0x73b3ff) && contains(630, 433, 90, 21, 0xeff3fa)
+    }
+    snapshot("osd-fixed-color")
+    run(sample*)
+    eventually("same OSD returns to the pinned display on the next call")(only(secondary))
+    val rpm = Seq(
+      bin,
+      "--osd",
+      "gauge",
+      "--label",
+      "Fan",
+      "--value",
+      "1800",
+      "--max",
+      "2400",
+      "--unit",
+      " RPM",
+      "--output",
+      primary,
+      "--id",
+      "fan",
+    )
+    run(rpm*)
+    eventually("custom maximum and unit leave part of the track unfilled") {
+      val image = frame()
+      image.near(690, 462, accent) && !image.near(744, 462, accent)
+    }
+    snapshot("osd-rpm")
+    run((rpm ++ Seq("--muted", "--duration-ms", "600"))*)
+    eventually("muted gauge")(frame().near(670, 462, 0xa9b4c7))
+    eventually("single-call duration", 1)(!visible(primary))
+    Using.resource(Bus.open(session)) { client =>
+      import Bus.{bool, fields, str, uint}
+      val api = "org.waike.Shell"
+      val dest = api + ".d" + env("WAYLAND_DISPLAY").replace('-', '_')
+      val path = "/org/waike/Shell"
+      val xml =
+        client.call(dest, path, "org.freedesktop.DBus.Introspectable", "Introspect")(_.text())
+      assert(xml.contains("ShowOsd") && xml.contains("a{sv}"))
+      def gauge(options: (String, Bus.Value)*): Unit =
+        client.call(dest, path, api, "ShowOsd", str("gauge"), str("Fan"), fields(options*))(_ => ())
+      val value = "value" -> uint(1800)
+      for (
+        invalid <- Seq(
+          value,
+          "max" -> uint(0),
+          "unit" -> uint(1),
+          "state" -> bool(false),
+          "duration_ms" -> uint(299),
+        )
+      ) {
+        assert(scala.util.Try(gauge(value, invalid)).isFailure)
+      }
+      assert(!visible(primary) && !visible(secondary))
+      gauge(value, "max" -> uint(2400), "unit" -> str(" RPM"), "muted" -> bool(false))
+      eventually("D-Bus gauge follows the global pin")(only(secondary))
+    }
+    println("PASS  gauge options, per-call duration and D-Bus validation")
+    run(bin, "--osd", "text", "--label", "Copied", "--output", primary)
+    eventually("text OSD on primary")(only(primary))
+    def status(output: String, color: Int): Boolean = {
+      val image = frame(output)
+      val x = image.getWidth / 2
+      val y = image.getHeight / 2
+      (x until x + 80).exists(i => (y - 9 to y + 14).exists(j => image.near(i, j, color, 16)))
+    }
+    run(bin, "--osd", "toggle", "--label", "Touchpad", "--state", "off", "--color", "danger")
+    eventually("off state honors the requested color")(
+      only(secondary) && status(secondary, 0xff9ba8)
+    )
+    run(
+      bin,
+      "--output",
+      primary,
+      "--osd",
+      "choice",
+      "--label",
+      "Layout",
+      "--value",
+      "US",
+      "--color",
+      "warm",
+    )
+    eventually("colored choice with leading output flag")(
+      only(primary) && status(primary, 0xffc3a4)
+    )
+    eventually("OSD expiry on both displays", 4)(!visible(primary) && !visible(secondary))
+    println("PASS  custom OSD pin, one-shot routing, invalid target and expiry")
+  }
+
   def dual(): Unit = {
     layout()
     os.write.over(
@@ -150,9 +308,25 @@ end = ["notifications", "clock", "session"]
 [outputs.HEADLESS-2.bar.modules]
 start = ["launcher", "workspaces"]
 center = []
-end = ["notifications", "clock", "session"]""",
+end = ["notifications", "clock", "session"]
+[theme]
+icon_theme = "WaikeTest"
+[osd]
+output = "HEADLESS-2"
+position = "center"
+""",
       ),
     )
+    val theme = root / "share/icons/WaikeTest/scalable/apps"
+    for (name <- List("org.waike.Test", "speaker")) {
+      os.write(
+        theme / s"$name.svg",
+        """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+          <circle cx="12" cy="12" r="10" fill="#e423af"/></svg>""",
+        createFolders = true,
+      )
+    }
+    os.write(theme / "waike-broken.png", "not an image")
     val marker = root / "new-instance"
     def icon(name: String, color: String, path: String) = {
       val file = root / s"$name.svg"
@@ -196,6 +370,7 @@ Exec=${run("which", "touch")} $marker
       use(startWith(env.updated("NIRI_SOCKET", feed.socket.toString), "dual", bin))
       eventually("workspace on primary")(frame().near(27, 450, accent))
       eventually("active but unfocused workspace")(frame(secondary).near(1121, 103, lavender))
+      osdRouting()
       val outside = frame().rgb(100, 410)
       move(34, 450)
       eventually("workspace preview")(frame().near(100, 410, 0x3e373e, 6))

@@ -355,6 +355,9 @@ object Fields {
   )
   val osdPercentage =
     indicator("percentage", boolean)(_.percentage)((s, a) => s.copy(percentage = a))
+  val osdGaugeStyle = indicator("gauge_style", enumeration(GaugeStyle.values))(_.gaugeStyle)(
+    (s, a) => s.copy(gaugeStyle = a)
+  )
   val osdFields: Vector[Field[?]] = Vector(
     osd,
     osdSpeaker,
@@ -363,6 +366,7 @@ object Fields {
     osdOutput,
     osdPosition,
     osdMargin,
+    osdGaugeStyle,
     osdWidth,
     osdDurationMs,
     osdPercentage,

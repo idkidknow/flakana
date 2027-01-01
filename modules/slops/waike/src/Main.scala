@@ -64,6 +64,7 @@ object Main extends IOApp {
     case Operation.Help => IO.println(Cli.help)
     case Operation.Version => IO.println("waike 0.1.0")
     case Operation.Command(name) => DesktopBus.command(name, cli.output.getOrElse(""))
+    case Operation.ShowOsd(request) => DesktopBus.showOsd(request, cli.output)
     case Operation.Lock(waitReady, notify) =>
       if (waitReady) waike.desktop.Launcher.lock(cli.config).void
       else

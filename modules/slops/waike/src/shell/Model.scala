@@ -1,7 +1,7 @@
 package waike.shell
 
 import java.util.Locale
-import waike.config.{Background, Bar, Playlist, PlayOrder, Preferences, Services, Settings, Theme}
+import waike.config.{Background, Bar, Playlist, PlayOrder, Preferences, Settings, Theme}
 import waike.desktop.*
 import waike.shell.preferences.{Edit, Editor}
 import waike.desktop.bus.*
@@ -129,17 +129,6 @@ final case class Timer(remaining: Int, until: Option[Long] = None) {
       Timer(left, Some(now + left * 1000000000L))
     }
 }
-
-enum Gauge {
-  case Speaker, Microphone, Light
-
-  def enabled(services: Services): Boolean = services.osd && (this match {
-    case Speaker => services.indicators.speaker
-    case Microphone => services.indicators.microphone
-    case Light => services.indicators.brightness
-  })
-}
-final case class Indicator(output: String, gauge: Gauge, level: Int, muted: Boolean, until: Long)
 
 /** History and the unplayed part of a shuffle stay on the output and never enter preferences. */
 final case class Slide(
@@ -353,13 +342,26 @@ final case class Model(
       toasts = toasts.filter(t =>
         t.notice.isEmpty || (options.notifications && options.toastEnabled && !muted(t.id))
       ),
-      indicator = indicator.filter(i =>
-        i.gauge.enabled(options) && options.indicators.output == settings.services.indicators.output
-      ),
+      indicator = indicator.filter { i =>
+        i.source.enabled(options) &&
+        options.indicators.output == settings.services.indicators.output
+      },
     )
   }
 
   def bar(output: String): Bar = settings.display(output)
+
+  /** One slot for all sources. Every accepted event starts a fresh timeout, even an exact repeat.
+   */
+  private[shell] def showOsd(output: String, source: OsdSource, osd: Osd, now: Long): Model = {
+    val services = settings.services
+    if (!source.enabled(services)) this
+    else {
+      val duration = osd.durationMs.getOrElse(services.indicators.durationMs)
+      copy(indicator = Some(Indicator(output, source, osd, now + duration * 1000000L)))
+    }
+  }
+
   private[shell] def osdOutput(fallback: String): String = {
     val requested = settings.services.indicators.output
     if (requested != "focused" && connected.contains(requested) && bar(requested).enabled)

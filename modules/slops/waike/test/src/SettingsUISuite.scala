@@ -732,9 +732,10 @@ class SettingsUISuite extends FunSuite {
     h.click("more-osd.duration_ms")
     assertEquals(h.state.settings.services.indicators.durationMs, 1500)
     val history = h.editor.undo
-    for (g <- Gauge.values) {
-      h.click("preview-" + g)
-      assertEquals(h.state.indicator, Some(Indicator(right, g, 65, false, h.time + 1500000000L)))
+    for (source <- LevelSource.values) {
+      h.click("preview-" + source.key)
+      val sample = source.reading(h.state.labels, 65)
+      assertEquals(h.state.indicator, Some(Indicator(right, source, sample, h.time + 1500000000L)))
       assertEquals(h.state.info, info)
       assertEquals(h.editor.undo, history)
       assert(h.effects.isEmpty)
@@ -747,6 +748,29 @@ class SettingsUISuite extends FunSuite {
     assert(h.state.settings.services.indicators.brightness)
     h.click("reset-page")
     assert(h.editor.overrides.isEmpty)
+  }
+
+  test("gauge styles can change during a preview and follow undo and reset") {
+    for (size <- List(full, Size(420, 480))) {
+      val h = new Harness(size)
+      h.find("osd.gauge_style")
+      assertEquals(h.sheet.focused, Some("edit-osd.gauge_style"))
+      def style = h.state.settings.services.indicators.gaugeStyle
+      assertEquals(style, GaugeStyle.Value)
+      val sample = LevelSource.Speaker.reading(h.state.labels, 65)
+      h.edit(Edit.PreviewOsd(LevelSource.Speaker, sample))
+      val preview = h.state.indicator
+      assert(preview.nonEmpty)
+      h.click("osd.gauge_style-Card")
+      assertEquals(style, GaugeStyle.Card)
+      h.click("osd.gauge_style-Capsule")
+      assertEquals(style, GaugeStyle.Capsule)
+      assertEquals(h.state.indicator, preview)
+      h.key(Key.Undo)
+      assertEquals(style, GaugeStyle.Card)
+      h.click("reset-page")
+      assertEquals(style, GaugeStyle.Value)
+    }
   }
 
   test("compact OSD settings reveal sliders, respect locks and share the services switch") {
