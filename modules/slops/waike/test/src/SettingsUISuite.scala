@@ -732,14 +732,25 @@ class SettingsUISuite extends FunSuite {
     h.click("more-osd.duration_ms")
     assertEquals(h.state.settings.services.indicators.durationMs, 1500)
     val history = h.editor.undo
-    for (source <- LevelSource.values) {
+    h.click("osd-preview")
+    assertEquals(h.state.indicator.map(_.source), Some(LevelSource.Speaker))
+    h.click("next-osd-sample")
+    h.click("osd-preview")
+    assertEquals(h.state.indicator.map(_.source), Some(LevelSource.Microphone))
+    h.click("osd-tab-Sources")
+    val sources = LevelSource.values.toVector ++ ToggleSource.values ++ ChoiceSource.values
+    assertEquals(sources.map(_.field).toSet, Fields.osdSources.toSet)
+    for (source <- sources) {
+      h.sheet.reveal(source.field.key)
       h.click("preview-" + source.key)
-      val sample = source.reading(h.state.labels, 65)
+      val sample = source.sample(h.state.labels)
       assertEquals(h.state.indicator, Some(Indicator(right, source, sample, h.time + 1500000000L)))
       assertEquals(h.state.info, info)
       assertEquals(h.editor.undo, history)
       assert(h.effects.isEmpty)
     }
+    h.find("osd.brightness")
+    h.click("preview-Light")
     h.click("edit-osd.brightness")
     assertEquals(h.state.indicator, None)
     h.click("preview-Light")
@@ -757,8 +768,7 @@ class SettingsUISuite extends FunSuite {
       assertEquals(h.sheet.focused, Some("edit-osd.gauge_style"))
       def style = h.state.settings.services.indicators.gaugeStyle
       assertEquals(style, GaugeStyle.Value)
-      val sample = LevelSource.Speaker.reading(h.state.labels, 65)
-      h.edit(Edit.PreviewOsd(LevelSource.Speaker, sample))
+      h.edit(Edit.PreviewOsd(LevelSource.Speaker))
       val preview = h.state.indicator
       assert(preview.nonEmpty)
       h.click("osd.gauge_style-Card")

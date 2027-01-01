@@ -341,8 +341,23 @@ object Fields {
   val osdSpeaker = indicator("speaker", boolean)(_.speaker)((s, a) => s.copy(speaker = a))
   val osdMicrophone =
     indicator("microphone", boolean)(_.microphone)((s, a) => s.copy(microphone = a))
+  val osdAudioOutput =
+    indicator("audio_output", boolean)(_.audioOutput)((s, a) => s.copy(audioOutput = a))
+  val osdAudioInput =
+    indicator("audio_input", boolean)(_.audioInput)((s, a) => s.copy(audioInput = a))
   val osdBrightness =
     indicator("brightness", boolean)(_.brightness)((s, a) => s.copy(brightness = a))
+  val osdKeyboardBacklight =
+    indicator("keyboard_backlight", boolean)(_.keyboardBacklight)((s, a) =>
+      s.copy(keyboardBacklight = a)
+    )
+  val osdTouchpad = indicator("touchpad", boolean)(_.touchpad)((s, a) => s.copy(touchpad = a))
+  val osdDoNotDisturb =
+    indicator("do_not_disturb", boolean)(_.doNotDisturb)((s, a) => s.copy(doNotDisturb = a))
+  val osdKeyboardLayout =
+    indicator("keyboard_layout", boolean)(_.keyboardLayout)((s, a) => s.copy(keyboardLayout = a))
+  val osdInputMethod =
+    indicator("input_method", boolean)(_.inputMethod)((s, a) => s.copy(inputMethod = a))
   val osdOutput = indicator("output", target)(_.output)((s, a) => s.copy(output = a))
   val osdPosition = indicator("position", enumeration(OsdPosition.values))(_.position)((s, a) =>
     s.copy(position = a)
@@ -358,11 +373,19 @@ object Fields {
   val osdGaugeStyle = indicator("gauge_style", enumeration(GaugeStyle.values))(_.gaugeStyle)(
     (s, a) => s.copy(gaugeStyle = a)
   )
-  val osdFields: Vector[Field[?]] = Vector(
-    osd,
+  val osdSources: Vector[Field[Boolean]] = Vector(
     osdSpeaker,
     osdMicrophone,
+    osdAudioOutput,
+    osdAudioInput,
     osdBrightness,
+    osdKeyboardBacklight,
+    osdTouchpad,
+    osdDoNotDisturb,
+    osdKeyboardLayout,
+    osdInputMethod,
+  )
+  val osdFields: Vector[Field[?]] = Vector(osd) ++ osdSources ++ Vector(
     osdOutput,
     osdPosition,
     osdMargin,

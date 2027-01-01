@@ -485,6 +485,11 @@ Exec=${run("which", "touch")} $marker
       kdl,
       """hotkey-overlay { skip-at-startup; }
 animations { off; }
+input {
+    keyboard {
+        xkb { layout "us,de"; }
+    }
+}
 workspace "Studio"
 workspace "Code"
 """,
@@ -508,6 +513,66 @@ workspace "Code"
       val report = call(nested, bin, "--doctor")
       assert(report.contains("[OK] Niri IPC") && report.contains("[OK] Wayland"))
       eventually("workspace capsule")(frame().near(27, 80, accent))
+      assert(!layers.contains("waike-osd"), "startup layout triggered an OSD")
+      call(nested, "niri", "msg", "action", "switch-layout", "next")
+      eventually("layout OSD without a keyboard grab")(layers.get("waike-osd").contains("None"))
+      snapshot("osd-layout")
+      call(nested, "niri", "msg", "action", "switch-layout", "next")
+      eventually("layout OSD expired", 4)(!layers.contains("waike-osd"))
+      println("PASS  niri keyboard layout changes and quiet initial snapshot")
+      call(nested, "niri", "msg", "action", "toggle-touchpad")
+      eventually("touchpad OSD without a keyboard grab")(layers.get("waike-osd").contains("None"))
+      snapshot("osd-touchpad")
+      call(nested, "niri", "msg", "action", "toggle-touchpad")
+      eventually("touchpad OSD expired", 4)(!layers.contains("waike-osd"))
+      println("PASS  niri touchpad toggle, quiet initial state and keyboard focus")
+      // Only a StatusNotifierItem is present. There is no Fcitx controller to query.
+      Using.resource(Bus.open(session)) { tray =>
+        import Bus.{array, fields, str, struct}
+        val watcher = Services.watcher
+        val path = "/StatusNotifierItem"
+        val api = "org.kde.StatusNotifierItem"
+        def respond(label: String): Unit = {
+          var answered = false
+          eventually("Fcitx5 tray refresh", 4) {
+            tray.dispatch { m =>
+              if (m.kind == 1) {
+                assert(m.location == path && m.member == "GetAll" && m.text() == api)
+                tray.reply(
+                  m,
+                  fields(
+                    "Id" -> str("Fcitx"),
+                    "Title" -> str("输入法"),
+                    "ToolTip" -> struct(str(""), array("(iiay)"), str(label), str("")),
+                  ),
+                )
+                answered = true
+              }
+            }
+            answered
+          }
+        }
+        tray.call(
+          watcher,
+          "/StatusNotifierWatcher",
+          watcher,
+          "RegisterStatusNotifierItem",
+          str(path),
+        )(_ => ())
+        respond("键盘 - 英语（美国）")
+        pause(200)
+        assert(!layers.contains("waike-osd"), "initial Fcitx5 tray item triggered an OSD")
+        tray.signal(path, api, "NewToolTip")
+        respond("中州韵")
+        eventually("Fcitx5 OSD without a keyboard grab")(layers.get("waike-osd").contains("None"))
+        snapshot("osd-fcitx5")
+        eventually("input method OSD expired", 4)(!layers.contains("waike-osd"))
+        tray.signal(path, api, "NewIcon")
+        respond("中州韵")
+        pause(250)
+        assert(!layers.contains("waike-osd"), "unchanged input method triggered an OSD")
+      }
+      println("PASS  Fcitx5 tray registration, input method switch and duplicate refresh")
       val sample = 0x15b875
       VirtualInput.window(session, sample, "Studio notes") { notes =>
         eventually("test window")(msg("windows").exists(_("app_id").str == "waike.test"))

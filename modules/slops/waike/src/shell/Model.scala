@@ -210,6 +210,9 @@ final case class Model(
     lastSound: Option[Long] = None,
     toastCapacity: Map[String, Int] = Map.empty,
     indicator: Option[Indicator] = None,
+    // A PipeWire default can briefly have no matching node during a device switch.
+    missingSink: Option[String] = None,
+    missingSource: Option[String] = None,
     notificationServer: Boolean = false,
     playhead: Long = 0,
     saves: SaveState = SaveState(),
@@ -339,11 +342,13 @@ final case class Model(
         else Inbox(quiet = inbox.quiet),
       items = if (options.tray) items else Vector.empty,
       info = info.enabled(options),
+      missingSink = missingSink.filter(_ => options.audio),
+      missingSource = missingSource.filter(_ => options.audio),
       toasts = toasts.filter(t =>
         t.notice.isEmpty || (options.notifications && options.toastEnabled && !muted(t.id))
       ),
       indicator = indicator.filter { i =>
-        i.source.enabled(options) &&
+        i.source.enabled(prefs) &&
         options.indicators.output == settings.services.indicators.output
       },
     )
@@ -351,11 +356,19 @@ final case class Model(
 
   def bar(output: String): Bar = settings.display(output)
 
+  private[shell] def showBuiltin(
+      output: Option[String],
+      source: BuiltinSource,
+      osd: Osd,
+      now: Long,
+  ): Model =
+    output.fold(this)(origin => showOsd(osdOutput(origin), source, osd, now))
+
   /** One slot for all sources. Every accepted event starts a fresh timeout, even an exact repeat.
    */
   private[shell] def showOsd(output: String, source: OsdSource, osd: Osd, now: Long): Model = {
     val services = settings.services
-    if (!source.enabled(services)) this
+    if (!source.enabled(preferences)) this
     else {
       val duration = osd.durationMs.getOrElse(services.indicators.durationMs)
       copy(indicator = Some(Indicator(output, source, osd, now + duration * 1000000L)))

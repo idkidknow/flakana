@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import java.util.Locale
 import waike.ui.{MenuAnchor, SliderGesture}
-import waike.shell.{Doctor, Osd, OsdSource}
+import waike.shell.{BuiltinSource, Doctor, LevelSource}
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
@@ -67,6 +67,8 @@ enum Pane {
 
 // Two visits to the same page can have different scroll offsets and focus.
 final class Visit
+enum OsdTab { case Display, Sources }
+
 final case class Location(
     visit: Visit,
     page: Page,
@@ -77,6 +79,7 @@ final case class Location(
     appFilter: String = "",
     ruleQuery: String = "",
     selectedRule: Option[Int] = None,
+    osdTab: OsdTab = OsdTab.Display,
 )
 
 enum CopyTarget {
@@ -132,7 +135,9 @@ enum Edit {
   case RemoveTrack(image: Background)
   case Step(delta: Int)
   case ReplayTransition
-  case PreviewOsd(source: OsdSource, osd: Osd)
+  case ShowOsdTab(tab: OsdTab)
+  case SelectOsdSample(source: BuiltinSource)
+  case PreviewOsd(source: BuiltinSource)
   case BrowseWallpapers
   case PickWallpaper(wallpaper: Background)
   case Highlight(row: String)
@@ -184,6 +189,8 @@ final case class Editor(
     previewAt: Long = 0L,
     previewStyle: Option[Transition] = None,
     previewSeed: Float = .37f,
+    osdTab: OsdTab = OsdTab.Display,
+    osdSample: BuiltinSource = LevelSource.Speaker,
     private[waike] val index: FavoriteIndex = FavoriteIndex(Vector.empty, Vector.empty),
 ) {
   private[waike] def withApps(apps: Vector[Application]): Editor = {
@@ -285,6 +292,10 @@ final case class Editor(
       filter = to.filter,
       highlighted = to.highlighted,
       appFilter = to.appFilter,
+      osdTab =
+        if (to.page == Page.Osd && Fields.osdSources.exists(f => focus.contains(f.key)))
+          OsdTab.Sources
+        else to.osdTab,
       ruleQuery = to.ruleQuery,
       selectedRule =
         to.selectedRule.filter(values.settings.services.notificationRules.indices.contains),
@@ -308,7 +319,18 @@ final case class Editor(
         val selected =
           if (searching) focus.map(Catalog.matchId).orElse(highlighted) else highlighted
         val here =
-          Location(visit, page, pane, output, filter, selected, appFilter, ruleQuery, selectedRule)
+          Location(
+            visit,
+            page,
+            pane,
+            output,
+            filter,
+            selected,
+            appFilter,
+            ruleQuery,
+            selectedRule,
+            osdTab,
+          )
         (trail :+ here).takeRight(64)
       }
     go(Location(new Visit, section, target, display), path, focus)
@@ -455,6 +477,9 @@ final case class Editor(
       }
     }
     val updated = event match {
+      case ShowOsdTab(tab) if isPage(Page.Osd) =>
+        copy(osdTab = tab, reveal = None, merging = None)
+      case SelectOsdSample(source) if isPage(Page.Osd) => copy(osdSample = source)
       case Diagnose if isPage(Page.Services) =>
         enter(Pane.Diagnostics).copy(diagnosis = Diagnosis.Running(now))
       case Diagnose if pane == Pane.Diagnostics && diagnosis.pending.isEmpty =>

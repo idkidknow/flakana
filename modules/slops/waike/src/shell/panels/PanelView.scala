@@ -163,7 +163,7 @@ private[waike] final class PanelView(
       case Panel.Audio => new ControlsPanel(this).audioDevices
       case Panel.Network => new NetworkPanel(this).networks
       case Panel.Appearance => new AppearancePanel(this).view
-      case Panel.Settings => new SettingsPanel(state, width, settingsHeight).view
+      case Panel.Settings => new SettingsPanel(state, width, settingsHeight, metrics).view
       case Panel.Media => new MediaPanel(this).media
       case Panel.Performance => new ControlsPanel(this).performance
       case Panel.Notifications => new NotificationPanel(this).notifications

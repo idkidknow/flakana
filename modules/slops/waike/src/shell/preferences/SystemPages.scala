@@ -1,18 +1,8 @@
 package waike.shell.preferences
 
-import waike.config.{
-  Limits,
-  Field,
-  Fields,
-  GaugeStyle,
-  Group,
-  Groups,
-  Language,
-  OsdPosition,
-  Preferences,
-}
+import waike.config.{Limits, Field, Fields, Group, Groups, Language, Preferences}
 import waike.graphics.*
-import waike.shell.{Icons, LevelSource, OsdView}
+import waike.shell.Icons
 import waike.ui.View
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
@@ -66,24 +56,6 @@ private[preferences] final class SystemPages(form: Form) {
     column(7)((titleRow +: contents)*).keyed(field.key)
   }
 
-  private def outputSelector(id: String, field: Field[String]): View[Edit] = {
-    val chosen = field.get(prefs)
-    val options = (("focused" +: screens) :+ chosen).distinct
-    val selector =
-      carousel(id, options, chosen, Catalog.format(field, prefs, words))(Change(field, _))
-    val control = row(5)(
-      selector.grow(),
-      symbol(
-        "name-" + id,
-        Icons.edit,
-        Input(InputTarget.Text(field)),
-        words("Enter display name", "输入屏幕名称"),
-        30,
-      ),
-    ).height(34)
-    setting(field, if (narrow) control else control.width(238), stacked = narrow)
-  }
-
   def notifications: View[Edit] = {
     val controls = Vector(
       group(
@@ -102,51 +74,6 @@ private[preferences] final class SystemPages(form: Form) {
       group(number(Fields.historyLimit, Limits.historyLimit)),
     )
     scroll(column(gap)((controls :+ muted :+ new RuleList(form).view)*))
-  }
-
-  def osd: View[Edit] = {
-    def sample(source: LevelSource) = {
-      val osd = source.reading(words, 65)
-      val tint = osd.tint(p)
-      val glyph = OsdView.symbol(osd, 17, tint)
-      val name = osd.label
-      val content = if (narrow) glyph else row(7)(glyph, label(name, body, p.text)).wrapWidth
-      widgets
-        .button("preview-" + source.key, PreviewOsd(source, osd), tint.opacity(.12f), 11)(content)
-        .grow()
-        .tip(words("Preview", "预览") + " · " + name)
-        .enabled(source.enabled(prefs.settings.services))
-    }
-    val speaker = words("Speaker", "扬声器")
-    val mic = words("Microphone", "麦克风")
-    val previewRow = row(8)(
-      section(words("Preview", "预览")).wrapWidth,
-      sample(LevelSource.Speaker),
-      sample(LevelSource.Microphone),
-      sample(LevelSource.Light),
-    ).height(38)
-    scroll(
-      column(10)(
-        previewRow,
-        group(
-          toggle(Fields.osd),
-          toggle(Fields.osdSpeaker, caption = if (tiny) speaker else ""),
-          toggle(Fields.osdMicrophone, caption = if (tiny) mic else ""),
-          toggle(Fields.osdBrightness),
-        ),
-        group(
-          outputSelector("osd-output", Fields.osdOutput),
-          choices(Fields.osdPosition, OsdPosition.values.toVector),
-          number(Fields.osdMargin, Limits.osdMargin),
-        ),
-        group(
-          choices(Fields.osdGaugeStyle, GaugeStyle.values.toVector),
-          number(Fields.osdDurationMs, Limits.osdDurationMs, step = 50),
-          number(Fields.osdWidth, Limits.osdWidth),
-          toggle(Fields.osdPercentage, caption = if (tiny) words("Value", "数值") else ""),
-        ),
-      )
-    )
   }
 
   def services: View[Edit] = {

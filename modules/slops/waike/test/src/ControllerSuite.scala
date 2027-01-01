@@ -393,6 +393,139 @@ class ControllerSuite extends FunSuite {
     assertEquals(act(opened, adjust).model.indicator, None)
   }
 
+  test(
+    "Fcitx5 OSD compares active tray items from the same owner and respects routing and switches"
+  ) {
+    import ChoiceSource.InputMethod
+    val pinned = Fields.osdOutput.set(initial.preferences, other)
+    val prefs = Fields.osdKeyboardLayout.set(pinned, false)
+    val state = initial.committed(prefs, true).copy(connected = Vector(output, other))
+    val first = TrayItem("test", "/StatusNotifierItem", ":1.5", "输入法", inputMethod = Some("拼音"))
+    val second = first.copy(inputMethod = Some("中州韵"))
+    def refresh(model: Model, items: TrayItem*) =
+      Controller.receive(model, Some(output), BusEvent.Items(items.toVector), 42L).model
+    val registered = refresh(state, first)
+    assertEquals(registered.indicator, None)
+    assertEquals(refresh(registered, first).indicator, None)
+    assertEquals(refresh(registered, second.copy(owner = ":1.6")).indicator, None)
+    assertEquals(refresh(refresh(registered), second).indicator, None)
+    assertEquals(
+      refresh(refresh(registered, first.copy(inputMethod = None)), second).indicator,
+      None,
+    )
+    val shown = refresh(registered, second)
+    assertEquals(
+      shown.indicator,
+      Some(Indicator(other, InputMethod, InputMethod.reading(state.labels, "中州韵"), 1450000042L)),
+    )
+    val disabled = shown.committed(Fields.osdInputMethod.set(pinned, false), true)
+    assertEquals(disabled.indicator, None)
+    assertEquals(refresh(disabled, first).indicator, None)
+    val off = registered.committed(Fields.osd.set(prefs, false), true)
+    assertEquals(refresh(off, second).indicator, None)
+  }
+
+  test(
+    "default device feedback waits for PipeWire nodes and ignores startup, restarts and renames"
+  ) {
+    import ChoiceSource.{AudioInput, AudioOutput}
+    val prefs = Fields.osdOutput.set(initial.preferences, other)
+    val start = initial
+      .committed(Fields.osdSpeaker.set(prefs, false), true)
+      .copy(connected = Vector(output, other))
+    val audio = start.info.audio
+    val mic = audio.microphone.get.copy(id = 81, name = "usb", label = "USB Mic")
+    val added = audio.copy(devices = audio.devices :+ mic)
+    def report(s: Model, a: waike.desktop.Audio) =
+      Controller.readings(s, s.info.copy(audio = a), Some(output), 20L)
+    val empty = report(start, waike.desktop.Audio())
+    assertEquals(report(empty, audio.select(17)).indicator, None)
+    assertEquals(report(start, added).indicator, None)
+    assertEquals(
+      report(start, added.adjust(added.output)(_.copy(label = "Updated"))).indicator,
+      None,
+    )
+    val switched = report(start, added.select(17))
+    assertEquals(
+      switched.indicator,
+      Some(
+        Indicator(
+          other,
+          AudioOutput,
+          AudioOutput.reading(start.labels, "Built-in speakers"),
+          1450000020L,
+        )
+      ),
+    )
+    val removed = report(start, added.copy(devices = added.devices.filterNot(_.name == added.sink)))
+    assertEquals(removed.indicator, None)
+    assertEquals(report(removed, added.select(17)).indicator, switched.indicator)
+    assertEquals(report(removed, added).indicator, None)
+    val metadata = report(start, audio.copy(source = mic.name))
+    assertEquals(metadata.indicator, None)
+    val input = report(metadata, added.select(mic.id))
+    assertEquals(input.indicator.map(_.osd), Some(AudioInput.reading(start.labels, "USB Mic")))
+    val disabled = input.committed(Fields.osdAudioInput.set(input.preferences, false), true)
+    assertEquals(disabled.indicator, None)
+    assertEquals(report(disabled, audio).indicator, None)
+    assertEquals(
+      report(
+        start.committed(Fields.osdAudioOutput.set(prefs, false), true),
+        added.select(17),
+      ).indicator,
+      None,
+    )
+    for (panel <- List(Panel.Controls, Panel.Audio))
+      assertEquals(
+        report(start.copy(popup = Some(Popup(other, panel))), added.select(17)).indicator,
+        None,
+      )
+  }
+
+  test("niri touchpad snapshots are quiet, including after a reconnect") {
+    def toggled(state: Model, on: Boolean) = {
+      val next = state.desktop.update(ujson.Obj("TouchpadToggled" -> ujson.Obj("on" -> on)))
+      Controller.desktop(state, next, Some(output), 10L)
+    }
+    val first = toggled(initial, true)
+    assertEquals(first.indicator, None)
+    assertEquals(toggled(first, true).indicator, None)
+    val off = toggled(first, false)
+    assertEquals(
+      off.indicator.map(_.osd),
+      Some(ToggleSource.Touchpad.reading(initial.labels, false)),
+    )
+    assertEquals(
+      toggled(off, true).indicator.map(_.osd),
+      Some(ToggleSource.Touchpad.reading(initial.labels, true)),
+    )
+    val disconnected = Controller.desktop(first, Desktop(), Some(output), 11L)
+    assertEquals(toggled(disconnected, false).indicator, None)
+    val disabled = off.committed(Fields.osdTouchpad.set(off.preferences, false), true)
+    assertEquals(toggled(disabled, true).indicator, None)
+  }
+
+  test("Do Not Disturb feedback follows the switch unless already shown in a panel") {
+    def toggleQuiet(s: Model) = act(s, Message.DoNotDisturb).model
+    val on = toggleQuiet(initial)
+    assert(on.inbox.quiet)
+    assertEquals(
+      on.indicator.map(_.osd),
+      Some(ToggleSource.DoNotDisturb.reading(initial.labels, true)),
+    )
+    assertEquals(
+      toggleQuiet(on).indicator.map(_.osd),
+      Some(ToggleSource.DoNotDisturb.reading(initial.labels, false)),
+    )
+    val disabled = on.committed(Fields.osdDoNotDisturb.set(on.preferences, false), true)
+    assertEquals(toggleQuiet(disabled).indicator, None)
+    for (panel <- List(Panel.Controls, Panel.Notifications, Panel.Home, Panel.Tools)) {
+      val opened = toggleQuiet(initial.copy(popup = Some(Popup(output, panel))))
+      assert(opened.inbox.quiet)
+      assertEquals(opened.indicator, None)
+    }
+  }
+
   test("device picker uses node IDs and microphone changes never alter the speaker") {
     val step = act(initial, Message.Adjust(Control.DefaultDevice(17)))
     assertEquals(step.model.info.sound.map(_.name), Some("internal"))

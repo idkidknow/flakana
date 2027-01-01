@@ -13,10 +13,22 @@ final case class TrayItem(
     menu: Option[String] = None,
     passive: Boolean = false,
     menuOnly: Boolean = false,
+    inputMethod: Option[String] = None,
 ) {
   def id: String = service + path
 }
 object TrayItem {
+  // Fcitx5 repeats the generic, localized Title in ToolTip when there is no input context.
+  private[desktop] def fcitxMethod(
+      identifier: String,
+      title: String,
+      tooltip: String,
+  ): Option[String] = {
+    val label = tooltip.trim
+    val fcitx = identifier.equalsIgnoreCase("Fcitx") || identifier.equalsIgnoreCase("Fcitx5")
+    Option.when(fcitx && label.nonEmpty && label != title.trim)(label.take(128))
+  }
+
   def name(service: String, labels: String*): String = {
     val fallback = if (service.startsWith(":")) "" else service.split('.').lastOption.getOrElse("")
     (labels :+ fallback).iterator
@@ -198,6 +210,7 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
       menu = menu,
       passive = passive,
       menuOnly = menuOnly,
+      inputMethod = TrayItem.fcitxMethod(identifier, title, tooltip),
     )
     publish()
   }

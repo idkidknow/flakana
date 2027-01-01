@@ -300,6 +300,8 @@ private[preferences] final class Form(
       bounds: Range.Inclusive,
       detail: String = "",
       step: Int = 1,
+      caption: String = "",
+      allow: Boolean = true,
   ): View[Edit] = {
     val min = bounds.start
     val max = bounds.end
@@ -355,9 +357,11 @@ private[preferences] final class Form(
     val stacked = width < 490
     setting(
       field,
-      if (stacked) controls else controls.width((width * .53f).min(316)),
+      if (stacked) controls.enabled(allow)
+      else controls.enabled(allow).width((width * .53f).min(316)),
       detail = detail,
       stacked = stacked,
+      caption = caption,
     )
   }
 
@@ -403,6 +407,24 @@ private[preferences] final class Form(
       label(title, body, p.accent, Align.Center, keepEnd = true).grow().tip(title),
       symbol("next-" + id, Icons.right, step(1), words("Next", "下一个"), 30),
     ).pad(2).height(34).surface(p.base.opacity(.63f), 12)
+  }
+
+  def outputSelector(id: String, field: Field[String]): View[Edit] = {
+    val chosen = field.get(prefs)
+    val options = (("focused" +: screens) :+ chosen).distinct
+    val selector =
+      carousel(id, options, chosen, Catalog.format(field, prefs, words))(Change(field, _))
+    val control = row(5)(
+      selector.grow(),
+      symbol(
+        "name-" + id,
+        Icons.edit,
+        Input(InputTarget.Text(field)),
+        words("Enter display name", "输入屏幕名称"),
+        30,
+      ),
+    ).height(34)
+    setting(field, if (narrow) control else control.width(238), stacked = narrow)
   }
 
   def displayName(n: String): String =

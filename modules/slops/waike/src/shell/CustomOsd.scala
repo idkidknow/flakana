@@ -63,7 +63,7 @@ object CustomOsd {
 
   private def line(s: String, limit: Int): Boolean =
     s.length <= limit * 2 && s.codePointCount(0, s.length) <= limit && !s.isBlank &&
-      !s.exists(c => Character.isISOControl(c) || c == '\u2028' || c == '\u2029')
+      !s.exists(Osd.invalidLineChar)
 
   def validateOutput(output: Option[String]): Unit =
     require(output.forall(line(_, 256)), "--output needs a display name")

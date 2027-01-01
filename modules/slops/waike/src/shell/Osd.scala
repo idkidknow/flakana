@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Limits, Services, Tone}
+import waike.config.{Field, Fields, Limits, Preferences, Tone}
 import waike.graphics.Color
 import waike.ui.Palette
 
@@ -21,6 +21,9 @@ final case class Osd(
 }
 
 object Osd {
+  private[shell] def invalidLineChar(c: Char): Boolean =
+    Character.isISOControl(c) || c == '\u2028' || c == '\u2029'
+
   final case class Solid(color: Color)
 
   sealed trait Content
@@ -57,6 +60,7 @@ object Osd {
     case Monitor extends Icon("monitor", Icons.monitor)
     case Keyboard extends Icon("keyboard", Icons.keyboard)
     case KeyboardLight extends Icon("keyboard-light", Icons.keyboardLight)
+    case Globe extends Icon("globe", Icons.globe)
     case Touchpad extends Icon("touchpad", Icons.touchpad)
     case Lock extends Icon("lock", Icons.lock)
     case CapsLock extends Icon("caps-lock", Icons.capsLock)
@@ -76,25 +80,30 @@ object Osd {
 /** Source identity controls replacement and filtering, independently of the displayed value. */
 sealed trait OsdSource {
   def key: String
-  def enabled(services: Services): Boolean
+  def enabled(prefs: Preferences): Boolean
 }
 
 object OsdSource {
   final case class Custom(id: String) extends OsdSource {
     def key: String = "custom:" + id
-    def enabled(services: Services): Boolean = services.osd
+    def enabled(prefs: Preferences): Boolean = prefs.settings.services.osd
   }
 }
 
-enum LevelSource extends OsdSource {
-  case Speaker, Microphone, Light
-
+sealed trait BuiltinSource extends OsdSource {
+  def field: Field[Boolean]
+  def enabled(prefs: Preferences): Boolean = prefs.settings.services.osd && field.get(prefs)
   def key: String = toString
-  def enabled(services: Services): Boolean = services.osd && (this match {
-    case Speaker => services.indicators.speaker
-    case Microphone => services.indicators.microphone
-    case Light => services.indicators.brightness
-  })
+  private[shell] def sample(words: Labels): Osd
+}
+
+enum LevelSource(val field: Field[Boolean]) extends BuiltinSource {
+  case Speaker extends LevelSource(Fields.osdSpeaker)
+  case Microphone extends LevelSource(Fields.osdMicrophone)
+  case Light extends LevelSource(Fields.osdBrightness)
+  case KeyboardBacklight extends LevelSource(Fields.osdKeyboardBacklight)
+
+  private[shell] def sample(words: Labels): Osd = reading(words, 65)
 
   private[shell] def reading(words: Labels, level: Int, muted: Boolean = false): Osd = {
     import Osd.*
@@ -117,6 +126,63 @@ enum LevelSource extends OsdSource {
           Tone.Secondary,
         )
       case Light => Osd(words("Brightness", "亮度"), Gauge(level), Icon.Sun, Tone.Warm)
+      case KeyboardBacklight =>
+        Osd(words("Keyboard backlight", "键盘背光"), Gauge(level), Icon.KeyboardLight, Tone.Warm)
+    }
+  }
+}
+
+enum ChoiceSource(val field: Field[Boolean]) extends BuiltinSource {
+  case AudioOutput extends ChoiceSource(Fields.osdAudioOutput)
+  case AudioInput extends ChoiceSource(Fields.osdAudioInput)
+  case KeyboardLayout extends ChoiceSource(Fields.osdKeyboardLayout)
+  case InputMethod extends ChoiceSource(Fields.osdInputMethod)
+
+  private[shell] def sample(words: Labels): Osd = reading(
+    words,
+    this match {
+      case AudioOutput => words("Headphones", "耳机")
+      case AudioInput => words("USB microphone", "USB 麦克风")
+      case KeyboardLayout => words("English (US)", "英语（美国）")
+      case InputMethod => words("Pinyin", "拼音")
+    },
+  )
+
+  private[shell] def reading(words: Labels, name: String): Osd = {
+    import Osd.*
+    // Device labels come from other processes. Keep them within the custom choice contract.
+    val length = name.codePointCount(0, name.length).min(256)
+    val line = name
+      .take(name.offsetByCodePoints(0, length))
+      .map(c => if (invalidLineChar(c)) ' ' else c)
+      .trim
+    val value = Choice(if (line.isBlank) "—" else line)
+    this match {
+      case AudioOutput => Osd(words("Output device", "音频输出设备"), value, Icon.Headphones)
+      case AudioInput => Osd(words("Input device", "音频输入设备"), value, Icon.Mic, Tone.Secondary)
+      case KeyboardLayout => Osd(words("Keyboard layout", "键盘布局"), value, Icon.Keyboard)
+      case InputMethod => Osd(words("Input method", "输入法"), value, Icon.Globe, Tone.Secondary)
+    }
+  }
+}
+
+enum ToggleSource(val field: Field[Boolean]) extends BuiltinSource {
+  case Touchpad extends ToggleSource(Fields.osdTouchpad)
+  case DoNotDisturb extends ToggleSource(Fields.osdDoNotDisturb)
+
+  private[shell] def sample(words: Labels): Osd = reading(words, true)
+  private[shell] def reading(words: Labels, on: Boolean): Osd = {
+    import Osd.*
+    this match {
+      case Touchpad =>
+        Osd(
+          words("Touchpad", "触控板"),
+          Toggle(on),
+          Icon.Touchpad,
+          if (on) Tone.Accent else Tone.Muted,
+        )
+      case DoNotDisturb =>
+        Osd(words.quiet, Toggle(on), Icon.Moon, if (on) Tone.Secondary else Tone.Muted)
     }
   }
 }

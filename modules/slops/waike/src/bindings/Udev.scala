@@ -9,6 +9,8 @@ private[waike] object Udev {
   def udev_new(): Handle = extern
   def udev_unref(context: Handle): Handle = extern
   def udev_device_unref(device: Handle): Handle = extern
+  def udev_device_get_action(device: Handle): CString = extern
+  def udev_device_get_sysname(device: Handle): CString = extern
   def udev_monitor_new_from_netlink(context: Handle, name: CString): Handle = extern
   def udev_monitor_unref(monitor: Handle): Handle = extern
   def udev_monitor_filter_add_match_subsystem_devtype(

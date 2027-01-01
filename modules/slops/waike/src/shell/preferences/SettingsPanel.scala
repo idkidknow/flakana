@@ -229,7 +229,12 @@ private[waike] object SettingsPanel {
   }
 }
 
-private[waike] final class SettingsPanel(state: Model, width: Float, height: Float) {
+private[waike] final class SettingsPanel(
+    state: Model,
+    width: Float,
+    height: Float,
+    metrics: Metrics,
+) {
   private val editor = state.editor.get
   private val split = width >= 662 && height >= 436
   private val edge = if (width < 450) 13f else 19f
@@ -504,7 +509,7 @@ private[waike] final class SettingsPanel(state: Model, width: Float, height: Flo
           }
         case Page.Wallpaper => new PlaylistPage(form).view
         case Page.Notifications => new SystemPages(form).notifications
-        case Page.Osd => new SystemPages(form).osd
+        case Page.Osd => new OsdPage(form, metrics).view
         case Page.Favorites => new ListPages(form).favorites
         case Page.Services => new SystemPages(form).services
         case Page.Actions => new ActionPage(form).view

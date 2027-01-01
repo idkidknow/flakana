@@ -12,9 +12,16 @@ class OsdSuite extends FunSuite {
   private val state = Preview.sample(Settings(language = Language.Chinese), output, None)
   private val settings = state.settings.services.indicators
 
-  test(
-    "every built-in reading can be expressed as a custom OSD, including mute and amplification"
-  ) {
+  private def custom(kind: String, label: String, options: List[String]): Indicator = {
+    val cli = Cli.parse(List("--osd", kind, "--label", label) ++ options)
+    val event = cli.operation match {
+      case Operation.ShowOsd(request) => BusEvent.ShowOsd(request, cli.output)
+      case _ => fail("expected a custom OSD")
+    }
+    Controller.receive(state, Some(output), event, 50L).model.indicator.get
+  }
+
+  test("custom gauges match device feedback including mute and amplification") {
     val info = state.info
     val loud = info.copy(audio = info.audio.adjust(info.sound)(_.copy(level = 125)))
     val cases = List(
@@ -49,21 +56,68 @@ class OsdSuite extends FunSuite {
         List("--value", "70", "--icon", "sun", "--color", "warm"),
       ),
     )
-    assertEquals(cases.map(_._1).toSet, LevelSource.values.toSet)
+    val keyboard = LevelSource.KeyboardBacklight
+    assertEquals(cases.map(_._1).toSet + keyboard, LevelSource.values.toSet)
+    assertEquals(
+      custom(
+        "gauge",
+        "键盘背光",
+        List("--value", "33", "--icon", "keyboard-light", "--color", "warm"),
+      ).osd,
+      keyboard.reading(state.labels, 33),
+    )
     for ((source, sample, label, options) <- cases) {
       val live = Controller.readings(state, sample, Some(output), 50L).indicator.get
       assertEquals(live.source, source)
-      val cli = Cli.parse(List("--osd", "gauge", "--label", label) ++ options)
-      val event = cli.operation match {
-        case Operation.ShowOsd(request) => BusEvent.ShowOsd(request, cli.output)
-        case _ => fail("expected a custom OSD")
-      }
-      val custom = Controller.receive(state, Some(output), event, 50L).model.indicator.get
-      assertNotEquals(live.source.key, custom.source.key)
-      assertEquals(live.copy(source = custom.source), custom)
+      val shown = custom("gauge", label, options)
+      assertNotEquals(live.source.key, shown.source.key)
+      assertEquals(live.copy(source = shown.source), shown)
     }
     assertEquals(Osd.Gauge(125).fraction, 1f)
     assertEquals(Osd.Gauge(125).caption, "125%")
+  }
+
+  test("custom choices and toggles reproduce every built-in device, input and system change") {
+    val choices = List(
+      (ChoiceSource.AudioOutput, "音频输出设备", "Headset", "headphones", "accent"),
+      (ChoiceSource.AudioInput, "音频输入设备", "USB Mic", "mic", "secondary"),
+      (ChoiceSource.KeyboardLayout, "键盘布局", "English (US)", "keyboard", "accent"),
+      (ChoiceSource.InputMethod, "输入法", "中州韵", "globe", "secondary"),
+    )
+    assertEquals(choices.map(_._1).toSet, ChoiceSource.values.toSet)
+    for ((source, label, value, icon, color) <- choices) {
+      val args = List("--value", value, "--icon", icon, "--color", color)
+      assertEquals(custom("choice", label, args).osd, source.reading(state.labels, value))
+    }
+    val toggles = List(
+      (ToggleSource.Touchpad, "触控板", "touchpad", "accent"),
+      (ToggleSource.DoNotDisturb, "勿扰模式", "moon", "secondary"),
+    )
+    assertEquals(toggles.map(_._1).toSet, ToggleSource.values.toSet)
+    for ((source, label, icon, color) <- toggles; on <- List(true, false)) {
+      val args = List(
+        "--state",
+        if (on) "on" else "off",
+        "--icon",
+        icon,
+        "--color",
+        if (on) color else "muted",
+      )
+      assertEquals(custom("toggle", label, args).osd, source.reading(state.labels, on))
+    }
+  }
+
+  test("external device names fit the same single-line choice as scripts") {
+    val long = "🎧" * 256
+    for (
+      (raw, value) <- List("USB\nAudio" -> "USB Audio", "\t\u2028" -> "—", (long + "!") -> long)
+    ) {
+      val args = List("--value", value, "--icon", "headphones")
+      assertEquals(
+        ChoiceSource.AudioOutput.reading(state.labels, raw),
+        custom("choice", "音频输出设备", args).osd,
+      )
+    }
   }
 
   test("custom style and timing are independent of built-in source switches") {

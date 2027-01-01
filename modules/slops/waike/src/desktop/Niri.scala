@@ -43,11 +43,21 @@ final case class Window(
     floating: Boolean = false,
 )
 
+final case class KeyboardLayouts(names: Vector[String] = Vector.empty, index: Int = -1) {
+  def current: Option[String] = names.lift(index).filterNot(_.isBlank)
+
+  def switchedFrom(previous: KeyboardLayouts): Option[String] =
+    if (index != previous.index && names == previous.names && previous.current.nonEmpty) current
+    else None
+}
+
 final case class Desktop(
     workspaces: Vector[Workspace] = Vector.empty,
     windows: Vector[Window] = Vector.empty,
     overview: Boolean = false,
     connected: Boolean = false,
+    layouts: KeyboardLayouts = KeyboardLayouts(),
+    touchpad: Option[Boolean] = None,
 ) {
   def on(output: String): Vector[Workspace] =
     workspaces.filter(_.output == output).sortBy(_.index)
@@ -63,6 +73,19 @@ final case class Desktop(
   def update(event: Value): Desktop = {
     import Niri.*
     event.objOpt.flatMap(_.headOption) match {
+      case Some(("TouchpadToggled", data)) =>
+        data.objOpt
+          .flatMap(_.get("on"))
+          .flatMap(_.boolOpt)
+          .fold(this)(on => copy(touchpad = Some(on)))
+      case Some(("KeyboardLayoutsChanged", data)) =>
+        val layouts = data("keyboard_layouts")
+        val names = layouts("names").arr.iterator.map(_.str.take(256)).toVector
+        copy(layouts = KeyboardLayouts(names, layouts("current_idx").num.toInt))
+      case Some(("KeyboardLayoutSwitched", data)) =>
+        val idx = data("idx").num.toInt
+        if (layouts.names.indices.contains(idx)) copy(layouts = layouts.copy(index = idx))
+        else this
       case Some(("WorkspacesChanged", data)) =>
         copy(workspaces = data("workspaces").arr.iterator.map(space).toVector, connected = true)
       case Some(("WorkspaceActivated", data)) =>

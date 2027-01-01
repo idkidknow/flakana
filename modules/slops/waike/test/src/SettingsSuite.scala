@@ -30,6 +30,13 @@ class SettingsSuite extends FunSuite {
       |width = 220
       |margin = 160
       |microphone = false
+      |audio_output = false
+      |audio_input = false
+      |keyboard_backlight = false
+      |touchpad = false
+      |do_not_disturb = false
+      |keyboard_layout = false
+      |input_method = false
       |""".stripMargin)
       .services
       .indicators
@@ -42,6 +49,13 @@ class SettingsSuite extends FunSuite {
         width = 220,
         margin = 160,
         microphone = false,
+        audioOutput = false,
+        audioInput = false,
+        keyboardBacklight = false,
+        touchpad = false,
+        doNotDisturb = false,
+        keyboardLayout = false,
+        inputMethod = false,
       ),
     )
     for (
@@ -49,6 +63,8 @@ class SettingsSuite extends FunSuite {
         "speaker=0",
         "microphone=1",
         "brightness='yes'",
+        "keyboard_layout=2",
+        "input_method='true'",
         "output=''",
         "position='left'",
         "gauge_style='dots'",

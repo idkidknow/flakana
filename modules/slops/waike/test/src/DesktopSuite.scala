@@ -33,6 +33,85 @@ class DesktopSuite extends FunSuite {
     assertEquals(switched.update(ujson.read("""{"FutureEvent":{}}""")), switched)
   }
 
+  test("niri layout snapshots establish a baseline and switches use the new XKB name") {
+    val snapshot = ujson.read(
+      """{"KeyboardLayoutsChanged":{"keyboard_layouts":{"names":["English (US)","German"],"current_idx":0}}}"""
+    )
+    val first = initial.update(snapshot)
+    assertEquals(first.layouts.current, Some("English (US)"))
+    assertEquals(first.layouts.switchedFrom(initial.layouts), None)
+    def switch(d: Desktop, i: Int) =
+      d.update(ujson.Obj("KeyboardLayoutSwitched" -> ujson.Obj("idx" -> i)))
+    val next = switch(first, 1)
+    assertEquals(next.layouts.switchedFrom(first.layouts), Some("German"))
+    assertEquals(switch(next, 1).layouts.switchedFrom(next.layouts), None)
+    assertEquals(switch(next, -1), next)
+    assertEquals(switch(next, 2), next)
+    assertEquals(switch(Desktop(), 1), Desktop())
+    assertEquals(switch(next, 0).layouts.switchedFrom(next.layouts), Some("English (US)"))
+    assertEquals(KeyboardLayouts(Vector("French"), 0).switchedFrom(next.layouts), None)
+    assertEquals(Desktop().update(snapshot).layouts.switchedFrom(Desktop().layouts), None)
+  }
+
+  test("Fcitx5 tray tooltips identify the input method and ignore the generic title") {
+    import bus.TrayItem.fcitxMethod
+    assertEquals(fcitxMethod("Fcitx", "输入法", " 中州韵 "), Some("中州韵"))
+    assertEquals(fcitxMethod("fcitx5", "Input Method", "Mozc"), Some("Mozc"))
+    assertEquals(fcitxMethod("Fcitx", "输入法", "输入法"), None)
+    assertEquals(fcitxMethod("Fcitx", "Input Method", "  "), None)
+    assertEquals(fcitxMethod("NotFcitx", "输入法", "拼音"), None)
+  }
+
+  test("keyboard backlight discovery ignores lock LEDs and invalid levels and scales each device") {
+    import java.nio.file.Files
+    val root = Files.createTempDirectory("waike-keyboard-light")
+    val entries = List(
+      "platform::kbd_backlight" -> 2,
+      "input3::capslock" -> 1,
+      "usb::kbd_backlight" -> 3,
+      "broken::kbd_backlight" -> 0,
+    )
+    try {
+      entries.foreach { (name, maximum) =>
+        val dir = Files.createDirectory(root.resolve(name))
+        Files.writeString(dir.resolve("max_brightness"), maximum.toString)
+        Files.writeString(dir.resolve("brightness"), "1\n")
+      }
+      val found = KeyboardBacklight.discover(root)
+      assertEquals(found.flatMap(_.percent).sorted, Vector(33, 50))
+      val baseline = found.map(led => led -> led.percent.get).toMap
+      val full = found.map(_ -> 100).toMap
+      assertEquals(KeyboardBacklight.difference(Map.empty, baseline), Vector.empty)
+      assertEquals(KeyboardBacklight.difference(baseline, baseline), Vector.empty)
+      assertEquals(KeyboardBacklight.difference(baseline, full), Vector(100))
+      assertEquals(KeyboardBacklight.difference(full, Map.empty), Vector.empty)
+      val led = found.find(_.maximum == 2).get
+      val file = led.dir.resolve("brightness")
+      for (
+        (value, expected) <- List(
+          "0" -> Some(0),
+          "2" -> Some(100),
+          "3" -> None,
+          "-1" -> None,
+          "bad" -> None,
+        )
+      ) {
+        Files.writeString(file, value)
+        assertEquals(led.percent, expected)
+      }
+      Files.delete(file)
+      assertEquals(led.percent, None)
+    } finally {
+      entries.foreach { (name, _) =>
+        val dir = root.resolve(name)
+        Files.deleteIfExists(dir.resolve("brightness"))
+        Files.deleteIfExists(dir.resolve("max_brightness"))
+        Files.deleteIfExists(dir)
+      }
+      Files.deleteIfExists(root)
+    }
+  }
+
   test("a clean end of the niri stream clears the desktop before reconnecting") {
     val state = ujson.read("""{"WorkspacesChanged":{"workspaces":[{"id":10,"idx":1}]}}""")
     val stream = Niri.snapshots(fs2.Stream.emit(state))

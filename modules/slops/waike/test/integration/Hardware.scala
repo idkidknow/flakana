@@ -24,6 +24,31 @@ final class Hardware(session: Session) {
     sway(s"output $primary scale 1")
     sway(s"focus output $primary")
     move(34, 450)
+    val narrow = root / "narrow-osd.toml"
+    os.write(
+      narrow,
+      config + """
+        |[bar.modules]
+        |start = ["launcher", "notifications"]
+        |center = ["clock"]
+        |end = ["status"]
+        |[osd]
+        |width = 220
+        |""".stripMargin,
+    )
+    shell("narrow-osd", narrow) {
+      eventually("narrow OSD shell")(frame().near(34, 21, accent))
+      def moon(color: Int) = {
+        val image = frame()
+        (636 until 658).exists(x => (816 until 838).exists(y => image.near(x, y, color, 24)))
+      }
+      click(34, 80, 3)
+      eventually("Do Not Disturb on from the rail")(moon(lavender))
+      snapshot("osd-do-not-disturb")
+      click(34, 80, 3)
+      eventually("Do Not Disturb off from the rail")(moon(0xa9b4c7))
+      move(34, 450)
+    }
     val conf = root / "config/pipewire/pipewire.conf.d/40-test.conf"
     os.write(
       conf,
@@ -197,11 +222,21 @@ final class Hardware(session: Session) {
     def current =
       wp("inspect", sink).linesIterator.find(_.contains("node.name =")).get.split('"')(1)
     val initial = current
+    val initialId = wp("inspect", sink).stripPrefix("id ").takeWhile(_.isDigit)
     click(183, if (initial == "waike-test") 560 else 516)
     eventually("output switch", 3)(current != initial)
     click(111, 742)
     eventually("microphone mute", 3)(volume(source).contains("[MUTED]"))
     closePanel()
+    def outputChoice = {
+      val image = frame()
+      image.near(720, 805, background) &&
+      (690 to 775).exists(x => (827 to 846).exists(y => image.near(x, y, accent, 20)))
+    }
+    assert(!outputChoice, "panel device selection also produced an OSD")
+    wp("set-default", initialId)
+    eventually("external output change shows the device name")(current == initial && outputChoice)
+    snapshot("osd-output-device")
     service("services.audio")
     pause(1600)
     wp("set-mute", sink, "0")

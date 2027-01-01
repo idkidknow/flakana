@@ -50,26 +50,50 @@ private[waike] object Controller {
       .orElse(output(outputs, state.desktop, pointer, ""))
   }
 
+  def desktop(state: Model, next: Desktop, output: Option[String], now: Long): Model = {
+    val previous = state.desktop
+    val updated = state.withResults(state.apps, next)
+    next.touchpad.filter(on => previous.touchpad.contains(!on)) match {
+      case Some(on) =>
+        val source = ToggleSource.Touchpad
+        updated.showBuiltin(output, source, source.reading(state.labels, on), now)
+      case None =>
+        next.layouts.switchedFrom(previous.layouts).fold(updated) { name =>
+          val source = ChoiceSource.KeyboardLayout
+          updated.showBuiltin(output, source, source.reading(state.labels, name), now)
+        }
+    }
+  }
+
   def readings(state: Model, info: SystemInfo, output: Option[String], now: Long): Model = {
     val services = state.settings.services
+    val old = state.info
+    val sink = old.sound.map(_.name).orElse(state.missingSink)
+    val mic = old.microphone.map(_.name).orElse(state.missingSource)
+    def switched(source: ChoiceSource, before: Option[String], after: Option[AudioDevice]) =
+      for {
+        device <- after if before.exists(_ != device.name) && source.enabled(state.preferences)
+      } yield source -> source.reading(state.labels, device.label)
+
     def diff(source: LevelSource, before: Option[AudioDevice], after: Option[AudioDevice]) =
       for {
-        a <- before if source.enabled(services)
+        a <- before if source.enabled(state.preferences)
         b <- after
         if a.name == b.name && (a.muted != b.muted || a.level != b.level)
       } yield source -> source.reading(state.labels, b.level, b.muted)
 
-    val old = state.info
     val changed = for {
       origin <- output if services.osd
       name = state.osdOutput(origin)
       if !state.popup.exists(p =>
         (p.output == origin || p.output == name) && (p.panel == Panel.Controls || p.panel == Panel.Audio)
       )
-      (source, osd) <- diff(LevelSource.Speaker, old.sound, info.sound)
+      (source, osd) <- switched(ChoiceSource.AudioOutput, sink, info.sound)
+        .orElse(switched(ChoiceSource.AudioInput, mic, info.microphone))
+        .orElse(diff(LevelSource.Speaker, old.sound, info.sound))
         .orElse(diff(LevelSource.Microphone, old.microphone, info.microphone))
         .orElse(for {
-          a <- old.machine.light if LevelSource.Light.enabled(services)
+          a <- old.machine.light if LevelSource.Light.enabled(state.preferences)
           b <- info.machine.light if a != b && state.bar(name).showLight
         } yield LevelSource.Light -> LevelSource.Light.reading(state.labels, b))
     } yield state.showOsd(name, source, osd, now)
@@ -79,7 +103,16 @@ private[waike] object Controller {
         state.popup.map { p =>
           if (p.panel == Panel.Network) p.copy(wifi = p.wifi.reconcile(info.network)) else p
         }
-    changed.getOrElse(state).copy(info = info, popup = popup)
+    // An empty graph marks a monitor restart. Its next snapshot is a new baseline.
+    val live = info.audio != waike.desktop.Audio()
+    changed
+      .getOrElse(state)
+      .copy(
+        info = info,
+        popup = popup,
+        missingSink = sink.filter(_ => live && info.sound.isEmpty),
+        missingSource = mic.filter(_ => live && info.microphone.isEmpty),
+      )
   }
 
   private def open(state: Model, output: String, panel: Panel): Update = {
@@ -136,8 +169,8 @@ private[waike] object Controller {
       state.inbox.entries.find(_.notice.id == id).fold(Update(state))(e => f(e.notice))
     def configure(editor: Editor, edit: Edit): Update = {
       edit match {
-        case Edit.PreviewOsd(source, osd) if editor.isPage(Page.Osd) =>
-          Update(state.showOsd(state.osdOutput(output), source, osd, now))
+        case Edit.PreviewOsd(source) if editor.isPage(Page.Osd) =>
+          Update(state.showBuiltin(Some(output), source, source.sample(state.labels), now))
         case Edit.Copy(target) =>
           val text = target match {
             case CopyTarget.Report => editor.report.map(_.text)
@@ -319,11 +352,18 @@ private[waike] object Controller {
         Update(readings(state, updated, Some(output), now), List(Change(control)))
       case DoNotDisturb =>
         val quiet = !state.inbox.quiet
+        val next = state.copy(
+          inbox = state.inbox.copy(quiet = quiet),
+          toasts = state.toasts.filter(t => !quiet || t.notice.isEmpty || t.priority),
+        )
+        val visible = state.popup.exists(p =>
+          (p.output == output || p.output == state.osdOutput(output)) &&
+            (p.panel == Panel.Controls || p.panel == Panel.Notifications || p.panel == Panel.Tools || p.homeCards)
+        )
+        val source = ToggleSource.DoNotDisturb
         Update(
-          state.copy(
-            inbox = state.inbox.copy(quiet = quiet),
-            toasts = state.toasts.filter(t => !quiet || t.notice.isEmpty || t.priority),
-          )
+          if (visible) next
+          else next.showBuiltin(Some(output), source, source.reading(state.labels, quiet), now)
         )
       case Clear => clear(state.inbox.entries.map(_.notice.id).toSet)
       case ClearGroup(group) =>
@@ -447,7 +487,17 @@ private[waike] object Controller {
       case BusEvent.Playing(track) => Update(state.copy(info = state.info.copy(track = track)))
       case BusEvent.Items(items) =>
         val popup = state.popup.filter(_.tray.forall(t => items.exists(_.id == t.id)))
-        Update(state.copy(items = items, popup = popup))
+        val next = state.copy(items = items, popup = popup)
+        val changed = for {
+          item <- items.iterator
+          name <- item.inputMethod
+          previous <- state.items.find(t => t.id == item.id && t.owner == item.owner)
+          if previous.inputMethod.exists(_ != name)
+        } yield name
+        Update(changed.nextOption().fold(next) { name =>
+          val source = ChoiceSource.InputMethod
+          next.showBuiltin(output, source, source.reading(state.labels, name), now)
+        })
       case BusEvent.Menu(id, parent, rows) =>
         val popup = state.popup.map { p =>
           if (p.tray.exists(_.id == id) && p.parent == parent) p.copy(entries = rows) else p

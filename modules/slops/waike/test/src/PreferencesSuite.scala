@@ -45,7 +45,9 @@ class PreferencesSuite extends FunSuite {
     assert(find("motion").contains("theme.motion"))
     assert(find("WIFI").contains("services.network"))
     assert(find("通知屏幕").contains("notifications.output"))
-    assertEquals(find("屏显 麦克风"), Vector("osd.microphone"))
+    assertEquals(find("屏显 麦克风").toSet, Set("osd.microphone", "osd.audio_input"))
+    assert(find("OSD touchpad").contains("osd.touchpad"))
+    assert(find("屏显 勿扰").contains("osd.do_not_disturb"))
     assertEquals(find("OSD brightness").head, "osd.brightness")
     assertEquals(find("屏显 胶囊").head, "osd.gauge_style")
   }
@@ -434,7 +436,14 @@ class PreferencesSuite extends FunSuite {
       Fields.osd.set(_, false),
       Fields.osdSpeaker.set(_, false),
       Fields.osdMicrophone.set(_, false),
+      Fields.osdAudioOutput.set(_, false),
+      Fields.osdAudioInput.set(_, false),
+      Fields.osdKeyboardBacklight.set(_, false),
+      Fields.osdTouchpad.set(_, false),
+      Fields.osdDoNotDisturb.set(_, false),
       Fields.osdBrightness.set(_, false),
+      Fields.osdKeyboardLayout.set(_, false),
+      Fields.osdInputMethod.set(_, false),
       Fields.osdOutput.set(_, right.name),
       Fields.osdPosition.set(_, OsdPosition.Center),
       Fields.osdMargin.set(_, 0),

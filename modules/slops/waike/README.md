@@ -89,13 +89,31 @@ Waike shows one OSD at a time. Repeated adjustments update it in place and resta
 
 Under `[osd]`, `width` sets the fixed width of gauges. Text, toggles and choices fit their contents up to that limit. The panel resizes from the center when the message changes. Turning off animations makes the change immediate.
 
-Choose a layout for volume, microphone gain and brightness in **Settings → OSD → Gauge style**. The preview buttons at the top of the page leave your devices unchanged. You can also set `gauge_style` under `[osd]`.
+In **Settings → OSD → Appearance**, cycle through examples against the current wallpaper. **Preview on screen** shows a sample on the selected display without changing any device. You can also set `gauge_style` under `[osd]`.
 
 - `"value"` (default) shows a large number on the right, with the label and bar on the left.
 - `"card"` puts the label and number above a continuous bar.
 - `"capsule"` fits the icon, bar and number on one line and omits the label.
 
 Turn off **Show value** (`percentage = false`) to hide the number and unit on all gauges, including custom ones. When muted, the bar turns gray and retains the volume or gain level.
+
+#### Built-in sources
+
+Use **Sources** to enable and preview each source individually. All the following `[osd]` switches default to on. Initial snapshots and reconnections are silent. Turning off an OSD leaves the corresponding device and controls available.
+
+| Source | Settings | When it appears |
+| --- | --- | --- |
+| Speaker and microphone | `speaker`, `microphone` | Volume, gain or mute changes |
+| Default audio devices | `audio_output`, `audio_input` | PipeWire switches the default output or input, showing the new device name |
+| Display and keyboard backlights | `brightness`, `keyboard_backlight` | Brightness changes, as a percentage of the device maximum |
+| Touchpad | `touchpad` | The niri `toggle-touchpad` action |
+| Do not disturb | `do_not_disturb` | Right-clicking the notification icon in the bar to toggle quiet mode |
+| Keyboard layout | `keyboard_layout` | niri switches XKB layouts |
+| Input method | `input_method` | The input method name in the Fcitx5 tray tooltip changes |
+
+Audio sources require `services.audio`. Device names take precedence over levels during a switch. Waike skips duplicate feedback when a panel already shows the corresponding audio or quiet-mode controls. Input method changes require `services.tray` and the Fcitx5 tray icon. Icon-only updates are silent.
+
+Keyboard backlight monitoring is independent of display brightness. Waike watches Linux `/sys/class/leds/*:kbd_backlight/brightness` and the optional `brightness_hw_changed` attribute. Hardware hotkeys require driver notifications. Disabling this source or the OSD master switch stops the keyboard backlight monitor.
 
 #### Show an OSD from a script
 

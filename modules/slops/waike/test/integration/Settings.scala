@@ -338,27 +338,38 @@ duration_ms = 2500
       eventually("OSD test rails")(ready)
       showSettings()
       find("osd.enabled")
-      click(435, 190)
+      snap("osd-display")
+      click(754, 399)
       def meter(y: Int) = {
         val image = frame(secondary)
         image.near(452, y, accent) && image.near(628, y, accent)
       }
       eventually("wide value OSD at top margin")(meter(100))
       snapshot("osd-value", secondary)
-      click(710, 652)
-      eventually("card has a full-width track below the caption") {
-        val image = frame(secondary)
-        image.near(452, 104, accent) && image.near(628, 104, accent)
-      }
+      click(710, 621)
+      eventually("card has a full-width track below the caption")(meter(104))
       snapshot("osd-card", secondary)
-      click(795, 652)
+      click(795, 621)
       eventually("capsule centers its track")(meter(88))
       snapshot("osd-capsule", secondary)
-      click(435, 190)
-      click(708, 532)
+      click(754, 399)
+      click(708, 510)
       eventually("live OSD repositioning")(meter(360))
       assert(!meter(88))
       eventually("OSD preview expiry", 4)(!meter(360))
+      find("osd.input_method")
+      snap("osd-sources")
+      click(824, 760)
+      eventually("input method preview on selected display") {
+        val image = frame(secondary)
+        val x = image.getWidth / 2
+        val y = image.getHeight / 2
+        image.near(x, y - 23, background) &&
+        (x - 32 to x + 24).exists(i =>
+          (y + 2 to y + 18).exists(j => image.near(i, j, lavender, 24))
+        )
+      }
+      snapshot("osd-input-method", secondary)
       assert(visible())
       key("Escape")
     }
