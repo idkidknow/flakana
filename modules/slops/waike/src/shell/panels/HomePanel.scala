@@ -215,7 +215,7 @@ private final class HomePanel(ctx: PanelView) {
     val music = info.track.map(t => new MediaPanel(ctx).homeTrack(t, mediaHeight, narrow))
     val pinned = homeSpace >= clockHeight + glanceHeight + footerHeight + 2 * gap
     val cards = Vector(clock, glance) ++ music ++ Option.when(!pinned)(footer)
-    val content = column(gap)(cards*).scroll("hub-cards").fadeEdges(p.base).grow()
+    val content = column(gap)(cards*).scroll("hub-cards").fadeEdges.grow()
     column(gap)((Vector(content) ++ Option.when(pinned)(footer))*)
   }
 }

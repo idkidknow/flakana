@@ -106,7 +106,7 @@ network = false
     }
     assert(fingerprints.distinct.size == pages.size, "indistinguishable settings pages")
     val joints = root / "joints.toml"
-    for (side <- List("left", "right"); margin <- List(0, 6, 40)) {
+    def configure(side: String, margin: Int): Unit =
       os.write.over(
         joints,
         s"""[bar]
@@ -120,6 +120,8 @@ opacity = 60
 source = "#F4EEE9"
 """,
       )
+    for (side <- List("left", "right"); margin <- List(0, 6, 40)) {
+      configure(side, margin)
       for (scale <- List(1.0, 1.25, 1.5)) {
         def check(panel: String): Unit = {
           val image =
@@ -158,6 +160,39 @@ source = "#F4EEE9"
       }
     }
     println("PASS  continuous rail joints at both edges and fractional scales")
+    configure("left", 6)
+    for (scale <- List(1.0, 1.25, 1.5)) {
+      def px(n: Int) = (n * scale).toInt
+      def panel(name: String, size: String) =
+        render(joints, "--panel", name, "--size", size, "--scale", scale.toString)
+      // A gap between groups crosses the bottom fade. The mask must leave the panel intact.
+      val settings = panel("settings", "840x748")
+      val bg = settings.rgb(px(500), px(728))
+      for (y <- 704 to 721)
+        assert(settings.near(px(500), px(y), bg, 1), s"tinted gap at $scale, y=$y")
+
+      // The inbox spans y = 140 to height - 82. Exercise both 12% depth and the 20 px cap.
+      for ((height, depth) <- List(382 -> 19.2, 420 -> 20.0)) {
+        val inbox = panel("notifications", s"480x$height")
+        val edge = height - 82
+        val scaleY = inbox.getHeight.toDouble / height
+        // Sample both shoulders of the S-curve inside the second Night card (#252D3B).
+        for (y <- List(edge - 15, edge - 5)) {
+          val t = (edge - (px(y) + 0.5) / scaleY) / depth
+          val opacity = t * t * (3 - 2 * t)
+          val expected = 0x25 * opacity + (bg >> 16) * (1 - opacity)
+          val red = inbox.rgb(px(280), px(y)) >> 16
+          assert(math.abs(red - expected) <= 2, s"unexpected fade at $scale, y=$y")
+        }
+        assert(inbox.near(px(280), px(edge) - 1, bg, 6), s"opaque edge at $scale, height=$height")
+      }
+    }
+    // The last visible row is centered on the clip boundary (299 * 1.5 = 448.5).
+    configure("left", 7)
+    val halfPixel =
+      render(joints, "--panel", "notifications", "--size", "480x382", "--scale", "1.5")
+    assert(halfPixel.near(420, 448, halfPixel.rgb(420, 449), 1), "residual line at fractional edge")
+    println("PASS  scroll fades preserve translucent backgrounds and soften clipped cards")
     val tiny = render(
       fjord,
       "--size",

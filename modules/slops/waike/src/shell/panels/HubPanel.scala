@@ -91,7 +91,7 @@ private final class HubPanel(ctx: PanelView) {
       Some(group(words("Quick launch", "快速打开"), quick.toVector)),
       Option.when(custom.nonEmpty)(group(words("Shortcuts", "快捷方式"), custom)),
     ).flatten
-    column(18)(entries*).scroll("hub-tools").fadeEdges(p.base).grow()
+    column(18)(entries*).scroll("hub-tools").fadeEdges.grow()
   }
 
   def view: View[Message] = {

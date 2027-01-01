@@ -217,7 +217,7 @@ private[preferences] final class PlaylistPage(form: Form) {
         else
           lazyColumn(entries, 51, 4)(entry => "track-" + entry._2)(track)
             .keyed("playlist-" + output)
-            .fadeEdges(p.base)
+            .fadeEdges
             .grow()
       column(9)(tabs, heading.pad(Insets(0, 0, 9, 0)), rows.pad(Insets(0, 0, 9, 0))).grow()
     }
@@ -368,7 +368,7 @@ private[preferences] final class PlaylistPage(form: Form) {
         lazyColumn(rows.indices, h, 8)(i => "files-row-" + i) { i =>
           val line = rows(i)
           row(8)((line.map(_.fold(dir, tile)) ++ Vector.fill(columns - line.size)(space))*)
-        }.keyed("files-" + path.get).fadeEdges(p.base).pad(Insets(0, 0, 9, 0)).grow()
+        }.keyed("files-" + path.get).fadeEdges.pad(Insets(0, 0, 9, 0)).grow()
       }
     column(10)(header, listing, footer).grow()
   }

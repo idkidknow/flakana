@@ -164,7 +164,7 @@ private final class NotificationPanel(ctx: PanelView) {
 
     val list =
       if (inbox.entries.nonEmpty)
-        column(10)(inbox.groups.map(group)*).scroll("inbox").fadeEdges(palette.base).grow()
+        column(10)(inbox.groups.map(group)*).scroll("inbox").fadeEdges.grow()
       else if (state.notificationServer)
         empty(Icons.bell, words("No notifications", "暂无通知"))
       else if (!state.settings.services.notifications)

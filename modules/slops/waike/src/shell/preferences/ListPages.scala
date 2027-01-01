@@ -279,7 +279,7 @@ private[preferences] final class ListPages(form: Form) {
           favorite(app, installed.contains(app.id), selected.contains(app))
         )
           .keyed("apps-" + editor.appFilter)
-          .fadeEdges(p.base)
+          .fadeEdges
           .pad(Insets(0, 0, 9, 0))
           .grow()
     column(8)(

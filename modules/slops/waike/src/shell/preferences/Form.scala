@@ -152,7 +152,7 @@ private[preferences] final class Form(
   def scroll(content: View[Edit]): View[Edit] =
     content
       .scroll("scroll-" + editor.page.id + "-" + editor.pane.productPrefix)
-      .fadeEdges(p.base)
+      .fadeEdges
       .pad(Insets(0, 0, 9, 0))
       .grow()
 

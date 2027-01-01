@@ -112,7 +112,7 @@ private final class AppearancePanel(ctx: PanelView) {
         .readOnly(fixedScheme)
         .scroll("palette-grid")
         .maxHeight(gridHeight)
-        .fadeEdges(palette.base),
+        .fadeEdges,
     )
     val actions = keyButton(
       "settings",

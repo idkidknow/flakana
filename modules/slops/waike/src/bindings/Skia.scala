@@ -135,6 +135,8 @@ private[waike] object Skia {
   def sk_paint_delete(paint: Handle): Unit = extern
   def sk_paint_set_antialias(paint: Handle, aa: Boolean): Unit = extern
   def sk_paint_set_color(paint: Handle, color: Int): Unit = extern
+  def sk_paint_get_blendmode(paint: Handle): Int = extern
+  def sk_paint_set_blendmode(paint: Handle, mode: Int): Unit = extern
   def sk_paint_set_style(paint: Handle, style: Int): Unit = extern
   def sk_paint_set_stroke_width(paint: Handle, width: Float): Unit = extern
   def sk_paint_set_stroke_cap(paint: Handle, cap: Int): Unit = extern

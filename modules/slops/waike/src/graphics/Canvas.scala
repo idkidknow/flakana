@@ -248,6 +248,40 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
       finally sk_canvas_restore(native)
     }
 
+  /** Fade the composited rows once. DstOut must only erase pixels in the temporary layer, leaving
+   *  the panel and whatever shows through its translucent background intact.
+   */
+  def fadeEdges(area: Rect, top: Float, bottom: Float)(content: => Unit): Unit = {
+    // A signed depth makes t increase inwards from either edge.
+    val mask = """
+      uniform float2 edge;
+      half4 main(float2 p) {
+        float t = (p.y - edge.x) / edge.y;
+        return half4(1.0 - smoothstep(0.0, 1.0, t));
+      }
+    """
+    def edge(y: Float, depth: Float): Unit =
+      effect(mask, y, depth) {
+        // The hard viewport clip rounds to device pixels. Extend the clamped gradient past
+        // it so an antialiased mask boundary cannot leave a half-covered row behind.
+        rect(Rect(area.x, y + depth.min(0), area.w, depth.abs).inset(-1), Color.White)
+      }
+
+    if ((top <= 0 && bottom <= 0) || area.w <= 0 || area.h <= 0) content
+    else {
+      bounds(area)(r => { sk_canvas_save_layer(native, r, null); () })
+      try {
+        content
+        val previous = sk_paint_get_blendmode(brush)
+        sk_paint_set_blendmode(brush, 8) // kDstOut
+        try {
+          if (top > 0) edge(area.y, top)
+          if (bottom > 0) edge(area.bottom, -bottom)
+        } finally sk_paint_set_blendmode(brush, previous)
+      } finally sk_canvas_restore(native)
+    }
+  }
+
   def rect(r: Rect, color: Color, radius: Float = 0, stroke: Float = 0): Unit =
     if (r.w > 0 && r.h > 0 && color.alpha > 0)
       bounds(r)(sk_canvas_draw_round_rect(native, _, radius, radius, paint(color, stroke)))

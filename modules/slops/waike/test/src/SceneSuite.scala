@@ -482,7 +482,7 @@ class SceneSuite extends FunSuite {
 
   test("keyboard focus clears viewport fades without adding space at the start or end") {
     val scene = new Scene[String](Fixed)
-    scene.update(list("a", "b", "c", "d", "e", "f").scroll("items").fadeEdges(Color.Black), size)
+    scene.update(list("a", "b", "c", "d", "e", "f").scroll("items").fadeEdges, size)
     scene.requestFocus("c")
     assertEquals(scene.bounds("c").map(_.bottom), Some(88f))
     scene.requestFocus("b")

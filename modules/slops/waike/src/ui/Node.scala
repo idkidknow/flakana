@@ -227,7 +227,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
   private def hasThumb = scrollable && bounds.h > 26
   private def contentWidth(area: Rect) =
     if (hasThumb) area.w.min(bounds.right - View.scrollbarWidth - area.x).max(0) else area.w
-  private def fadeDepth = if (view.geometry.fade.nonEmpty) (bounds.h * .12f).min(20) else 0f
+  private def fadeDepth = if (view.geometry.fadeEdges) (bounds.h * .12f).min(20) else 0f
   private def trackHeight = (bounds.h - 12).max(1)
   private def thumbHeight =
     (trackHeight * bounds.h / (extent + bounds.h).max(1)).max(14).min(trackHeight)
@@ -297,7 +297,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
       clip: Option[Rect] = None,
   ): Unit = {
     val bounds = shown
-    def content(): Unit = {
+    def drawSelf(): Unit = {
       val current = focus.contains(this)
       view.draw(
         c,
@@ -315,6 +315,8 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
           depression,
         ),
       )
+    }
+    def drawItems(): Unit = {
       for {
         cursor <- view.geometry.cursor if cursor.index >= 0
         top <- selectionY
@@ -329,19 +331,14 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
         if (viewport.forall(_.intersects(n.shown)))
           n.paint(c, preedit, down, focus, keyboard, scrollColor, viewport)
       }
-      if (extent > 0 && fadeDepth > 0) view.geometry.fade.foreach { color =>
+    }
+    def content(): Unit = {
+      drawSelf()
+      if (extent > 0 && view.geometry.fadeEdges) {
         val area = view.geometry.padding.inside(bounds)
-        def edge(amount: Float, top: Boolean): Unit = if (amount > 0) {
-          val size = amount.min(fadeDepth)
-          val y = if (top) area.y else area.bottom
-          val sign = if (top) 1 else -1
-          c.gradient(Point(area.x, y), Point(area.x, y + size * sign), color, color.opacity(0)) {
-            c.rect(Rect(area.x, if (top) y else y - size, contentWidth(area), size), Color.White)
-          }
-        }
-        edge(scroll, top = true)
-        edge(extent - scroll, top = false)
-      }
+        val depth = fadeDepth
+        c.fadeEdges(area, scroll.min(depth), (extent - scroll).min(depth))(drawItems())
+      } else drawItems()
       if (hasThumb) {
         val w = 2 + hover * 2
         c.rect(Rect(bounds.right - 2 - w / 2, thumbTop, w, thumbHeight), scrollColor, w / 2)

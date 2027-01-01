@@ -53,7 +53,7 @@ private[ui] final case class Geometry(
     padding: Insets = Insets(0, 0, 0, 0),
     position: Option[Point] = None,
     clip: Boolean = false,
-    fade: Option[Color] = None,
+    fadeEdges: Boolean = false,
     page: Option[Page] = None,
     cursor: Option[Cursor] = None,
     lift: Option[() => Float] = None,
@@ -178,8 +178,7 @@ final case class View[+A] private[ui] (
   def grow(weight: Float = 1): View[A] = copy(geometry = geometry.copy(grow = weight))
   def clip: View[A] = copy(geometry = geometry.copy(clip = true))
 
-  def fadeEdges(background: Color): View[A] =
-    copy(geometry = geometry.copy(fade = Some(background)))
+  def fadeEdges: View[A] = copy(geometry = geometry.copy(fadeEdges = true))
   def pad(n: Float): View[A] = pad(n, n)
   def pad(x: Float, y: Float): View[A] = pad(Insets(x, y, x, y))
   def pad(insets: Insets): View[A] = copy(geometry = geometry.copy(padding = insets))

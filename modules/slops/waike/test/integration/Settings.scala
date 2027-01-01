@@ -620,11 +620,16 @@ duration_ms = 2500
     showSettings()
     click(140, 600)
     click(410, 290)
+    // A fresh Ctrl+C can replace the selection while wl-paste is still requesting it.
+    // Read the previous attempt before asking for another copy.
     eventually("diagnostic report includes folded rows and notification ownership") {
-      ctrl("c")
       val report = clipboard()
-      report.contains("[OK] Notification server") && report.contains("[N/A] Terminal") &&
-      report.contains("[OFF] NetworkManager") && !report.contains(root.toString)
+      if (!report.contains("[OK] Notification server")) {
+        ctrl("c")
+        false
+      } else
+        report.contains("[N/A] Terminal") && report.contains("[OFF] NetworkManager") &&
+          !report.contains(root.toString)
     }
     snap("diagnostics")
     key("Escape")
