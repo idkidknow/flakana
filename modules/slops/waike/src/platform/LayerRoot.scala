@@ -22,7 +22,14 @@ private final case class Placement(
     bounds: Rect,
     input: Vector[Rect] = Vector.empty,
     occupied: Option[Rect] = None,
-)
+    private val expanded: Option[Rect] = None,
+) {
+  // Shadows need extra pixels, but must not move the local input origin or affect avoidance.
+  def withShadow(area: Size, bleed: Float): Placement =
+    copy(expanded = Some(bounds.inset(-bleed).intersection(area.bounds)))
+  def buffer: Rect = expanded.getOrElse(bounds)
+  def offset: Point = bounds.origin - buffer.origin
+}
 private final case class Part(at: Placement, dirty: Boolean, paint: Canvas => Unit)
 
 private object Part {
@@ -174,7 +181,7 @@ private final class LayerRoot private (val layer: Layer, tree: Option[LayerRoot.
               ordered.foreach { part =>
                 val r = part.at.bounds
                 c.saved {
-                  c.clip(r)
+                  c.clip(part.at.buffer)
                   c.translate(r.x, r.y)
                   part.paint(c)
                 }
@@ -199,17 +206,24 @@ private object LayerRoot {
 
     def draw(part: Part, scale: Float): IO[(Placement, Boolean)] = {
       val target = part.at
-      val r = target.bounds
-      canvas.draw(r.size, scale, part.dirty)(part.paint).flatMap { swapped =>
-        // Never move a hit box ahead of a throttled buffer.
-        val next = if (swapped || !canvas.busy) target else applied.getOrElse(target)
-        val moved = applied.forall(_.bounds.origin != next.bounds.origin)
-        val p = next.bounds.origin
-        sub.setPosition(p.x.round, p.y.round).whenA(moved) *> IO {
-          applied = Some(next)
-          (next, swapped || moved)
+      // Moving against an output edge can change the inset even at the same buffer size.
+      val offset = target.offset
+      val dirty = part.dirty || applied.exists(_.offset != offset)
+      canvas
+        .draw(target.buffer.size, scale, dirty) { c =>
+          c.translate(offset.x, offset.y)
+          part.paint(c)
         }
-      }
+        .flatMap { swapped =>
+          // Never move a hit box ahead of a throttled buffer.
+          val next = if (swapped || !canvas.busy) target else applied.getOrElse(target)
+          val p = next.buffer.origin
+          val moved = applied.forall(_.buffer.origin != p)
+          sub.setPosition(p.x.round, p.y.round).whenA(moved) *> IO {
+            applied = Some(next)
+            (next, swapped || moved)
+          }
+        }
     }
   }
 

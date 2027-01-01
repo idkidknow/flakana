@@ -218,11 +218,11 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
   def clip(r: Rect): Unit = bounds(r)(sk_canvas_clip_rect_with_operation(native, _, 1, false))
   def clipOut(r: Rect): Unit = bounds(r)(sk_canvas_clip_rect_with_operation(native, _, 0, false))
 
-  def roundClip(r: Rect, radius: Float): Unit = {
+  def roundClip(r: Rect, radius: Float, outside: Boolean = false): Unit = {
     val shape = checked("SkRRect", sk_rrect_new())
     try {
       bounds(r)(sk_rrect_set_rect_xy(shape, _, radius, radius))
-      sk_canvas_clip_rrect_with_operation(native, shape, 1, true)
+      sk_canvas_clip_rrect_with_operation(native, shape, if (outside) 0 else 1, true)
     } finally sk_rrect_delete(shape)
   }
 

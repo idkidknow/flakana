@@ -49,11 +49,11 @@ private[shell] final class Appearance[K](motion: => Boolean) {
     reveal.advance(now)
   }
 
-  def paint(c: Canvas, size: Size, now: Long, travel: Float)(draw: => Unit): Unit = {
+  def paint(c: Canvas, bounds: Rect, now: Long, travel: Float)(draw: => Unit): Unit = {
     val amount = opacity(now)
     c.saved {
       c.translate(0, travel * (1 - amount))
-      c.opacity(size.bounds, amount)(draw)
+      c.opacity(bounds, amount)(draw)
     }
   }
 }
@@ -272,18 +272,11 @@ private[shell] object Banner {
     }.height(3)
     val countdown = Option.when(options.toastCountdown && notice.nonEmpty && !data.sticky)(track)
     val bodyView = column(8)((Vector(content.grow()) ++ countdown)*).pad(Insets(15, 9, 15, 11))
-    val card =
-      widgets.button("toast", message, p.base.opacity(theme.opacity), theme.radius.toFloat)(
-        bodyView
-      )
+    val radius = theme.radius.toFloat
+    val card = widgets
+      .button("toast", message, curve = radius)(bodyView)
+      .behind((c, r, _) => Chrome.toast.paint(c, r, radius, theme))
     val interactive = notice.fold(card)(n => card.onSecondary(Message.NoticeMenu(n.id)))
-    stack(interactive)
-      .pad(10)
-      .behind { (c, r, _) =>
-        c.shadow(6) {
-          c.rect(r.inset(10).offset(0, 3), Color.Black.opacity(.28f), theme.radius.toFloat)
-        }
-      }
-      .keyed(data.key)
+    stack(interactive).pad(10).keyed(data.key)
   }
 }

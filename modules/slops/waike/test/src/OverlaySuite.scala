@@ -74,8 +74,8 @@ class OverlaySuite extends FunSuite {
     val routing = OverlayInput(
       false,
       Vector(
-        Placement(Plane.Toast, stack, cards),
-        Placement(Plane.Indicator, area.bounds),
+        Placement(Plane.Toast, stack, cards).withShadow(area, Chrome.toast.bleed),
+        Placement(Plane.Indicator, area.bounds).withShadow(area, Chrome.osd.bleed),
       ),
     )
     assertEquals(routing.origin(Plane.Toast), stack.origin)
@@ -88,5 +88,21 @@ class OverlaySuite extends FunSuite {
     assertEquals(routing.hit(Point(200, 110)), None)
     assertEquals(routing.hit(Point(200, 130)), Some(Plane.Toast))
     assertEquals(routing.hit(Point(720, 450)), None)
+  }
+
+  test("shadow buffers stop at the output edge and preserve the content origin") {
+    def at(x: Float) = Placement(Plane.Toast, Rect(x, 6, 376, 100))
+      .withShadow(area, Chrome.toast.bleed)
+    val left = at(6)
+    val right = at(area.w - 382)
+    assertEquals(left.buffer.origin, Point(0, 0))
+    assertEquals(right.buffer.right, area.w)
+    assertEquals(left.buffer.size, right.buffer.size)
+    assertEquals(left.offset, Point(6, 6))
+    assertEquals(right.offset, Point(Chrome.toast.bleed, 6))
+    for (p <- List(left, right)) {
+      assertEquals(p.buffer.bottom, p.bounds.bottom + Chrome.toast.bleed)
+      assertEquals(p.buffer.offset(p.offset.x, p.offset.y).origin, p.bounds.origin)
+    }
   }
 }

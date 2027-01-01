@@ -397,6 +397,43 @@ output = "$primary"
       "PASS  one root, stable OSD and toast surfaces across panel changes, click-through and focus release"
     )
     toastAvoidance()
+    overlayShadows()
+  }
+
+  private def overlayShadows(): Unit = {
+    val profile = root / "shadows.toml"
+    os.write(
+      profile,
+      config.replace("\"landscape\"", "\"#F4EEE9\"") + s"""
+[theme]
+opacity = 60
+motion = false
+[osd]
+position = "center"
+duration_ms = 5000
+[notifications]
+output = "$primary"
+""",
+    )
+    move(850, 700)
+    shell("shadows", profile) {
+      // Night at 60% over the light wallpaper. All three surfaces share the same material.
+      val base = 0x707176
+      eventually("translucent rail")(frame().near(34, 180, base, 2))
+      run("notify-send", "-t", "0", "Shadow")
+      run(bin, "--osd", "gauge", "--label", "Volume", "--value", "72", "--output", primary)
+      eventually("shadows stay outside translucent notifications and OSDs") {
+        val im = frame()
+        im.near(1290, 55, base, 2) && im.near(720, 450, base, 2)
+      }
+      // The notification ends at y=99. Its shadow must survive the old 10 px buffer margin.
+      val im = frame()
+      def red(y: Int) = im.rgb(1290, y) >> 16
+      assert(red(104) < red(109) && red(109) < red(125) - 2)
+      assert(im.near(1290, 125, 0xf4eee9, 1))
+      snapshot("overlay-shadows")
+    }
+    println("PASS  translucent notifications and OSDs with exterior shadows")
   }
 
   private def toastAvoidance(): Unit = {

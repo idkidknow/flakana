@@ -83,17 +83,14 @@ private[waike] final class OsdOverlay(metrics: Metrics) {
     val alpha = blend.advance(now)
     if (!blend.moving) outgoing = None
     content.advance(now)
-    val p = entry.theme.colors
     def draw(scene: Scene[Nothing], size: Size, opacity: Float): Unit = c.saved {
       val scale = (panel.w / size.w.max(1)).min(panel.h / size.h).min(1)
       c.translate(panel.cx - size.w * scale / 2, panel.cy - size.h * scale / 2)
       if (scale < 1) c.scale(scale, scale)
       c.opacity(size.bounds, opacity)(scene.paint(c))
     }
-    appearance.paint(c, entry.area, now, travel) {
-      c.shadow(5)(c.rect(panel.offset(0, 2), Color.Black.opacity(.25f), corner))
-      c.rect(panel, p.base.opacity(entry.theme.opacity), corner)
-      c.rect(panel.inset(.5f), p.line, (corner - .5f).max(0), 1)
+    appearance.paint(c, panel.inset(-Chrome.osd.bleed), now, travel) {
+      Chrome.osd.paint(c, panel, corner, entry.theme)
       outgoing.foreach((scene, size) => draw(scene, size, 1 - alpha))
       draw(content, frame.target.size, alpha)
     }

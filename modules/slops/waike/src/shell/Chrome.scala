@@ -12,6 +12,23 @@ private[waike] object Chrome {
   val hintHeight = 58
   val osdHeight = 82
 
+  final class FloatingCard(sigma: Float, drop: Float, alpha: Float) {
+    // Allow three standard deviations and an antialiased pixel beyond the shifted shadow.
+    val bleed: Float = (3 * sigma + drop).ceil + 1
+
+    def paint(c: Canvas, r: Rect, radius: Float, theme: Theme): Unit = {
+      c.saved {
+        c.roundClip(r, radius, outside = true)
+        c.shadow(sigma)(c.rect(r.offset(0, drop), Color.Black.opacity(alpha), radius))
+      }
+      c.rect(r, theme.colors.base.opacity(theme.opacity), radius)
+      c.rect(r.inset(.5f), theme.colors.line, (radius - .5f).max(0), 1)
+    }
+  }
+
+  val toast = new FloatingCard(sigma = 7, drop = 3, alpha = .28f)
+  val osd = new FloatingCard(sigma = 5, drop = 2, alpha = .25f)
+
   def rail(size: Size, bar: Bar): Rect = {
     val x = if (bar.side == Side.Left) bar.margin.toFloat else size.w - bar.margin - bar.width
     Rect(x, bar.margin.toFloat, bar.width.toFloat, (size.h - 2 * bar.margin).max(1))

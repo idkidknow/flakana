@@ -24,7 +24,7 @@ private[shell] final class ToastStack(scene: Scene[Message], metrics: Metrics, m
     }
     def mounted: View[Message] = view
       .lift(shown.y - layout.y)
-      .layer((c, r, draw) => c.opacity(r, opacity)(draw()))
+      .layer((c, r, draw) => c.opacity(r.inset(-Chrome.toast.bleed), opacity)(draw()))
   }
 
   private var bottom = false

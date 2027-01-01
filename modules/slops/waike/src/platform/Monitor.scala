@@ -352,12 +352,13 @@ private final class Monitor(
         held,
       )
       val regions = screen.toastRegions.map(_.offset(r.x, r.y))
-      parts += Part(Placement(Plane.Toast, r, regions), toastDirty, screen.paintToast(_, now))
+      val at = Placement(Plane.Toast, r, regions).withShadow(area, Chrome.toast.bleed)
+      parts += Part(at, toastDirty, screen.paintToast(_, now))
     }
     indicator.foreach { (data, r) =>
       osdOverlay.update(data, r.size, model, now)
       parts += Part(
-        Placement(Plane.Indicator, r),
+        Placement(Plane.Indicator, r).withShadow(area, Chrome.osd.bleed),
         osdOverlay.needsFrame(now),
         osdOverlay.paint(_, now),
       )
