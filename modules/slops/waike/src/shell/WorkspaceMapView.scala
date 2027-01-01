@@ -15,6 +15,16 @@ private[shell] object WorkspaceMapView {
   def toggle(words: Labels, full: Boolean): String =
     if (full) words("Collapse", "收起") else words("All workspaces", "全部工作区")
 
+  // Adjacent windows keep their positions but share one expansion target, including the gaps.
+  // Fade that target with the row as it gives way to individual windows.
+  private final class RowStyle(val row: Row, motion: WorkspaceMotion) {
+    val highlight = row.dim * motion.strength(Hit.Expand(row.space.id))
+    val fillAlpha = (1 - .53f * row.dim) * (1 - .75f * highlight)
+    val edgeAlpha = (1 - .58f * row.dim) * (1 - highlight)
+    val iconAlpha = 1 - .11f * (row.dim - highlight)
+    val labelAlpha = 1 - .08f * (row.dim - highlight)
+  }
+
   /** Only the bar draws the marker and numbered strip. Never copy window pixels or titles here. */
   def paintRail(c: Canvas, f: Frame, p: Palette, motion: WorkspaceMotion): Unit = {
     val r = f.panel
@@ -126,42 +136,51 @@ private[shell] object WorkspaceMapView {
           c.rect(rect, p.surface.fade(alpha), 11)
           c.rect(rect.inset(.5f), p.line.fade(alpha), 11, 1)
         }
-        def card(row: Row, w: Window, tile: Rect): Unit =
+        def card(style: RowStyle, w: Window, tile: Rect): Unit =
           c.opacity(tile, geometry.tileOpacity(w.id)) {
-            window(c, state, w, tile, row, motion, images.get(w.id))
+            window(c, state, w, tile, style, motion, images.get(w.id))
           }
         f.rows.foreach { row =>
           val rect = row.rect
           val id = row.space.id
-          val hover = motion.strength(Hit.Expand(id))
-          val alpha = geometry.rowOpacity(id) * (1 - row.dim * (.51f - .18f * hover))
-          c.opacity(rect, alpha, row.dim * .85f) {
+          val style = new RowStyle(row, motion)
+          val highlight = style.highlight
+          val radius = 12 - row.dim
+          c.opacity(rect, geometry.rowOpacity(id)) {
+            c.rect(rect, p.accent.opacity(.13f * highlight), radius)
             val empty = geometry.empty(id)
             if (empty > 0) {
               val active = motion.strength(Hit.Space(id))
-              c.rect(rect, p.accent.opacity(.09f * active * empty), 12)
-              c.rect(rect.inset(.5f), p.line.mix(p.accent, active).fade(empty), 12, 1)
+              val rest = empty * (1 - highlight)
+              val line = p.line.mix(p.accent, active).fade(rest * (1 - .1f * row.dim))
+              c.rect(rect, p.surface.fade(.14f * row.dim * rest), radius)
+              c.rect(rect, p.accent.opacity(.09f * active * rest), radius)
+              c.rect(rect.inset(.5f), line, radius - .5f * row.dim, 1)
               c.text(
                 words("Empty workspace", "空工作区"),
                 rect,
                 small,
-                p.muted.fade(empty),
+                p.muted.mix(p.accent, highlight).fade(empty * style.labelAlpha),
                 Align.Center,
               )
             }
             row.tiles.foreach { (w, tile) =>
-              if (!f.transfers(w.id)) card(row, w, tile)
+              if (!f.transfers(w.id)) card(style, w, tile)
             }
             row.arrows.foreach { (hit, area) =>
               c.icon(
                 if (area.cx < rect.cx) Icons.left else Icons.right,
                 area.center(16, 16),
-                p.muted.mix(p.accent, motion.strength(hit)),
+                p.muted.mix(p.accent, motion.strength(hit)).fade(style.iconAlpha),
               )
             }
+            if (highlight > 0)
+              c.rect(rect.inset(.6f), p.accent.opacity(.55f * highlight), radius - .6f, 1.2f)
           }
         }
-        if (f.transfers.nonEmpty) f.crossing.foreach(card)
+        f.crossing.foreach { (row, w, tile) =>
+          card(new RowStyle(row, motion), w, tile)
+        }
       }
       // The last row's line lives in the panel padding, just beyond the body clip.
       f.rows.foreach { row =>
@@ -220,11 +239,12 @@ private[shell] object WorkspaceMapView {
       state: Model,
       w: Window,
       rect: Rect,
-      row: Row,
+      style: RowStyle,
       motion: WorkspaceMotion,
       image: Option[WindowImage],
   ): Unit = {
     val p = state.theme.colors
+    val row = style.row
     val app = state.appFor(w.app)
     val file = app.flatMap(_.icon)
     val tint = file.flatMap(c.iconTint)
@@ -239,12 +259,12 @@ private[shell] object WorkspaceMapView {
     val idle = if (w.urgent) p.warm else p.line.mix(p.secondary, hover.max(destination))
     val edge = idle.mix(p.accent, focus)
     val stroke = 1f + focus.max(destination)
-    c.rect(rect, fill.mix(p.text, .065f * hover), radius)
+    c.rect(rect, fill.mix(p.text, .065f * hover).fade(style.fillAlpha), radius)
     val name = app.fold(w.app)(_.name)
     val caption = if (w.title.nonEmpty) w.title else name
     def icon(area: Rect, ink: Color): Unit =
-      if (!file.exists(c.image(_, area)))
-        Icons.symbol(c, name, w.app, area, ink, app.fold("")(_.command))
+      if (!file.exists(c.image(_, area, alpha = style.iconAlpha)))
+        Icons.symbol(c, name, w.app, area, ink.fade(style.iconAlpha), app.fold("")(_.command))
 
     val preview = for {
       img <- image
@@ -277,15 +297,16 @@ private[shell] object WorkspaceMapView {
         if (plan.caption != Caption.Hidden) previewLabel(c, p, plan, caption, name, icon)
       }
     }
-    c.rect(rect.inset(stroke / 2), edge, radius, stroke)
+    c.rect(rect.inset(stroke / 2), edge.fade(style.edgeAlpha), radius, stroke)
     if ((focus > 0 || w.urgent) && rect.h > 20)
       c.circle(
         rect.right - 11,
         rect.y + 11,
         2.7f,
-        edge.fade(if (w.urgent) 1 else focus * (1 - alpha)),
+        edge.fade(style.iconAlpha * (if (w.urgent) 1 else focus * (1 - alpha))),
       )
-    if (w.floating && rect.h > 30) c.icon(Icons.copy, Rect(rect.x + 7, rect.y + 7, 12, 12), p.muted)
+    if (w.floating && rect.h > 30)
+      c.icon(Icons.copy, Rect(rect.x + 7, rect.y + 7, 12, 12), p.muted.fade(style.iconAlpha))
   }
 
   private def previewLabel(

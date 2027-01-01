@@ -567,8 +567,21 @@ Exec=${run("which", "touch")} $marker
       osdRouting()
       val outside = frame().rgb(100, 410)
       move(34, 450)
-      eventually("workspace preview")(frame().near(100, 410, 0x3e373e, 6))
+      eventually("workspace preview keeps the neighboring Files icon legible") {
+        val image = frame()
+        image.near(100, 410, 0x3e373e, 6) && image.near(204, 328, 0x1687ce, 20)
+      }
       snapshot("workspace-preview")
+      // Enter the gap directly, before crossing the main row arms dwell-to-expand.
+      val rowFill = 0x2c3a43
+      val rowEdge = 0x699697
+      move(340, 328)
+      eventually("the gap between adjacent windows highlights the entire row") {
+        val image = frame()
+        image.near(340, 328, rowFill, 6) && image.near(125, 306, rowEdge) &&
+        image.near(555, 306, rowEdge) && !image.near(340, 572, rowFill, 6)
+      }
+      snapshot("workspace-neighbor")
       move(200, 440)
       move(200, 328)
       eventually("dwell expands neighboring workspaces")(frame().near(100, 230, 0x3e373e, 6))
@@ -635,6 +648,12 @@ Exec=${run("which", "touch")} $marker
       move(1440 + 1128, 103)
       eventually("right-hand preview")(frame(secondary).near(670, 155, 0x253549, 12))
       snapshot("workspace-right", secondary)
+      move(1440 + 675, 70)
+      eventually("an empty neighbor highlights across the right-hand preview") {
+        val image = frame(secondary)
+        image.near(675, 70, rowFill, 6) && image.near(960, 70, rowFill, 6)
+      }
+      snapshot("workspace-neighbor-empty", secondary)
       click(1440 + 840, 175)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
       click(1440 + 1128, 103)

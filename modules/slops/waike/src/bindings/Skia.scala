@@ -142,10 +142,6 @@ private[waike] object Skia {
   def sk_paint_set_stroke_cap(paint: Handle, cap: Int): Unit = extern
   def sk_paint_set_stroke_join(paint: Handle, join: Int): Unit = extern
   def sk_paint_set_shader(paint: Handle, shader: Handle): Unit = extern
-  def sk_paint_set_imagefilter(paint: Handle, filter: Handle): Unit = extern
-  def sk_imagefilter_new_blur(x: Float, y: Float, tile: Int, input: Handle, crop: Handle): Handle =
-    extern
-  def sk_imagefilter_unref(filter: Handle): Unit = extern
   def sk_paint_set_maskfilter(paint: Handle, filter: Handle): Unit = extern
   def sk_maskfilter_new_blur(style: Int, sigma: Float): Handle = extern
   def sk_maskfilter_unref(filter: Handle): Unit = extern

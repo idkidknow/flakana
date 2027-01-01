@@ -73,7 +73,7 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Open settings | Middle-click the star, right-click empty bar space or press **Ctrl+,** in a panel. The command above also works with every bar hidden. |
 | Launch or switch | Type in Home to search. **Ctrl+Tab** cycles tabs. Prefix a query with `>` for custom shortcuts. Window search spans all monitors. |
 | Preview a workspace | Hover over it in the bar. Click a window or workspace to switch focus. The map stays open until you move away. |
-| Expand the map | Middle-click a workspace, click All workspaces or linger over a faded row. Click an empty workspace to switch to it. |
+| Expand the map | Middle-click a workspace, click All workspaces or click a neighboring row in the preview. Once expanded, click an empty workspace to switch to it. |
 | Focus timer | Right-click the clock or click the Focus card in Home to start or pause. Right-click the card to open the calendar, where you can reset the timer. |
 | Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
 | Control playback | Right-click the media icon to play or pause. Scroll over it to change tracks. |
@@ -154,6 +154,8 @@ busctl --user call org.waike.Shell.dwayland_0 /org/waike/Shell org.waike.Shell S
 All kinds accept the strings `id`, `icon`, `color`, `output` and the unsigned integer `duration_ms`. A toggle requires a boolean `state`. A choice requires a string `value`. A gauge requires an unsigned integer `value` and accepts an unsigned integer `max`, a string `unit` and a boolean `muted`. The same numeric limits apply as on the command line.
 
 ### Workspace map
+
+In the preview, icons show the window layout of neighboring workspaces. Hover over an icon, a gap between windows or an empty workspace to highlight the entire row. Click the row to expand the map, or move from the main row to a neighboring row and pause there.
 
 The map expands next to the workspace group in the bar. Its rows and columns stay in the same place whichever workspace you open it from. Moving focus or loading a thumbnail leaves the click targets in place.
 

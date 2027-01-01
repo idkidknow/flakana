@@ -54,11 +54,6 @@ final class Graphics private (
   private[graphics] val pixels = new BitmapCache(Graphics.pictureBudget)
   private[graphics] val icons = new BitmapCache(Graphics.iconBudget)
   private val tints = new Cache[String, Option[Color]](128)(_ => ())
-  private val filters = new Cache[Float, Handle](10)(sk_imagefilter_unref)
-  private[graphics] def softFocus(sigma: Float): Handle = filters(sigma) {
-    checked("SkImageFilter", sk_imagefilter_new_blur(sigma, sigma, 3, null, null))
-  }
-
   private val blurs = new Cache[Float, Handle](8)(sk_maskfilter_unref)
 
   private[waike] def selectFonts(sans: String, mono: String): Unit = fonts.select(sans, mono)
@@ -151,7 +146,6 @@ final class Graphics private (
     pixels.clear()
     icons.clear()
     tints.clear()
-    filters.clear()
     blurs.clear()
     images.clear()
     paths.clear()
@@ -234,16 +228,10 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
   }
 
   /** Composite a group once so overlaps inside the group stay opaque. */
-  def opacity(area: Rect, alpha: Float, blur: Float = 0)(content: => Unit): Unit =
-    if (alpha >= 1 && blur <= 0) content
+  def opacity(area: Rect, alpha: Float)(content: => Unit): Unit =
+    if (alpha >= 1) content
     else if (alpha > 0) {
-      val sigma = (blur * 10).round / 10f
-      if (sigma > 0) sk_paint_set_imagefilter(brush, graphics.softFocus(sigma))
-      try
-        bounds(area)(r => {
-          sk_canvas_save_layer(native, r, paint(Color.White.opacity(alpha))); ()
-        })
-      finally if (sigma > 0) sk_paint_set_imagefilter(brush, null)
+      bounds(area)(r => { sk_canvas_save_layer(native, r, paint(Color.White.opacity(alpha))); () })
       try content
       finally sk_canvas_restore(native)
     }
@@ -375,8 +363,8 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
 
   def iconTint(file: String): Option[Color] = graphics.iconTint(file)
 
-  def image(file: String, r: Rect, cover: Boolean = false): Boolean =
-    drawImage(graphics.image(file, r.w.max(r.h)), r, cover)
+  def image(file: String, r: Rect, cover: Boolean = false, alpha: Float = 1): Boolean =
+    drawImage(graphics.image(file, r.w.max(r.h)), r, cover, alpha)
 
   private[waike] def thumbnail(image: WindowImage, r: Rect): Unit = {
     drawImage(image.handle, r, cover = false)
@@ -472,7 +460,7 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
     } finally sk_shader_unref(inputs(0))
   }
 
-  private def drawImage(img: Handle, r: Rect, cover: Boolean): Boolean = {
+  private def drawImage(img: Handle, r: Rect, cover: Boolean, alpha: Float = 1): Boolean = {
     if (img == null) false
     else {
       val w = sk_image_get_width(img)
@@ -484,7 +472,8 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
         clip(r)
         bounds(Rect(0, 0, w.toFloat, h.toFloat)) { src =>
           bounds(r.center(w * scale, h * scale)) { dst =>
-            sk_canvas_draw_image_rect(native, img, src, dst, options, null)
+            val ink = if (alpha >= 1) null else paint(Color.White.opacity(alpha))
+            sk_canvas_draw_image_rect(native, img, src, dst, options, ink)
           }
         }
       }
