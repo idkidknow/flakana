@@ -43,13 +43,15 @@ private[waike] final class LookPreview(words: Labels, widgets: Widgets, prefs: P
           case PhotoStatus.Loading => c.rect(r, palette.surface)
           case PhotoStatus.Missing =>
             c.rect(r, palette.surface)
-            c.text(
-              words("Image unavailable", "图片不可用"),
-              r.offset(0, offset),
-              Font(14, 550),
-              palette.muted,
-              Align.Center,
-            )
+            if (r.w < 80) c.icon(Icons.picture, r.center(16, 16), palette.muted)
+            else
+              c.text(
+                words("Image unavailable", "图片不可用"),
+                r.offset(0, offset),
+                Font(14, 550),
+                palette.muted,
+                Align.Center,
+              )
         }
       case _ =>
         val key = s"wallpaper/$source/$side/$palette"

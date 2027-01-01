@@ -118,13 +118,14 @@ private[waike] final class PanelView(
       leading: String,
       subtitle: String = "",
       action: Option[View[Message]] = None,
+      gap: Float = 12,
   ): View[Message] = {
     val name = label(title, Font(20, 650), palette.text)
     val text =
       if (subtitle.isEmpty) name.grow()
       else column(2)(name, label(subtitle, small, palette.muted)).wrapHeight.grow()
     val controls = Vector(icon(leading, 21, palette.accent), text) ++ action :+ close
-    row(12)(controls*).height(48)
+    row(gap)(controls*).height(48)
   }
 
   private[panels] def card[A](v: View[A]): View[A] = v.surface(palette.surface, widgets.radius)
@@ -154,6 +155,24 @@ private[waike] final class PanelView(
       )
       .height(42)
 
+  private[panels] def controlsFooter(actions: View[Message]*): View[Message] = {
+    val back = Show(Panel.Controls)
+    if (actions.isEmpty) keyButton("back", words.settings, Icons.left, back)
+    else {
+      val arrow = widgets.iconButton(
+        "back",
+        Icons.left,
+        back,
+        words.settings,
+        palette.muted,
+        palette.surface,
+        42,
+        17,
+      )
+      row(8)((arrow +: actions.map(_.grow()))*).height(42)
+    }
+  }
+
   def view: View[Message] = {
     val contents = popup.panel match {
       case Panel.Home | Panel.Launcher | Panel.Windows | Panel.Tools => new HubPanel(this).view
@@ -171,10 +190,9 @@ private[waike] final class PanelView(
     }
     val scroll = popup.panel match {
       case Panel.Home | Panel.Tools | Panel.Launcher | Panel.Windows | Panel.Notifications |
-          Panel.Tray | Panel.Audio | Panel.Network | Panel.Settings =>
+          Panel.Tray | Panel.Audio | Panel.Network | Panel.Appearance | Panel.Settings =>
         false
-      case Panel.Controls => available < 544
-      case Panel.Appearance => true
+      case Panel.Controls => true
       case Panel.Calendar => available < 360
       case Panel.Media | Panel.Session => available < 496
       case Panel.Performance => false

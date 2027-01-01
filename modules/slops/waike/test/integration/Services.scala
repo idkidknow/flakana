@@ -181,7 +181,12 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
           bus.reply(m, fields(props(loc, iface).toSeq*))
           if (iface == network) record("network snapshot")
         }
-      case "Get" => bus.reply(m, variant(props(loc, m.text())(m.text())))
+      case "Get" =>
+        // Other clients on the audio bus can query optional MPRIS properties such as DesktopEntry.
+        props(loc, m.text()).get(m.text()) match {
+          case Some(value) => bus.reply(m, variant(value))
+          case None => bus.error(m, 2)
+        }
       case "Set" =>
         assert(m.text() == network && m.text() == "WirelessEnabled")
         wifi = m.group('v')(m.int('b') != 0)

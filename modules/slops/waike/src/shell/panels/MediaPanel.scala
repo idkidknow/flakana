@@ -33,17 +33,16 @@ private final class MediaPanel(ctx: PanelView) {
     card(content).height(height).keyed("hub-media")
   }
 
-  def track(t: Track): View[Message] = {
-    card(
-      row(15)(
-        cover(t, 70),
-        column(1)(
-          label(t.title, strong, palette.text),
-          label(t.artist, small, palette.muted),
-          playback(t, small = true),
-        ).wrapHeight.grow(),
-      ).pad(14)
-    )
+  def controlsTrack(t: Track, narrow: Boolean): View[Message] = {
+    val face = cover(t, 38)
+    val title = label(t.title, body, palette.text)
+    val buttons = playback(t, small = true)
+    if (narrow) column(4)(row(9)(face, title.grow()).height(38), buttons)
+    else {
+      val lines =
+        Vector(title) ++ Option.when(t.artist.nonEmpty)(label(t.artist, small, palette.muted))
+      row(10)(face, column(1)(lines*).wrapHeight.grow(), buttons.width(100))
+    }
   }
 
   private def art(c: Canvas, r: Rect, track: Track): Unit = c.saved {
@@ -159,7 +158,7 @@ private final class MediaPanel(ctx: PanelView) {
         timeline,
         Some(playback(t, small = false)),
         Some(
-          keyButton("audio", words("Audio settings", "声音设置"), Icons.sliders, Toggle(Panel.Controls))
+          keyButton("audio", words("Audio settings", "声音设置"), Icons.speaker, Show(Panel.Audio))
         ),
       )
       column(12)(rows.flatten*)

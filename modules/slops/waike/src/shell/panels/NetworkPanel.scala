@@ -134,23 +134,14 @@ private final class NetworkPanel(ctx: PanelView) {
       else column(6)((existing ++ others)*).scroll("networks").grow()
     def shortcut(key: String, title: String, glyph: String, edit: WifiEdit) =
       if (compact)
-        widgets
-          .button(key, Wifi(edit), palette.surface)(label(title, body, palette.text, Align.Center))
-          .grow()
-      else keyButton(key, title, glyph, Wifi(edit)).grow()
-    val controls = row(8)(
-      widgets.iconButton(
-        "back",
-        Icons.left,
-        Show(Panel.Controls),
-        words.settings,
-        palette.muted,
-        palette.surface,
-        40,
-      ),
+        widgets.button(key, Wifi(edit), palette.surface)(
+          label(title, body, palette.text, Align.Center)
+        )
+      else keyButton(key, title, glyph, Wifi(edit))
+    val controls = controlsFooter(
       shortcut("saved", words("Saved", "已保存"), Icons.list, WifiEdit.Saved).enabled(!picker.busy),
       shortcut("hidden", words("Hidden", "隐藏网络"), Icons.plus, WifiEdit.Hidden).enabled(!picker.busy),
-    ).height(42)
+    )
     column(12)(list, controls).grow().keyed("nearby")
   }
 
@@ -371,7 +362,6 @@ private final class NetworkPanel(ctx: PanelView) {
   }
 
   def networks: View[Message] = {
-    val quick = keyButton("back", words.settings, Icons.left, Show(Panel.Controls))
     val radio = info.network.filterNot(_.blocked).map { n =>
       widgets
         .switch("radio", n.radio)(enabled => Adjust(Control.Wifi(enabled)))
@@ -392,7 +382,9 @@ private final class NetworkPanel(ctx: PanelView) {
           )
           .enabled(picker.pending.isEmpty)
       }
-    val actions = radio.map(r => row(9)((scan.toList :+ r)*).wrapWidth)
+    // Reserve room for the Wi-Fi title, glyph, scan, switch and close before spacing them out.
+    val gap = if (scan.isEmpty) 12f else ((width - 2 * pad - 180) / 4).max(4).min(12)
+    val actions = radio.map(r => row(gap.min(9))((scan.toList :+ r)*).wrapWidth)
     val (title, subtitle) = picker.page match {
       case WifiPage.Nearby =>
         val hint = info.network.fold("") { n =>
@@ -421,7 +413,7 @@ private final class NetworkPanel(ctx: PanelView) {
         .surface(palette.danger.opacity(.1f), 10)
     }
     def unavailable(icon: String, title: String, hint: String = "") =
-      column(12)(empty(icon, title, hint), quick).grow()
+      column(12)(empty(icon, title, hint), controlsFooter()).grow()
     val content = info.network match {
       case None =>
         unavailable(
@@ -451,7 +443,7 @@ private final class NetworkPanel(ctx: PanelView) {
             }
         }
     }
-    val header = heading(title, Icons.wifi, progress.getOrElse(subtitle), actions)
+    val header = heading(title, Icons.wifi, progress.getOrElse(subtitle), actions, gap)
     column(12)((Vector(header) ++ error :+ content)*)
   }
 }

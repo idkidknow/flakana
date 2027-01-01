@@ -5,10 +5,12 @@ import waike.shell.Message.*
 import waike.graphics.*
 import waike.ui.*
 import waike.ui.View.*
-import waike.desktop.Control
+import waike.desktop.{AudioDevice, Control}
 
 private final class ControlsPanel(ctx: PanelView) {
   import ctx.*
+
+  private val narrow = width - 2 * pad < 296
 
   def controls: View[Message] = {
     val sound = info.sound
@@ -28,19 +30,22 @@ private final class ControlsPanel(ctx: PanelView) {
           if (enabled) color.opacity(.15f) else palette.surface,
           12,
         )(
-          row(8)(
+          row(if (narrow) 5 else 8)(
             icon(if (enabled) Icons.wifi else Icons.wifiOff, 17, color),
             label(title, body, color).grow(),
             icon(Icons.right, 14, color),
-          ).pad(13, 0)
+          ).pad(if (narrow) 7 else 13, 0)
         )
         .height(42)
-        .tip(words("Wi-Fi networks", "无线网络"))
+        .tip(words("Wi-Fi networks", "无线网络"), title)
     }
     val mic = info.microphone.map(a =>
       keyButton(
         "mic",
-        if (a.muted) words("Mic muted", "麦克风已静音") else words("Microphone", "麦克风"),
+        if (narrow) {
+          if (a.muted) words("Muted", "已静音") else words("Mic", "麦克风")
+        } else if (a.muted) words("Mic muted", "麦克风已静音")
+        else words("Microphone", "麦克风"),
         if (a.muted) Icons.micOff else Icons.mic,
         Adjust(Control.MuteMic),
         !a.muted,
@@ -65,76 +70,60 @@ private final class ControlsPanel(ctx: PanelView) {
           .grow(),
         label(s"$percent%", Font(12, 600), palette.text, Align.End).width(42),
       ).height(36)
-    val levels = Vector(
-      sound.map { s =>
-        level(
-          "volume",
-          widgets.iconButton(
-            "mute",
-            if (s.muted) Icons.mute else Icons.speaker,
-            Adjust(Control.Mute),
-            if (s.muted) words("Unmute", "取消静音") else words("Mute", "静音"),
-            if (s.muted) palette.warm else palette.accent,
-            palette.base,
-            34,
-            17,
-          ),
-          s.level,
-          if (s.muted) palette.muted else palette.accent,
-          Control.Volume.apply,
-        )
-      },
-      light.map { b =>
-        level(
-          "light",
-          stack(icon(Icons.sun, 18, palette.warm)).surface(palette.base, 17).size(34, 34),
-          b,
-          palette.warm,
-          Control.Brightness.apply,
-        )
-      },
-    ).flatten
-    val sliders =
-      Option.when(levels.nonEmpty)(card(column(10)(levels*).pad(12)).height(14 + levels.size * 46f))
-    val device = state.controlDevice.map { selected =>
-      widgets
-        .button("devices", Show(Panel.Audio), palette.surface, 12)(
-          row(10)(
-            icon(if (selected.input) Icons.mic else Icons.speaker, 16, palette.muted),
-            label(selected.label, body, palette.text).grow(),
-            icon(Icons.right, 15, palette.muted),
-          ).pad(13, 0)
-        )
-        .height(38)
-        .tip(words("Audio devices", "音频设备"))
+    val volume = sound.map { s =>
+      level(
+        "volume",
+        widgets.iconButton(
+          "mute",
+          if (s.muted) Icons.mute else Icons.speaker,
+          Adjust(Control.Mute),
+          if (s.muted) words("Unmute", "取消静音") else words("Mute", "静音"),
+          if (s.muted) palette.warm else palette.accent,
+          palette.base,
+          34,
+          17,
+        ),
+        s.level,
+        if (s.muted) palette.muted else palette.accent,
+        Control.Volume.apply,
+      )
     }
-    val audio = info.track.map(t => new MediaPanel(ctx).track(t).height(100))
+    val brightness = light.map { b =>
+      level(
+        "light",
+        stack(icon(Icons.sun, 18, palette.warm)).surface(palette.base, 17).size(34, 34),
+        b,
+        palette.warm,
+        Control.Brightness.apply,
+      )
+    }
+    val display = card(
+      column(6)((brightness.toVector :+ new AppearancePanel(ctx).wallpaperRow)*)
+        .pad(12, 9)
+    ).keyed("display")
     val dnd = row(11)(
       icon(Icons.moon, 18, palette.secondary),
       label(words.quiet, body, palette.text).grow(),
       widgets.switch("dnd", state.inbox.quiet)(_ => DoNotDisturb),
     ).height(36)
     val bottom = row(10)(
-      keyButton("perf", words.stats, Icons.pulse, Toggle(Panel.Performance)).grow(),
+      keyButton(
+        "perf",
+        if (narrow) words("Stats", "性能") else words.stats,
+        Icons.pulse,
+        Toggle(Panel.Performance),
+      ).grow(),
       if (state.notificationServer)
         keyButton(
           "notices",
-          s"${words("Inbox", "通知")}  ·  ${state.inbox.unread}",
+          if (narrow) words("Inbox", "通知")
+          else s"${words("Inbox", "通知")}  ·  ${state.inbox.unread}",
           Icons.bell,
           Toggle(Panel.Notifications),
         ).grow()
       else keyButton("calendar", words.calendar, Icons.calendar, Toggle(Panel.Calendar)).grow(),
     ).height(42)
-    val appearance = widgets.iconButton(
-      "appearance",
-      Icons.picture,
-      Show(Panel.Appearance),
-      words("Appearance", "外观"),
-      palette.accent,
-      palette.surface,
-      32,
-      17,
-    )
+
     val settingsButton = widgets.iconButton(
       "settings",
       Icons.gear,
@@ -145,25 +134,56 @@ private final class ControlsPanel(ctx: PanelView) {
       32,
       18,
     )
-    val actions = row(8)(settingsButton, appearance).size(72, 32)
     val rows = Vector(
       Some(
         heading(
-          words.settings,
+          if (narrow) words("Controls", "快捷设置") else words.settings,
           Icons.sliders,
           if (compact) output else output + battery,
-          Some(actions),
+          Some(settingsButton),
         )
       ),
       quick,
-      sliders,
-      device,
-      audio,
-      Option.when(audio.isEmpty)(summary.height(68)),
+      audioCard(volume),
+      Some(display),
       Option.when(state.notificationServer)(dnd),
       Some(bottom),
     ).flatten
     column(12)(rows*)
+  }
+
+  private def audioCard(volume: Option[View[Message]]): Option[View[Message]] = {
+    val selected = info.sound.orElse(info.microphone)
+    val stackPlayer = width - 2 * pad < 270
+    val slot = if (stackPlayer) 72f else 48f
+    def device(id: String, d: AudioDevice) = {
+      val glyph = if (d.input) Icons.mic else Icons.headphones
+      val tint = if (d.input) palette.secondary else palette.accent
+      widgets
+        .button(id, Show(Panel.Audio), curve = 9)(
+          row(9)(
+            stack(icon(glyph, 16, tint)).width(34),
+            label(d.label, body, palette.text).grow(),
+            icon(Icons.right, 15, palette.muted),
+          ).pad(Insets(0, 0, 7, 0))
+        )
+        .tip(words("Audio devices", "音频设备"), d.label)
+    }
+    val primary = selected.map(d => device("devices", d).height(36))
+    // Keep the output picker and volume slider still as a player appears or disappears.
+    val extra = info.track
+      .map(t => new MediaPanel(ctx).controlsTrack(t, stackPlayer))
+      .orElse(
+        state.controlInput.filterNot(d => selected.contains(d)).map(d => device("input-device", d))
+      )
+      .orElse(Option.when(state.settings.services.media) {
+        row(9)(
+          stack(icon(Icons.music, 16, palette.muted)).width(34),
+          label(words("Nothing playing", "暂无播放内容"), body, palette.muted).grow(),
+        )
+      })
+    val rows = Vector(volume, primary, extra.map(_.height(slot))).flatten
+    Option.when(rows.nonEmpty)(card(column(4)(rows*).pad(12, 9)).keyed("audio"))
   }
 
   def audioDevices: View[Message] = {
@@ -229,24 +249,8 @@ private final class ControlsPanel(ctx: PanelView) {
     column(14)(
       heading(words("Audio devices", "音频设备"), Icons.speaker),
       deviceList,
-      keyButton("back", words.settings, Icons.left, Show(Panel.Controls)),
+      controlsFooter(),
     )
   }
 
-  private def summary: View[Message] = {
-    def metric(labelText: String, level: Option[Int], tint: Color) =
-      row(10)(
-        widgets.ring(level.getOrElse(0) / 100f, 34, tint, 3.5f),
-        column(1)(
-          label(labelText, small, palette.muted),
-          label(words.percent(level), strong, palette.text),
-        ).wrapHeight.grow(),
-      ).grow()
-    widgets.button("summary", Toggle(Panel.Performance), palette.surface)(
-      row(12)(
-        metric("CPU", machine.cpu, palette.accent),
-        metric(words("Memory", "内存"), machine.memory.percent, palette.secondary),
-      ).pad(14)
-    )
-  }
 }

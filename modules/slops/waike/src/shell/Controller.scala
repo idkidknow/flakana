@@ -350,14 +350,13 @@ private[waike] object Controller {
         else Update(state)
       case Confirm(value) => change(_.copy(confirm = value))
       case ChangeWallpaper(step) =>
-        val field = Fields.output(output).wallpaper
-        if (
-          !state.popup.exists(p => p.panel == Panel.Appearance && p.output == output) ||
-          field.locked(state.preferences) || state.bar(output).wallpaperPlaylist.items.isEmpty
-        ) Update(state)
+        val allowed = state.popup.exists(p =>
+          p.output == output && (p.panel == Panel.Appearance || p.panel == Panel.Controls)
+        )
+        if (!allowed || !state.canStepWallpaper(output)) Update(state)
         else {
           val s = state.player(output, now).step(step, now)
-          val next = field.set(state.preferences, s.image)
+          val next = Fields.output(output).wallpaper.set(state.preferences, s.image)
           Update(
             state.copy(
               settings = next.settings,

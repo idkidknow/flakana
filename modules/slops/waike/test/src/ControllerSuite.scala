@@ -488,7 +488,7 @@ class ControllerSuite extends FunSuite {
     assertEquals(next.info, batch)
   }
 
-  test("control center shows only the device it names and distinguishes gain from mute") {
+  test("quick settings suppress OSD only for named devices and distinguish gain from mute") {
     val open = act(initial, Message.Show(Panel.Controls)).model
     val mic = open.info.microphone.get.copy(id = 88, name = "usb", label = "USB")
     val audio = open.info.audio
@@ -496,6 +496,9 @@ class ControllerSuite extends FunSuite {
     def reported(next: SystemInfo) = Controller.readings(open, next, Some(output), 0L).indicator
     assertEquals(reported(info).map(_.source), Some(ChoiceSource.AudioInput))
     assertEquals(reported(info.copy(audio = info.audio.copy(sink = ""))), None)
+    val idle = open.copy(info = open.info.copy(track = None))
+    val switched = Controller.readings(idle, info.copy(track = None), Some(output), 0L)
+    assertEquals(switched.indicator, None)
     val both = open.info.preview(Control.MicVolume(42)).preview(Control.MuteMic)
     assertEquals(reported(both).map(_.source), Some(LevelSource.Microphone))
     val muted = open.info.preview(Control.MuteMic)
@@ -790,6 +793,32 @@ class ControllerSuite extends FunSuite {
       act(state, Message.Playback(Transport.Previous)).effects,
       List(Effect.Send(BusAction.Playback(limited, Transport.Previous))),
     )
+  }
+
+  test("quick settings only change the open output and respect locks and playlist limits") {
+    import waike.config.{GuiSettings, Playlist}
+    val first = act(initial, Message.Show(Panel.Controls)).model
+    val advance = Message.ChangeWallpaper(1)
+    val changed = act(first, advance).model
+    assertEquals(changed.wallpaper(output), Background.Landscape)
+    assertEquals(changed.wallpaper(other), initial.wallpaper(other))
+    assertEquals(changed.popup, first.popup)
+    assertEquals(act(first, advance, other).model, first)
+    assertEquals(act(initial, advance).model, initial)
+    assertEquals(act(changed, Message.ChangePalette("dawn")).model, changed)
+    assertEquals(act(changed, Message.ResetLook).model, changed)
+    val lock = GuiSettings(outputs = Map(output -> Set("wallpaper.source")))
+    val locked = first.copy(settings = first.settings.copy(gui = lock))
+    assertEquals(act(locked, advance).model, locked)
+    def withList(items: Background*) = {
+      val bar = first.settings.bar.copy(wallpaperPlaylist = Playlist(items.toVector))
+      first.copy(settings = first.settings.copy(bar = bar))
+    }
+    val empty = withList()
+    assertEquals(act(empty, advance).model, empty)
+    val one = act(withList(Background.Aurora), advance).model
+    assertEquals(one.wallpaper(output), Background.Aurora)
+    assertEquals(act(one, advance).model, one)
   }
 
   test("appearance applies immediately and survives dismissal and output switches") {

@@ -95,6 +95,8 @@ final class Hardware(session: Session) {
           eventually("unmute restores the meter")(frame().near(740, trackY, accent))
           eventually("OSD expiry", 3)(frame().near(740, trackY, before))
           toggle("controls")
+          checkPlayback()
+          checkWallpaper()
           checkNetwork(network)
           checkAudio()
         }
@@ -137,10 +139,52 @@ final class Hardware(session: Session) {
     println("PASS  PipeWire notification sounds and suppression")
   }
 
+  private def checkPlayback(): Unit = {
+    def playButton = frame().near(378, 663, accent)
+    assert(!playButton)
+    Services(session, Service.Other) { player =>
+      eventually("playback controls replace the input device")(playButton)
+      click(368, 663)
+      player.expect("status Playing")
+      snapshot("controls-playing")
+      click(113, 663)
+      pause(350)
+      // The last focusable control in Media opens Audio devices directly.
+      run("wtype", "-M", "shift", "-k", "Tab", "-m", "shift", "-s", "80", "-k", "Return")
+      eventually("audio device volume and microphone sliders") {
+        val image = frame()
+        image.near(165, 647, accent) && image.near(165, 786, lavender)
+      }
+      key("BackSpace")
+      eventually("back to quick settings from audio devices")(playButton)
+    }
+    eventually("input row returns when the player exits")(!playButton)
+    println("PASS  playback in quick settings")
+  }
+
+  private def checkWallpaper(): Unit = {
+    val original = frame().rgb(890, 320)
+    val other = frame(secondary).rgb(240, 320)
+    click(401, 739)
+    eventually("next wallpaper from quick settings")(!frame().near(890, 320, original))
+    assert(frame(secondary).near(240, 320, other))
+    key("Left")
+    eventually("previous wallpaper with the picker focused")(frame().near(890, 320, original))
+    click(120, 739)
+    pause(350)
+    click(103, 851)
+    eventually("appearance footer returns to quick settings")(frame().near(165, 577, accent))
+    println("PASS  quick wallpaper controls, keyboard focus and appearance footer")
+  }
+
   private def checkNetwork(peer: Services): Unit = {
     import peer.*
+    def warningVisible = {
+      val image = frame()
+      (90 until 410).exists(x => (433 until 478).exists(y => image.near(x, y, 0xff9ba8, 35)))
+    }
     assert(!received("list devices"), "queried network list with the picker closed")
-    click(130, 546)
+    click(130, 517)
     expect("saved Office")
     pause(300)
     assert(!received("wifi false"), "opening details switched Wi-Fi off")
@@ -155,7 +199,7 @@ final class Hardware(session: Session) {
     pause(200)
     run("wtype", "bad-test", "-k", "Return")
     expect("activation 4")
-    pause(550)
+    eventually("retry prompt after failed Wi-Fi authentication", 4)(warningVisible)
     assert(!received("save New"))
     run("wtype", "good-testX", "-k", "BackSpace", "-k", "Return")
     expect("save New")
@@ -194,10 +238,7 @@ final class Hardware(session: Session) {
     click(345, 850)
     expect("hidden join")
     expect("save rejected")
-    eventually("connected but not saved warning", 3) {
-      val image = frame()
-      (90 until 410).exists(x => (433 until 478).exists(y => image.near(x, y, 0xff9ba8, 35)))
-    }
+    eventually("connected but not saved warning", 3)(warningVisible)
     val log = os.read(root / "hardware-shell.log")
     assert(!List("bad-test", "good-test", "new-test").exists(log.contains))
     click(364, 395)
@@ -213,16 +254,16 @@ final class Hardware(session: Session) {
   }
 
   private def checkAudio(): Unit = {
-    click(252, 610)
+    click(252, 577)
     eventually("volume slider", 3)(volume(sink).contains("Volume: 0.50"))
-    click(104, 610)
+    click(104, 577)
     eventually("mute", 3)(volume(sink).contains("[MUTED]"))
     set(64, source)
     eventually("controls show mic mute but still allow gain feedback")(
       frame().near(663, trackY, lavender)
     )
     snapshot("controls-microphone-gain")
-    click(180, 671)
+    click(180, 617)
     eventually("the audio panel takes over gain feedback", 1)(!frame().near(663, trackY, lavender))
     pause(300)
     def current =

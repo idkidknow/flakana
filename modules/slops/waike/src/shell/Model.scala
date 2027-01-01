@@ -124,9 +124,9 @@ final case class Popup(
       (panel == Panel.Audio || (panel == Panel.Controls && i.muteOnly)) && state.info.microphone.isDefined
     case LevelSource.Light => panel == Panel.Controls && state.controlLight(output).isDefined
     case ChoiceSource.AudioOutput =>
-      panel == Panel.Audio || (panel == Panel.Controls && state.controlDevice.exists(!_.input))
+      panel == Panel.Audio || (panel == Panel.Controls && state.info.sound.isDefined)
     case ChoiceSource.AudioInput =>
-      panel == Panel.Audio || (panel == Panel.Controls && state.controlDevice.exists(_.input))
+      panel == Panel.Audio || (panel == Panel.Controls && state.controlInput.isDefined)
     case ToggleSource.DoNotDisturb =>
       panel == Panel.Notifications || panel == Panel.Tools || homeCards ||
       (panel == Panel.Controls && state.notificationServer)
@@ -379,7 +379,15 @@ final case class Model(
 
   def bar(output: String): Bar = settings.display(output)
 
-  private[shell] def controlDevice: Option[AudioDevice] = info.sound.orElse(info.microphone)
+  private[shell] def controlInput: Option[AudioDevice] =
+    info.microphone.filter(_ => info.sound.isEmpty || info.track.isEmpty)
+
+  private[shell] def canStepWallpaper(output: String): Boolean = {
+    val items = bar(output).wallpaperPlaylist.items
+    val current = wallpaper(output)
+    items.exists(_ != current) && !settings.gui.locked("wallpaper.source", Some(output))
+  }
+
   private[shell] def controlLight(output: String): Option[Int] =
     info.machine.light.filter(_ => bar(output).showLight)
 

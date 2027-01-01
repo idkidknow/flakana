@@ -76,10 +76,12 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Expand the map | Middle-click a workspace, click All workspaces or click a neighboring row in the preview. Once expanded, click an empty workspace to switch to it. |
 | Focus timer | Right-click the clock or click the Focus card in Home to start or pause. Right-click the card to open the calendar, where you can reset the timer. |
 | Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
-| Control playback | Right-click the media icon to play or pause. Scroll over it to change tracks. |
+| Control playback | In Quick settings, playback controls take the place of the input device when a player is available. Click the cover to open Media. On the bar, right-click the media icon to play or pause and scroll to change tracks. |
 | Adjust volume | Scroll over the speaker on the bar to adjust volume. Middle-click to mute or unmute. |
-| Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Controls. **Backspace** returns to Controls. Scanning for Wi-Fi requires an explicit refresh. |
-| Change the wallpaper | Open `waike --toggle appearance` and use the arrow keys. Wallpaper changes apply to one monitor, palette changes to all. |
+| Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Quick settings. In Media, **Audio settings** opens Audio devices directly. Scanning for Wi-Fi requires an explicit refresh. |
+| Change the wallpaper | In Quick settings, click the wallpaper arrows or focus the row and press **Left** or **Right** to cycle through this monitor’s playlist. Click the thumbnail or run `waike --toggle appearance` to open Appearance. Palette changes apply to all monitors. |
+
+From Audio devices, the nearby Wi-Fi list or Appearance, click the bottom-left arrow or press **Backspace** to return to Quick settings.
 
 Hover over a bar icon to see its status. Linger a little longer to see available gestures. While you scroll, the tooltip shows only the status.
 

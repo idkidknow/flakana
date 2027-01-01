@@ -237,6 +237,97 @@ class SearchSuite extends FunSuite {
     }
   }
 
+  test("quick settings keep audio and display controls stationary when playback changes") {
+    for (size <- List(Size(1024, 720), Size(382, 480), Size(320, 320))) {
+      val playing = act(base, Message.Show(Panel.Controls)).model
+      val h = new Hub(playing, size)
+      def stable = List("volume", "devices", "light", "wallpaper-next", "perf").map(id =>
+        h.sheet.bounds(id).get
+      )
+      val origin = h.screen.panelBounds
+      val controls = stable
+      assert(h.sheet.bounds("input-device").isEmpty)
+      assert(h.sheet.bounds("play").isDefined)
+      h.state = playing.copy(info = playing.info.copy(track = None))
+      h.refresh()
+      assertEquals(stable, controls)
+      assertEquals(h.screen.panelBounds, origin)
+      assert(h.sheet.bounds("summary").isEmpty && h.sheet.bounds("play").isEmpty)
+      val idle = h.state
+      h.state = idle.copy(info = idle.info.copy(audio = idle.info.audio.copy(source = "")))
+      h.refresh()
+      assertEquals(stable, controls)
+      assertEquals(h.screen.panelBounds, origin)
+      h.state = idle
+      h.refresh()
+      for (id <- List("devices", "input-device")) {
+        h.sheet.reveal(id)
+        assertEquals(h.click(id, PointerButton.Primary), Some(Message.Show(Panel.Audio)))
+      }
+      h.state = playing
+      h.refresh()
+      h.sheet.reveal("play")
+      assertEquals(
+        h.click("play", PointerButton.Primary),
+        Some(Message.Playback(waike.desktop.Transport.PlayPause)),
+      )
+      assertEquals(h.sheet.bounds("input-device"), None)
+      for (
+        (id, action) <- List(
+          "wallpaper-prev" -> Message.ChangeWallpaper(-1),
+          "wallpaper-next" -> Message.ChangeWallpaper(1),
+          "appearance" -> Message.Show(Panel.Appearance),
+          "perf" -> Message.Toggle(Panel.Performance),
+        )
+      ) {
+        h.sheet.reveal(id)
+        assertEquals(h.click(id, PointerButton.Primary), Some(action))
+      }
+      h.sheet.reveal("appearance")
+      h.moveTo("appearance")
+      assertEquals(h.sheet.wheel(12), Option.when(size.h == 720)(Message.ChangeWallpaper(1)))
+    }
+  }
+
+  test("audio, network and appearance keep Back in the same corner while content scrolls") {
+    for (
+      (size, margin) <- List(
+        Size(1024, 720) -> 8,
+        Size(360, 480) -> 0,
+        Size(320, 320) -> 8,
+        Size(360, 320) -> 40,
+      )
+    ) {
+      val settings = base.settings.copy(bar = base.settings.bar.copy(margin = margin))
+      val h = new Hub(Preview.sample(settings, output, Some(Panel.Media)), size)
+      h.sheet.reveal("audio")
+      val audio = h.click("audio", PointerButton.Primary).get
+      assertEquals(audio, Message.Show(Panel.Audio))
+      h.send(audio)
+      val left = h.sheet.bounds("back").get.x
+      for (panel <- List(Panel.Audio, Panel.Network, Panel.Appearance)) {
+        h.send(Message.Show(panel))
+        val back = h.sheet.bounds("back").get
+        assertEquals((back.x, back.h, back.bottom), (left, 42f, h.screen.panelBounds.h - 20))
+        if (panel == Panel.Appearance) {
+          val link = h.sheet.bounds("settings").get
+          assert(back.right < link.x && back.cy == link.cy)
+          assertEquals(
+            h.click("settings", PointerButton.Primary),
+            Some(Message.Show(Panel.Settings)),
+          )
+          h.sheet.requestFocus("color-" + settings.theme.schemes.last.id)
+          assertEquals(h.sheet.bounds("back"), Some(back))
+          assertEquals(h.sheet.bounds("settings"), Some(link))
+        }
+        val action = h.click("back", PointerButton.Primary).get
+        assertEquals(action, Message.Show(Panel.Controls))
+        h.send(action)
+        assertEquals(h.state.popup.map(_.panel), Some(Panel.Controls))
+      }
+    }
+  }
+
   test("Home keeps both wallpaper actions, cards, playback and footer reachable on short outputs") {
     for (size <- List(Size(1024, 720), Size(500, 480), Size(360, 480), Size(320, 320))) {
       val h = new Hub(search(""), size)

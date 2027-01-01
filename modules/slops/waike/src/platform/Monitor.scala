@@ -231,8 +231,10 @@ private final class Monitor(
         case Key.Backspace if popup.panel == Panel.Audio || popup.panel == Panel.Appearance =>
           Some(Message.Show(Panel.Controls))
         case Key.Left | Key.Right
-            if popup.panel == Panel.Appearance &&
-              screen.sheet.focused.forall(k => k == "wallpaper-prev" || k == "wallpaper-next") =>
+            if (popup.panel == Panel.Appearance || popup.panel == Panel.Controls) &&
+              screen.sheet.focused.fold(popup.panel == Panel.Appearance)(k =>
+                k == "wallpaper-prev" || k == "wallpaper-next" || k == "appearance"
+              ) =>
           Some(Message.ChangeWallpaper(if (key == Key.Left) -1 else 1))
         case Key.Find if popup.panel == Panel.Tools => Some(Message.Show(Panel.Launcher))
         case Key.Text(text) if popup.panel == Panel.Tools => Some(Message.Query(text))
