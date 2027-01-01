@@ -31,6 +31,41 @@ class OverlaySuite extends FunSuite {
     assertEquals(r.size, Size(settings.width.toFloat, Chrome.osdHeight.toFloat))
   }
 
+  test("automatic banners take the first free gap on the preferred edge on either side") {
+    val small = Size(800, 900)
+    val osd = Placement.indicator(small, OsdSettings(position = OsdPosition.Top))
+    for (side <- Side.values) {
+      val bar = Bar(side = side)
+      val preferred = Placement.toast(small, bar, ToastPosition.Auto, 150)
+      val x = if (side == Side.Left) 60f else 240f
+      val panel = Rect(x, 200, 500, 320.2f)
+      def place(blockers: Rect*) =
+        Placement.toast(small, bar, ToastPosition.Auto, 150, blockers.toVector)
+      assertEquals(place(panel), preferred)
+      assertEquals(place(osd), preferred.copy(y = osd.bottom + 6))
+      assertEquals(place(panel, osd), preferred.copy(y = 527))
+      assertEquals(place(osd, panel), place(panel, osd))
+      assertEquals(place(small.bounds), preferred)
+    }
+  }
+
+  test("a blocked edge can switch sides, while manual and held positions stay put") {
+    val bar = Bar()
+    val blocked = Vector(Rect(835, 0, 606, area.h))
+    val preferred = Placement.toast(area, bar, ToastPosition.Auto, 180)
+    val shifted = Placement.toast(area, bar, ToastPosition.Auto, 180, blocked)
+    assertEquals(shifted.x, bar.zone.toFloat)
+    assertEquals(Placement.toast(area, bar, ToastPosition.TopRight, 180, blocked), preferred)
+    assertEquals(
+      Placement.toast(area, bar, ToastPosition.Auto, 180, held = Some(shifted.origin)),
+      shifted,
+    )
+    val narrow = Size(320, 480)
+    val resized =
+      Placement.toast(narrow, bar, ToastPosition.Auto, 260, held = Some(Point(580, 410)))
+    assertEquals(resized, Rect(0, 220, 320, 260))
+  }
+
   test("the overlay leaves toast gaps and the OSD transparent to the independent map root") {
     val map = Rect(0, 40, 180, 80)
     val stack = Rect(100, 40, 376, 180)

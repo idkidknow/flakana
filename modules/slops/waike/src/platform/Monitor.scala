@@ -168,7 +168,7 @@ private final class Monitor(
       hit match {
         case Hit.Map | Hit.Strip => emit(workspaceMap.button(button, down), select, activate)
         case Hit.Rail
-            if layer.role == Role.Rail && workspaceMap.railButton(
+            if layer.role == Role.Rail && active.isEmpty && workspaceMap.railButton(
               button,
               down,
               System.nanoTime(),
@@ -270,6 +270,7 @@ private final class Monitor(
       val role = if (workspaceMap.visible) Role.WorkspaceMap else Role.Hint
       val replace = top.current.exists(_.layer.role != role)
       for {
+        _ <- rail.raiseRail(bar.enabled && screen.showing)
         _ <- top.show(workspaceMap.visible || hint.isDefined, replace)(
           LayerRoot.open(platform, output, bar, role)
         )
@@ -298,24 +299,47 @@ private final class Monitor(
     }
 
   private def overlayParts(
-      area: Size,
+      root: LayerRoot,
       model: Model,
       now: Long,
       toastDirty: Boolean,
   ): Vector[Part] = {
+    val area = root.layer.size
     val parts = Vector.newBuilder[Part]
+    val indicator = model.indicator.filter(_.output == name).map { data =>
+      data -> Placement.indicator(area, model.settings.services.indicators)
+    }
     if (screen.showing) {
       val dirty = screen.sheet.needsFrame || screen.animating
       val bounds = Placement.attached(area, screen.paintedFrame(now), bar.side, screen.bufferSize)
       parts += Part.attached(Placement(Plane.Sheet, bounds), dirty)(screen.paintSheet(_, now))
     }
     if (screen.toastVisible) {
-      val r = Placement.toast(area, bar, model.settings.services.toastPosition, screen.bannerHeight)
+      // Reserve the target through reveal and dismissal. The backing buffers include large
+      // transparent margins that must not push notifications away from an otherwise free corner.
+      val avoid = Vector(
+        Option.when(screen.showing)(screen.panelBounds),
+        workspaceMap.occupiedBounds,
+        top.current.flatMap(_.routing.bounds(Plane.Hint)),
+        indicator.map(_._2),
+      ).flatten
+      // Use the last committed origin, even if the child was waiting for its frame callback.
+      val held =
+        if (pointer.exists(_.hit == Hit.Toast) || grab.exists(_._2 == Hit.Toast))
+          root.routing.bounds(Plane.Toast).map(_.origin)
+        else None
+      val r = Placement.toast(
+        area,
+        bar,
+        model.settings.services.toastPosition,
+        screen.bannerHeight,
+        avoid,
+        held,
+      )
       val regions = screen.toastRegions.map(_.offset(r.x, r.y))
       parts += Part(Placement(Plane.Toast, r, regions), toastDirty, screen.paintToast(_, now))
     }
-    model.indicator.filter(_.output == name).foreach { data =>
-      val r = Placement.indicator(area, model.settings.services.indicators)
+    indicator.foreach { (data, r) =>
       osdOverlay.update(data, r.size, model, now)
       parts += Part(
         Placement(Plane.Indicator, r),
@@ -363,7 +387,7 @@ private final class Monitor(
         }
         else overlay.show(true)(LayerRoot.open(platform, output, bar, Role.Overlay))
       _ <- overlay.current.filter(_.layer.size.w > 0).traverse_ { current =>
-        current.draw(overlayParts(current.layer.size, model, now, toastDirty), active.isDefined)
+        current.draw(overlayParts(current, model, now, toastDirty), active.isDefined)
       }
     } yield ()
   }

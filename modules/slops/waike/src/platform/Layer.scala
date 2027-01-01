@@ -137,6 +137,7 @@ private final class Layer(
   import ZwlrLayerSurfaceV1.{Anchor, KeyboardInteractivity}
   private var area = Size(0, 0)
   private var factor = initialScale.toFloat
+  private var raised = false
   def size: Size = area
   def bufferScale: Float = factor
   def pixels: Size = Size((area.w * factor).round.toFloat, (area.h * factor).round.toFloat)
@@ -152,6 +153,19 @@ private final class Layer(
     layer.setKeyboardInteractivity(
       if (active) KeyboardInteractivity.Exclusive else KeyboardInteractivity.None
     )
+
+  /** A fullscreen window can stall the rail's frame callback. Commit the layer change even when
+   *  there is no new buffer, keeping the same exclusive zone and keyboard policy.
+   */
+  def raiseRail(enabled: Boolean): IO[Unit] = IO.defer {
+    if (raised == enabled) IO.unit
+    else {
+      val z = if (enabled) ZwlrLayerShellV1.Layer.Overlay else ZwlrLayerShellV1.Layer.Top
+      layer.version.flatMap { version =>
+        if (version < 2) IO.unit else layer.setLayer(z) *> surface.commit
+      } *> IO { raised = enabled }
+    }
+  }
 
   private def init: IO[Unit] = {
     val edge = if (bar.side == Side.Left) Anchor.Left else Anchor.Right

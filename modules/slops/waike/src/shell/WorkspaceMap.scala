@@ -299,6 +299,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
 
   def input(frame: Frame): Vector[Rect] = Option.unless(motion.closing)(frame.panel).toVector
   def bufferBounds(frame: Frame): Rect = reserved.getOrElse(frame.panel)
+  def occupiedBounds: Option[Rect] = reserved.orElse(painted.map(_.panel))
 
   def railChanged(frame: Option[Frame]): Boolean =
     frame != paintedRail || (frame.isDefined && (motion.moving || railDirty))

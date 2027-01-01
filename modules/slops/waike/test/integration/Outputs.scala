@@ -328,6 +328,8 @@ output = "$primary"
       def creations = trace.count(_.contains(".get_subsurface("))
       def destroyed = trace.count(l => l.contains("wl_subsurface#") && l.contains(".destroy()"))
       def roots = trace.count(l => l.contains(".get_layer_surface(") && l.contains("waike-overlay"))
+      def raises = trace.count(_.contains(".set_layer(3)"))
+      def lowers = trace.count(_.contains(".set_layer(2)"))
       def both = {
         val im = frame()
         im.near(663, 462, accent) && im.near(1076, 55, background)
@@ -335,6 +337,7 @@ output = "$primary"
       eventually("overlay test rail")(frame().near(34, 21, accent))
       run("notify-send", "-t", "0", "Overlay continuity")
       eventually("banner before OSD")(frame().near(1076, 55, background))
+      assert(raises == 0)
       // Sway only sends text_input.enter when an input method is bound to this seat.
       VirtualInput.checkIme(session, switchPanel = true)
       eventually("launcher detached while the banner remains")(destroyed == 1)
@@ -347,6 +350,8 @@ output = "$primary"
       run(bin, "--osd", "gauge", "--label", "Volume", "--value", "72", "--output", primary)
       eventually("two independent children")(both)
       assert(roots == 1 && creations == 3, s"$roots roots, $creations children")
+      val previous = raises
+      assert(previous > 0 && lowers == previous)
       run(bin, "--toggle", "settings", "--output", primary)
       eventually("settings while both overlays are visible")(frame().near(106, 137, accent))
       for (panel <- List("launcher", "settings", "calendar")) {
@@ -359,6 +364,7 @@ output = "$primary"
         "changing panels recreated an existing overlay",
       )
       assert(both)
+      assert(raises == previous + 1 && lowers == previous, "rail flickered between panels")
       val releases = trace.count(_.contains(".set_keyboard_interactivity(0)"))
       click(720, 450)
       eventually("click through OSD dismisses the panel") {
@@ -366,6 +372,7 @@ output = "$primary"
       }
       assert(both && roots == 1)
       eventually("calendar detached")(destroyed == 2)
+      assert(lowers == raises, "rail still raised by passive overlays")
       run(bin, "--toggle", "controls", "--output", primary)
       eventually("only the new panel is allocated")(roots == 1 && creations == 5 && both)
       click(1395, 51)
@@ -379,7 +386,9 @@ output = "$primary"
       captures.foreach { dir =>
         val protocol = trace.filter(s =>
           s.contains("zwp_text_input") || s.contains("wl_subsurface") ||
-            s.contains("keyboard_interactivity") || s.contains("waike-overlay")
+            s.contains("keyboard_interactivity") || s.contains("waike-overlay") || s.contains(
+              ".set_layer("
+            )
         )
         os.write.over(dir / "overlay-protocol.log", protocol.mkString("\n"))
       }
@@ -387,6 +396,60 @@ output = "$primary"
     println(
       "PASS  one root, stable OSD and toast surfaces across panel changes, click-through and focus release"
     )
+    toastAvoidance()
+  }
+
+  private def toastAvoidance(): Unit = {
+    val profile = root / "avoidance.toml"
+    os.write(
+      profile,
+      config.replace("\"landscape\"", "\"#864020\"") + s"""
+[osd]
+position = "top"
+duration_ms = 5000
+[notifications]
+output = "$primary"
+toast_seconds = 30
+""",
+    )
+    sway(s"output $primary mode 800x900")
+    move(250, 400)
+    try
+      shell("avoidance", profile) {
+        eventually("narrow rail")(frame().near(34, 21, accent))
+        run("notify-send", "-t", "0", "Avoid")
+        def preferred = frame().near(674, 55, background)
+        eventually("banner in default corner")(preferred)
+        toggle("home")
+        eventually("banner below the panel") {
+          val image = frame()
+          !image.near(674, 55, background) && (160 to 880)
+            .exists(y => image.near(674, y, background))
+        }
+        snapshot("toast-under-panel")
+        closePanel()
+        eventually("banner returns after the panel exits")(preferred)
+        move(660, 55)
+        pause(150)
+        run(bin, "--osd", "gauge", "--label", "Volume", "--value", "72", "--output", primary)
+        eventually("OSD appears beside a held banner") {
+          val image = frame()
+          (300 to 400).exists(x => image.near(x, 70, background)) && image.near(674, 55, surface)
+        }
+        move(250, 400)
+        eventually("banner avoids OSD after pointer leave") {
+          val image = frame()
+          !image.near(674, 55, background) && image.near(674, 169, background)
+        }
+        snapshot("toast-under-osd")
+        click(755, 165)
+        eventually("close button moved with the banner", 3) {
+          val image = frame()
+          image.near(674, 169, 0x864020) && image.near(674, 55, 0x864020)
+        }
+      }
+    finally sway(s"output $primary mode 1440x900")
+    println("PASS  automatic banner placement, hover stability and relocated input")
   }
 
   def dual(): Unit = {
@@ -600,6 +663,10 @@ window-rule {
     match app-id="^waike[.]test$"
     block-out-from "screencast"
 }
+window-rule {
+    match title="^Waike fullscreen test$"
+    open-fullscreen true
+}
 layer-rule {
     match namespace="^waike-workspace-map$"
     block-out-from "screencast" kind="hide"
@@ -618,9 +685,10 @@ layer-rule {
       def layers = {
         val all = msg("layers").map { row =>
           val ns = row("namespace").str
-          if (ns == map || ns == hint || ns == "waike-bar") {
+          if (ns == map || ns == hint) {
             assert(row("layer").str == "Top" && row("keyboard_interactivity").str == "None", row)
           }
+          if (ns == "waike-bar") assert(row("keyboard_interactivity").str == "None", row)
           if (ns == overlay) assert(row("layer").str == "Overlay", row)
           ns -> row("keyboard_interactivity").str
         }
@@ -628,6 +696,8 @@ layer-rule {
         assert(all.count(p => p._1 == map || p._1 == hint) <= 1, "overlapping map and hint")
         all.toMap
       }
+      def railAt(z: String) =
+        msg("layers").exists(r => r("namespace").str == "waike-bar" && r("layer").str == z)
       def grabbed = layers.get(overlay).contains("Exclusive")
       def released = !grabbed
       def idle = !layers.keys.exists(ns => ns == overlay || ns == map || ns == hint)
@@ -639,7 +709,7 @@ layer-rule {
       def passive = layers.get(overlay).contains("None")
       def open(panel: String): Unit = {
         call(nested, bin, "--toggle", panel)
-        eventually(s"$panel keyboard grab")(grabbed)
+        eventually(s"$panel keyboard grab and raised rail")(grabbed && railAt("Overlay"))
       }
       use(startWith(nested, "niri-shell", bin))
       eventually("niri layer")(layers.get("waike-bar").contains("None"))
@@ -648,7 +718,9 @@ layer-rule {
       eventually("workspace capsule")(frame().near(27, 80, accent))
       assert(!osd, "startup layout triggered an OSD")
       call(nested, "niri", "msg", "action", "switch-layout", "next")
-      eventually("layout OSD without a keyboard grab")(passive && osd)
+      eventually("layout OSD without a keyboard grab or raised rail")(
+        passive && osd && railAt("Top")
+      )
       snapshot("osd-layout")
       call(nested, "niri", "msg", "action", "switch-layout", "next")
       eventually("layout OSD expired", 4)(!osd && idle)
@@ -707,10 +779,32 @@ layer-rule {
       }
       println("PASS  Fcitx5 tray registration, input method switch and duplicate refresh")
       val sample = 0x15b875
+      move(900, 450)
+      VirtualInput.window(session, sample, "Waike fullscreen test", 1440, 900) { _ =>
+        def covered = railAt("Top") && frame().near(34, 21, sample)
+        eventually("fullscreen covers the idle rail")(covered)
+        open("settings")
+        eventually("rail visible beside settings in fullscreen") {
+          val image = frame()
+          image.near(34, 21, accent) && image.near(106, 137, accent)
+        }
+        snapshot("fullscreen-settings")
+        click(34, 34)
+        move(900, 450)
+        eventually("rail switches to the narrower hub while raised") {
+          grabbed && railAt("Overlay") && frame().near(700, 400, sample)
+        }
+        call(nested, bin, "--close")
+        eventually("fullscreen covers the rail after the panel exits")(idle && covered)
+      }
+      eventually("normal rail after fullscreen")(
+        msg("windows").isEmpty && frame().near(34, 21, accent)
+      )
+      println("PASS  fullscreen rail promotion and restoration")
       VirtualInput.window(session, sample, "Studio notes") { notes =>
         eventually("test window")(msg("windows").exists(_("app_id").str == "waike.test"))
         move(34, 34)
-        eventually("rail hint on Top")(layers.contains(hint))
+        eventually("rail hint on Top")(layers.contains(hint) && railAt("Top"))
         move(34, 80)
         def previewShows(color: Int) = {
           val image = frame()
@@ -718,7 +812,7 @@ layer-rule {
           image.near(75, 140, accent) && image.near(160, 140, color)
         }
         eventually("window snapshot inside the map without a keyboard grab")(
-          mapOnly && previewShows(sample)
+          mapOnly && railAt("Top") && previewShows(sample)
         )
         snapshot("workspace-snapshot")
         // The outer Sway captures niri's display. Preview a portal cast without changing

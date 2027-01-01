@@ -54,7 +54,17 @@ private object Placement {
     Rect(((area.w - osd.width) / 2).floor, y, osd.width.toFloat, h.toFloat)
   }
 
-  def toast(area: Size, bar: Bar, position: ToastPosition, height: Int): Rect = {
+  /** Prefer the upper corner opposite the rail, then the first free space down that edge. Move the
+   *  whole stack so card layout, animation and input stay in the same coordinates.
+   */
+  def toast(
+      area: Size,
+      bar: Bar,
+      position: ToastPosition,
+      height: Int,
+      avoid: Vector[Rect] = Vector.empty,
+      held: Option[Point] = None,
+  ): Rect = {
     val railLeft = bar.side == Side.Left
     val left = position match {
       case ToastPosition.Auto => !railLeft
@@ -62,14 +72,29 @@ private object Placement {
       case _ => false
     }
     val bottom = position == ToastPosition.BottomLeft || position == ToastPosition.BottomRight
-    val gap = if (left == railLeft && bar.enabled) bar.zone else 6
     val w = area.w.min(376)
-    Rect(
-      if (left) gap.toFloat else area.w - w - gap,
-      if (bottom) area.h - height - 6 else 6,
-      w,
-      height.toFloat,
-    )
+    val maxX = area.w - w
+    val maxY = (area.h - height).max(0)
+    def edge(onLeft: Boolean): Float = {
+      val gap = if (onLeft == railLeft && bar.enabled) bar.zone.toFloat else 6f
+      if (onLeft) gap.min(maxX) else (maxX - gap).max(0)
+    }
+    val y = if (bottom) (maxY - 6).max(0) else 6f.min(maxY)
+    val preferred = Rect(edge(left), y, w, height.toFloat)
+    if (position != ToastPosition.Auto) preferred
+    else
+      held match {
+        case Some(p) => preferred.copy(x = p.x.min(maxX), y = p.y.min(maxY))
+        case None if !avoid.exists(_.intersects(preferred)) => preferred
+        case None =>
+          val starts = y +: avoid.map(r => r.bottom.ceil + 6).sorted
+          val candidates = Iterator(edge(left), edge(!left)).flatMap { x =>
+            starts.iterator.map(top => preferred.copy(x = x, y = top))
+          }
+          candidates
+            .find(r => r.bottom <= area.h - 6 && !avoid.exists(_.intersects(r)))
+            .getOrElse(preferred)
+      }
   }
 
   def hint(area: Size, side: Side, gap: Int, y: Int): Rect =
@@ -93,7 +118,8 @@ private final case class OverlayInput(modal: Boolean, parts: Vector[Placement]) 
   def regions: Vector[Rect] = interactive.flatMap(_._2)
   def hit(point: Point): Option[Plane] =
     interactive.collectFirst { case (role, rects) if rects.exists(_.contains(point)) => role }
-  def origin(role: Plane): Point = parts.find(_.plane == role).fold(Point(0, 0))(_.bounds.origin)
+  def bounds(plane: Plane): Option[Rect] = parts.find(_.plane == plane).map(_.bounds)
+  def origin(plane: Plane): Point = bounds(plane).fold(Point(0, 0))(_.origin)
 }
 
 /** One layer-shell surface per group. All synchronized children latch together at root.commit.

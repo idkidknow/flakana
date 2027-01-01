@@ -233,6 +233,7 @@ terminal = ["foot"]
 - **Monitors** inherit `bar`, `modules` and `wallpaper` values until you override them. Quote names containing dots, as in `[outputs."HDMI.1".bar]`. Set all three module lists together, with at least one module overall and no duplicates.
 - **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. The terminal command defaults to `[]`. While it is empty, the Terminal button opens its settings. For other actions, `[]` hides the button.
 - **Notifications** use the first matching rule. `quiet` keeps a message in the center, `block` drops it and `priority` bypasses Do Not Disturb.
+- **Banner position** defaults to `toast_position = "auto"` under `[notifications]`. Banners start in the upper corner opposite the bar. To avoid a panel, workspace map, bar tooltip or OSD, the stack looks for space farther down that edge, then on the other side. If neither side has room, it stays in its preferred corner. Hovering over a banner or holding down a button on it pauses repositioning. Choosing a specific corner disables automatic placement.
 - **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. If pending changes cannot be saved or the TOML is invalid, the command returns an error and keeps the current settings and panels open. **General → Files** shows the error until the next successful reload, which closes panels and retains notification IDs.
 
 ### How long notifications stay available
@@ -263,7 +264,9 @@ Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/w
 
 ## Desktop services
 
-On each output the bar (`waike-bar`) draws the workspace marker and expanded number strip. The workspace map (`waike-workspace-map`) and bar tooltip (`waike-hint`) take turns beside it on the Top layer. On the Overlay layer, `waike-overlay` stacks panels, notification banners and the OSD in that order, from bottom to top. Switching panels preserves existing banners and OSDs. The wallpaper uses `waike-wallpaper`.
+On each output the bar (`waike-bar`) normally sits on the Top layer and draws the workspace marker and expanded number strip. With layer-shell v2 or later, opening a panel raises that output’s bar to Overlay so you can switch panels over a fullscreen app. The bar returns to Top after the exit animation. Banners and OSDs alone leave it on Top.
+
+The workspace map (`waike-workspace-map`) and bar tooltip (`waike-hint`) take turns on the Top layer. On the Overlay layer, `waike-overlay` stacks panels, notification banners and the OSD in that order, from bottom to top. Switching panels preserves existing banners and OSDs. The wallpaper uses `waike-wallpaper`.
 
 The live shell needs Wayland layer-shell, EGL 1.5, OpenGL ES 3 and installed fonts. Check `NIRI_SOCKET` if workspaces are missing. Commands, notifications, the tray and MPRIS use the session bus. Waike leaves an existing notification server in charge and joins an existing tray watcher.
 
@@ -288,7 +291,7 @@ mill test/integration/smoke.scala
 
 The [Mill scripts](https://mill-build.org/mill/scalalib/script.html) run on the JVM and exercise the Scala Native executable at `out/nativeLink.dest/waike`. Set `WAIKE_BIN` to test another build and `WAIKE_EXAMPLES` to the directory containing `config.example.toml` and `examples/`.
 
-The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_OSD=1` to check OSD settings, custom previews and command copying. Use `WAIKE_ONLY_OVERLAY=1` to check overlay lifetimes, input routing and IME focus. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
+The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_OSD=1` to check OSD settings, custom previews and command copying. Use `WAIKE_ONLY_OVERLAY=1` to check bar layer changes, banner placement, overlay lifetimes, input routing and IME focus. Use `WAIKE_ONLY_MAP=1` to test mixed-scale workspace maps, fullscreen panels and screencast privacy on nested niri. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
 
 For a UI change, start with [the component test](test/src/ExampleSuite.scala). A `Scene` retains focus and animation state by sibling key. [Session](src/shell/Session.scala) sends input to the model and drains worker events on the display loop. Keep Wayland and EGL work on that loop. For a new setting, follow its codec in `src/config/Fields.scala` through the editor in `src/shell/preferences` and the round-trip tests in `test/src/SettingsSuite.scala`.
 
