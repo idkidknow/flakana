@@ -20,6 +20,7 @@ private[waike] final class PanelView(
     val popup: Popup,
     screen: Size,
     val metrics: Metrics,
+    previous: Option[Rect] = None,
 ) {
   private val theme = state.theme
   private[panels] val words = state.labels
@@ -53,16 +54,14 @@ private[waike] final class PanelView(
     else 392f
   private[panels] val width =
     (screen.w - (if (bar.enabled) bar.zone else 0) - 14).max(1).min(maxWidth)
-  private val limit =
-    if (popup.panel == Panel.Settings) 40f.min(screen.h * .06f)
-    else (bar.margin + theme.radius * 1.75f + 6).min(screen.h * .12f)
-  private[panels] val available = (screen.h - 2 * limit).max(1)
+  private val attachment = Attachment(bar, screen.h, theme.radius.toFloat)
+  private[panels] val available = attachment.available
   private val hubHeight = available.min(605)
   private val verticalPad = if (popup.panel.inHub && available < 480) 12f else 20f
   private val hubHeader =
     2 * verticalPad + PanelView.tabHeight + PanelView.queryHeight + 2 * PanelView.hubGap
   private[panels] val homeSpace = hubHeight - hubHeader
-  private val settingsHeight = available.min(724)
+  private val settingsHeight = attachment.place((screen.h - 724) / 2, 724, previous).height
   private[panels] val results = popup.results(state)
   def selectedKey: Option[String] = results.lift(popup.selected).map(_.key)
 
@@ -97,10 +96,11 @@ private[waike] final class PanelView(
       if (bar.side == Side.Left) (if (bar.enabled) rail.right else 0f)
       else (if (bar.enabled) rail.x else screen.w) - width
     val placement = if (popup.panel.inHub) hubHeight else h
-    val y =
-      if (popup.panel == Panel.Settings) (screen.h - placement) / 2
-      else (anchor - placement / 2).max(limit).min(screen.h - limit - placement)
-    Rect(x, y, width, h)
+    val center = if (popup.panel == Panel.Settings) screen.h / 2 else anchor
+    // Keep the hub header anchored while search results and tabs change height.
+    val fixed = attachment.place(center - placement / 2, placement, previous)
+    val span = if (h == placement) fixed else attachment.place(fixed.y, h, previous)
+    Rect(x, span.y, width, span.height)
   }
 
   private[panels] def close = widgets.iconButton(

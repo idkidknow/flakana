@@ -605,8 +605,8 @@ Exec=${run("which", "touch")} $marker
       click(1440 + 840, 175)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
       click(1440 + 1128, 103, 2)
-      eventually("right-hand strip at fractional scale")(frame(secondary).near(1121, 164, lavender))
-      click(1440 + 1128, 164)
+      eventually("right-hand strip at fractional scale")(frame(secondary).near(1121, 152, lavender))
+      click(1440 + 1128, 152)
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 902))))
       toggle("home")
       run("wtype", "-s", "100", "termi", "-M", "alt", "-k", "Down", "-m", "alt")
@@ -626,13 +626,13 @@ Exec=${run("which", "touch")} $marker
       val left = frame().rgb(150, 460)
       run(bin, "--toggle", "calendar")
       eventually("niri focus takes precedence over pointer")(
-        frame(secondary).near(780, 225, surface)
+        frame(secondary).near(780, 270, surface)
       )
       assert(frame().near(150, 460, left))
       sway(s"output $secondary disable")
       pause(450)
       run(bin, "--toggle", "calendar")
-      eventually("fallback after unplug with open popup")(frame().near(90, 478, surface))
+      eventually("fallback after unplug with open popup")(frame().near(90, 522, surface))
       closePanel()
       sway(s"output $secondary enable")
       eventually("secondary restored")(frame(secondary).near(1121, 103, accent))
@@ -888,8 +888,8 @@ layer-rule {
             eventually("snapshots stay bright and the viewport covers the right window") {
               val image = frame()
               image.near(220, 108, sample) && image.near(180, 208, blue) &&
-              image.near(470, 208, violet) && !image.near(120, 293, accent) &&
-              image.near(550, 293, accent)
+              image.near(470, 208, violet) && !image.near(120, 289, accent) &&
+              image.near(550, 289, accent)
             }
             snapshot("workspace-snapshots")
             assert(msg("casts").isEmpty, "one-shot previews should not start a screencast")
@@ -901,8 +901,8 @@ layer-rule {
             eventually("pan left without reopening the map or moving the snapshots") {
               val image = frame()
               msg("windows").exists(w => w("title").str == "Editor" && w("is_focused").bool) &&
-              image.near(27, 228, accent) && image.near(120, 293, accent) &&
-              !image.near(550, 293, accent) && image.near(470, 208, violet)
+              image.near(27, 228, accent) && image.near(120, 289, accent) &&
+              !image.near(550, 289, accent) && image.near(470, 208, violet)
             }
             snapshot("workspace-pan-left")
             click(34, 108)
@@ -981,7 +981,7 @@ layer-rule {
         click(34, 34)
         eventually("logo opens hub")(grabbed)
         pause(300)
-        click(386, 94)
+        click(386, 50)
         pause(150)
         assert(grabbed)
         click(34, 34)

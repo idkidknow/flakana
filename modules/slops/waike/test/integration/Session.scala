@@ -281,7 +281,7 @@ final class Session private (val root: os.Path, val env: Map[String, String]) {
   }
   def visible(output: String = primary): Boolean =
     if (output == primary) frame().near(111, 136, accent, 25)
-    else frame(output).near(331, 88, accent, 25)
+    else frame(output).near(331, 48, accent, 25)
   def showSettings(output: String = primary): Unit = {
     toggle("settings", output)
     eventually(s"settings ready on $output")(visible(output))

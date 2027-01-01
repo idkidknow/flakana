@@ -240,24 +240,28 @@ object VirtualInput {
       } finally c.close(fds(0))
     }
 
-  def pointer(s: Session)(test: ((Int, Int) => Unit) => Unit): Unit =
+  final class Drag private[VirtualInput] (event: (Int, Int, Int) => Unit) {
+    def apply(dx: Int, dy: Int, beforeRelease: => Unit = ()): Unit = {
+      event(2, 0x110, 1)
+      try {
+        for (i <- 1 to 12) {
+          def delta(d: Int) = math.round(d * 256 * i / 12f) - math.round(d * 256 * (i - 1) / 12f)
+          pause(17)
+          event(0, delta(dx), delta(dy))
+        }
+        beforeRelease
+      } finally event(2, 0x110, 0)
+    }
+  }
+
+  def pointer(s: Session)(test: Drag => Unit): Unit =
     devices(s, "zwlr_virtual_pointer_manager_v1") { client =>
       client.send(4, 0, ints(0, 5))
       def event(op: Int, a: Int, b: Int): Unit = {
         client.send(5, op, ints(time, a, b))
         client.send(5, 4, Array.emptyByteArray)
       }
-      def drag(dx: Int, dy: Int): Unit = {
-        event(2, 0x110, 1)
-        try
-          for (i <- 1 to 12) {
-            def delta(d: Int) = math.round(d * 256 * i / 12f) - math.round(d * 256 * (i - 1) / 12f)
-            pause(17)
-            event(0, delta(dx), delta(dy))
-          }
-        finally event(2, 0x110, 0)
-      }
-      test(drag)
+      test(new Drag(event))
     }
 
   def keyboard(s: Session)(test: ((Seq[Int], Int) => Unit) => Unit): Unit =

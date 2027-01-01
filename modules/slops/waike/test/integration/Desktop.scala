@@ -35,7 +35,7 @@ accent="#ffa077"
     move(34, 34)
     eventually("hover label")(frame().near(70, 62, background))
     click(34, 34)
-    def hub = frame().near(180, 90, surface)
+    def hub = frame().near(180, 45, surface)
     eventually("home tab via logo")(hub)
     pause(250)
     click(34, 34)
@@ -71,7 +71,7 @@ accent="#ffa077"
       "Return",
     )
     eventually("launch desktop entry")(os.exists(root / "activated"))
-    eventually("focus returned after activation")(frame().near(420, 90, before.rgb(420, 90)))
+    eventually("focus returned after activation")(frame().near(420, 45, before.rgb(420, 45)))
     toggle("calendar", secondary)
     assert(frame(secondary).near(780, 225, surface))
     key("Escape")
@@ -126,21 +126,21 @@ accent="#ffa077"
       peer.expect("menu 7 clicked")
       pause(300)
       toggle("media")
-      click(196, 740)
-      click(256, 740)
+      click(196, 784)
+      click(256, 784)
       peer.expect("status Playing")
       assert(!peer.received("unsupported previous"))
-      click(256, 703)
+      click(256, 747)
       peer.expect("seek /Tracks/One")
       Services(session, Service.Other) { other =>
-        eventually("player picker", 4)(frame().near(362, 415, surface))
-        click(370, 418)
+        eventually("player picker", 4)(frame().near(362, 459, surface))
+        click(370, 462)
         pause(150)
-        click(256, 740)
+        click(256, 784)
         other.expect("status Playing")
       }
       pause(200)
-      click(256, 740)
+      click(256, 784)
       peer.expect("status Paused")
       closePanel()
     }
@@ -251,7 +251,7 @@ duration_ms = 400"""
         val view = frame()
         // The clock overlays the image with 56% of #0c1424, including the right edge.
         val shaded = 0x642b54
-        view.near(443, 248, shaded) && view.near(110, 204, shaded)
+        view.near(443, 204, shaded) && view.near(110, 160, shaded)
       }
       closePanel()
       showSettings()

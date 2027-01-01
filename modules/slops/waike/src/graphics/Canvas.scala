@@ -216,6 +216,7 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
     f(p)
   }
   def clip(r: Rect): Unit = bounds(r)(sk_canvas_clip_rect_with_operation(native, _, 1, false))
+  def clipOut(r: Rect): Unit = bounds(r)(sk_canvas_clip_rect_with_operation(native, _, 0, false))
 
   def roundClip(r: Rect, radius: Float): Unit = {
     val shape = checked("SkRRect", sk_rrect_new())
@@ -295,15 +296,21 @@ final class Canvas private[graphics] (native: Handle, graphics: Graphics) extend
     }
   }
 
-  def path(color: Color, stroke: Float = 0)(build: Path => Unit): Unit = {
+  private def withPath(build: Path => Unit)(use: Handle => Unit): Unit = {
     val builder = checked("SkPathBuilder", sk_pathbuilder_new())
     try {
       build(new Path(builder))
       val p = checked("SkPath", sk_pathbuilder_detach_path(builder))
-      try sk_canvas_draw_path(native, p, paint(color, stroke))
+      try use(p)
       finally sk_path_delete(p)
     } finally sk_pathbuilder_delete(builder)
   }
+
+  def path(color: Color, stroke: Float = 0)(build: Path => Unit): Unit =
+    withPath(build)(p => sk_canvas_draw_path(native, p, paint(color, stroke)))
+
+  def clipPath(outside: Boolean, aa: Boolean)(build: Path => Unit): Unit =
+    withPath(build)(p => sk_canvas_clip_path_with_operation(native, p, if (outside) 0 else 1, aa))
 
   /** Path data is in a 24 by 24 view box. A zero stroke fills it. */
   def icon(data: String, r: Rect, color: Color, stroke: Float = 1.8f): Unit = saved {

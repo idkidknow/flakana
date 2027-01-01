@@ -206,7 +206,7 @@ private[waike] object Preview {
       if (profile.enabled || model.popup.isDefined) {
         val screen = new Screen(name, profile, theme, c)
         screen.update(model, size, size, Size(360, 100), 0)
-        screen.paintRail(c, 300000000L)
+        screen.paintRail(c, 300000000L, screen.advanceSheet(300000000L))
         screen.paintSheet(c, 300000000L)
       }
     }

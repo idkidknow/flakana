@@ -11,7 +11,7 @@ import io.github.edadma.toml.{TomlParser, TomlValue}
 import scala.util.Using
 import ujson.{Arr, Obj, Value}
 
-final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
+final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
   import session.*
   private val profile = root / "preferences.toml"
   private val text = config + "\n[gui]\nfixed = [\"services.network\", \"bar.side\"]\n"
@@ -88,6 +88,22 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
       assert(local("theme.palettes")("value")(palette)("accent").str == "#FFBC73")
       ctrl("z")
       eventually("undo palette")(ready)
+      // Sample bare background on both sides of the join before releasing the slider.
+      val initialColor = frame().rgb(65, 275)
+      move(720, 700)
+      pause(80)
+      dragPointer(
+        -90,
+        0, {
+          eventually("opacity changes on the settings panel and rail during a drag") {
+            val image = frame()
+            !image.near(65, 275, initialColor, 25) && image.near(55, 275, image.rgb(65, 275), 3)
+          }
+          snap("opacity-drag")
+        },
+      )
+      ctrl("z")
+      eventually("undo opacity drag")(frame().near(65, 275, initialColor, 2))
       find("modules.tray_limit")
       back()
       key("Return")
@@ -758,7 +774,7 @@ HEADLESS-2 = ["bar.margin"]
       assert(screen("bar.width")("value").num == 49 && screen("bar.margin")("value").num == 1)
       eventually("local wallpaper and rail") {
         val image = frame(secondary)
-        image.near(1114, 21, accent) && !image.near(331, 88, accent, 25) && dunes
+        image.near(1114, 21, accent) && !image.near(331, 48, accent, 25) && dunes
       }
       val next = root / "new-link"
       os.symlink(next, second)

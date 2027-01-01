@@ -72,6 +72,8 @@ private[waike] object Skia {
   def sk_canvas_clear(canvas: Handle, color: Int): Unit = extern
   def sk_canvas_translate(canvas: Handle, x: Float, y: Float): Unit = extern
   def sk_canvas_scale(canvas: Handle, sx: Float, sy: Float): Unit = extern
+  def sk_canvas_clip_path_with_operation(canvas: Handle, path: Handle, op: Int, aa: Boolean): Unit =
+    extern
   def sk_canvas_clip_rect_with_operation(
       canvas: Handle,
       rect: Ptr[Float],

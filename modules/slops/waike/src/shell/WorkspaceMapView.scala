@@ -1,6 +1,5 @@
 package waike.shell
 
-import waike.config.Bar
 import waike.desktop.Window
 import waike.graphics.*
 import waike.ui.Palette
@@ -23,7 +22,6 @@ private[shell] object WorkspaceMapView {
     if (f.spread > 0) c.saved {
       c.clip(f.strip)
       c.opacity(f.strip, f.spread * motion.amount) {
-        c.rect(f.strip, p.base)
         val width = (f.rail.w - 12).min(38)
         val pill = Rect(f.rail.cx - width / 2, f.body.y, width, f.body.h)
         c.rect(pill, p.surface, 19)
@@ -68,7 +66,7 @@ private[shell] object WorkspaceMapView {
       c: Canvas,
       f: Frame,
       state: Model,
-      bar: Bar,
+      shape: Attachment.Shape,
       motion: WorkspaceMotion,
       images: Map[Long, WindowImage],
   ): Unit = {
@@ -78,7 +76,7 @@ private[shell] object WorkspaceMapView {
     val r = f.panel
     val geometry = motion.geometry
 
-    Chrome.attached(c, r, bar.side, theme, motion.amount) {
+    Chrome.attached(c, shape, theme) {
       val button = f.toggle
       val header = Rect(r.x + 16, button.y, (button.x - r.x - 24).max(1), button.h)
       val pointed = motion.pointed

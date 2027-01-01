@@ -242,21 +242,14 @@ private final class Monitor(
     }
   }
 
-  private def hintPart(area: Size, model: Model, tip: Tooltip, y: Int): Part = {
-    val r = Placement.hint(area, bar.side, bar.width + bar.margin - 1, y)
-    Part(
-      Placement(Plane.Hint, r),
-      screen.hintDirty,
-      c => {
-        val amount = screen.hintAmount
-        c.saved {
-          c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
-          c.opacity(r.size.bounds, amount)(
-            Chrome.hint(c, r.size, bar.side, model.theme, tip, screen.hintDetail)
-          )
+  private def hintPart(area: Size, model: Model, tip: Tooltip, hint: Chrome.Hint): Part = {
+    val r = Placement.hint(area, bar.side, hint.shape.panel)
+    Part.attached(Placement(Plane.Hint, r, occupied = Some(hint.shape.panel)), screen.hintDirty) {
+      c =>
+        c.opacity(r, screen.hintAmount) {
+          Chrome.paintHint(c, hint, model.theme, tip, screen.hintDetail, screen.hintAmount)
         }
-      },
-    )
+    }
   }
 
   /** One Top slot beside the rail. Replacing its role creates a new namespace. Both surfaces draw
@@ -265,6 +258,7 @@ private final class Monitor(
   private def drawBar(model: Model, now: Long, images: Map[Long, WindowImage]): IO[Unit] =
     IO.defer {
       workspaceMap.tick(now, model, model.popup.nonEmpty || screen.showing)
+      val sheet = screen.advanceSheet(now)
       screen.showHint(now)
       val hint = screen.railHint.filterNot(_ => workspaceMap.visible)
       val role = if (workspaceMap.visible) Role.WorkspaceMap else Role.Hint
@@ -276,23 +270,44 @@ private final class Monitor(
         )
         ready = top.current.filter(_.layer.size.w > 0)
         frame = ready.filter(_.layer.role == Role.WorkspaceMap).map { r =>
-          workspaceMap.frame(now, model, r.layer.size, images.keySet)
+          val f = workspaceMap.frame(now, model, r.layer.size, images.keySet)
+          f -> workspaceMap.attachment(f, model, r.layer.size)
         }
-        _ <- rail.draw(screen.rail.needsFrame || workspaceMap.railChanged(frame)) { c =>
-          screen.paintRail(c, now)
-          workspaceMap.paintRail(c, model, frame, screen.railBounds)
+        tooltip = ready.flatMap(r =>
+          hint.map { (tip, y) =>
+            tip -> Chrome.hint(
+              platform.graphics,
+              r.layer.size,
+              bar,
+              model.theme,
+              tip,
+              y,
+              screen.hintDetail,
+            )
+          }
+        )
+        shape = sheet.orElse(frame.map(_._2).filter(_.width > 0)).orElse(tooltip.map(_._2.shape))
+        _ <- rail.draw(screen.railNeedsFrame(shape) || workspaceMap.railChanged(frame.map(_._1))) {
+          c =>
+            screen.paintRail(
+              c,
+              now,
+              shape,
+              frame.flatMap(f => workspaceMap.covered(f._1, screen.railBounds)),
+            )
+            workspaceMap.paintRail(c, model, frame.map(_._1), screen.railBounds)
         }
         _ <- ready.traverse_ { r =>
           val area = r.layer.size
           val part = frame
-            .map { f =>
+            .map { (f, attachment) =>
               val bounds = Placement.attached(area, workspaceMap.bufferBounds(f), bar.side)
               val at = Placement(Plane.WorkspaceMap, bounds, workspaceMap.input(f))
               Part.attached(at, workspaceMap.changed(model, f))(
-                workspaceMap.paint(_, model, f, images)
+                workspaceMap.paint(_, model, f, attachment, images)
               )
             }
-            .orElse(hint.map((tip, y) => hintPart(area, model, tip, y)))
+            .orElse(tooltip.map((tip, h) => hintPart(area, model, tip, h)))
           r.draw(part.toVector, modal = false)
         }
       } yield ()
@@ -320,7 +335,7 @@ private final class Monitor(
       val avoid = Vector(
         Option.when(screen.showing)(screen.panelBounds),
         workspaceMap.occupiedBounds,
-        top.current.flatMap(_.routing.bounds(Plane.Hint)),
+        top.current.flatMap(_.routing.occupied(Plane.Hint)),
         indicator.map(_._2),
       ).flatten
       // Use the last committed origin, even if the child was waiting for its frame callback.

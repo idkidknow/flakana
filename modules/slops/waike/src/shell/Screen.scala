@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Bar, Module, Side, Theme}
+import waike.config.{Bar, Module, Theme}
 import waike.graphics.*
 import waike.shell.panels.PanelView
 import waike.ui.*
@@ -12,7 +12,6 @@ private[waike] final class Screen(
     metrics: Metrics,
 ) {
   private var theme = initialTheme
-  private var panelTheme = theme
   val rail = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private val settingsPositions = new preferences.SettingsPanel.Positions
@@ -46,6 +45,8 @@ private[waike] final class Screen(
   def toastAt(p: Point): Option[Int] = stack.at(p)
   private var anchorY = Option.empty[Float]
   private val reveal = new Spring()
+  private var sheetShape = Option.empty[Attachment.Shape]
+  private var railShape = Option.empty[Attachment.Shape]
   private def progress = reveal.value
   private var over = Option.empty[Scene[Message]]
   private case class Dwell(key: String, showAt: Long, expandAt: Long)
@@ -129,10 +130,8 @@ private[waike] final class Screen(
       .filter(_.panel == Panel.Settings)
       .flatMap(_.editor)
       .exists(_.transitionEnd > sheetTime)
-  def visibleBounds: Rect = {
-    val w = drawn.w * progress
-    if (bar.side == Side.Right) drawn.copy(x = drawn.right - w, w = w) else drawn.copy(w = w)
-  }
+  private var visible = Rect(0, 0, 0, 0)
+  def visibleBounds: Rect = visible
   def contentOrigin: Point = origin
 
   def paintedFrame(now: Long): Rect = geometry.advance(now)
@@ -205,7 +204,6 @@ private[waike] final class Screen(
     }
     current.foreach { popup =>
       val settings = popup.panel == Panel.Settings
-      panelTheme = if (settings) theme.copy(opacity = theme.opacity.max(.96f)) else theme
       if (settings && last.isEmpty) sheet.reset()
       val dirty =
         if (settings)
@@ -214,8 +212,9 @@ private[waike] final class Screen(
       if (resized || dirty) {
         val previousFrame = paintedFrame(now)
         val oldSize = frame.size
-        val panel = new PanelView(state, popup, area, metrics)
         val sameHub = popup.panel.inHub && last.exists(_.panel.inHub)
+        val prior = Option.when(!resized && (sameHub || last.exists(_.panel == popup.panel)))(frame)
+        val panel = new PanelView(state, popup, area, metrics, prior)
         val switchingTab = sameHub && last.exists(_.panel != popup.panel)
         if ((!sameHub && last.forall(_.panel != popup.panel)) || resized || anchorY.isEmpty)
           anchorY = Some(anchor(popup, area))
@@ -280,39 +279,72 @@ private[waike] final class Screen(
     previous = Some(state)
   }
 
-  def paintRail(c: Canvas, now: Long): Unit = {
+  /** Compute both halves before either surface draws. A delayed frame callback still needs the last
+   *  change even when the spring has already settled.
+   */
+  def advanceSheet(now: Long): Option[Attachment.Shape] = {
+    val wasShowing = showing
+    reveal.advance(now)
+    val next = Option.when(showing && progress > 0) {
+      Attachment(bar, sheetSize.h, theme.radius.toFloat)
+        .shape(sheetSize.w, paintedFrame(now), progress)
+    }
+    if (next != sheetShape) sheet.invalidate()
+    sheetShape = next
+    if (wasShowing && !showing) sheet.reset()
+    next
+  }
+
+  def railNeedsFrame(shape: Option[Attachment.Shape]): Boolean =
+    rail.needsFrame || shape != railShape
+
+  def paintRail(
+      c: Canvas,
+      now: Long,
+      shape: Option[Attachment.Shape],
+      covered: Option[(Rect, Float)] = None,
+  ): Unit = {
+    railShape = shape
     rail.advance(now)
-    if (bar.enabled) rail.paint(c)
+    if (bar.enabled) {
+      Chrome.background(c, railSize, bar, theme, shape)
+      // Fade the covered modules, never paint a rectangular patch over the shared background.
+      covered match {
+        case None => rail.paint(c)
+        case Some((strip, amount)) =>
+          c.saved { c.clipOut(strip); rail.paint(c) }
+          if (amount < 1) c.saved {
+            c.clip(strip)
+            c.opacity(strip, 1 - amount)(rail.paint(c))
+          }
+      }
+    }
   }
 
   private def railHintsEnabled = bar.enabled && !showing && !previous.exists(_.popup.isDefined)
 
-  def railHint: Option[(Tooltip, Int)] =
-    hint.filter(h => h.scene == rail && railHintsEnabled).map { h =>
-      val y = (h.anchor.cy - Chrome.hintHeight / 2).min(railSize.h - Chrome.hintHeight).max(0).round
-      (h.tip, y)
-    }
+  def railHint: Option[(Tooltip, Float)] =
+    hint.filter(h => h.scene == rail && railHintsEnabled).map(h => h.tip -> h.anchor.cy)
 
   def paintSheet(c: Canvas, now: Long): Unit = {
     // A delayed frame callback must still paint the end of a transition preview.
     sheetTime = now
-    reveal.advance(now)
     sheet.advance(now)
     val alpha = blend.advance(now)
-    drawn = paintedFrame(now)
-    val offset = drawn.w * (1 - progress) * (if (bar.side == Side.Right) 1 else -1)
-    origin = Point(drawn.x + offset, drawn.y + (1 - alpha) * 5)
-    Chrome.attached(c, drawn, bar.side, panelTheme, progress) {
-      c.translate(drawn.x, drawn.y + (1 - alpha) * 5)
-      c.opacity(frame.size.bounds, alpha)(sheet.paint(c))
+    visible = sheetShape.fold(Rect(0, 0, 0, 0))(_.visible)
+    sheetShape.foreach { s =>
+      drawn = s.panel
+      origin = Point(drawn.x + s.slide, drawn.y + (1 - alpha) * 5)
+      Chrome.attached(c, s, theme) {
+        c.translate(drawn.x, origin.y)
+        c.opacity(frame.size.bounds, alpha)(sheet.paint(c))
+      }
     }
-    // Release closures retaining the undo history after the exit animation.
-    if (!showing) sheet.reset()
     if (progress == 1) hint.filter(_.scene == sheet).foreach { h =>
       val anchor = h.anchor.offset(origin.x, origin.y)
       c.saved {
         c.translate(0, (if (anchor.y >= drawn.y + 52) 4 else -4) * (1 - hintAmount))
-        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, panelTheme, h.tip, anchor, hintDetail))
+        c.opacity(drawn, hintAmount)(Chrome.bubble(c, drawn, theme, h.tip, anchor, hintDetail))
       }
     }
   }

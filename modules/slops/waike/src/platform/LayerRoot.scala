@@ -4,7 +4,7 @@ import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import waike.config.{Bar, OsdPosition, OsdSettings, Side, ToastPosition}
 import waike.graphics.*
-import waike.shell.Chrome
+import waike.shell.{Chrome, Contour}
 import wayland4s.cats.client.protocol.*
 import wayland4s.protocols.cats.client.wp.viewporter.*
 
@@ -17,7 +17,12 @@ private enum Plane(val role: Role) {
   case Indicator extends Plane(Role.Overlay)
 }
 
-private final case class Placement(plane: Plane, bounds: Rect, input: Vector[Rect] = Vector.empty)
+private final case class Placement(
+    plane: Plane,
+    bounds: Rect,
+    input: Vector[Rect] = Vector.empty,
+    occupied: Option[Rect] = None,
+)
 private final case class Part(at: Placement, dirty: Boolean, paint: Canvas => Unit)
 
 private object Part {
@@ -36,10 +41,12 @@ private object Placement {
 
   /** Reserve room for attached corners and tooltips across panel transitions. */
   def attached(area: Size, panel: Rect, side: Side, reserve: Size = Size(0, 0)): Rect = {
-    val w = area.w.min((panel.w.max(reserve.w) + 156).max(600).ceil)
-    val h = area.h.min((panel.h.max(reserve.h) + 132).max(740).ceil)
-    val offset = if (side == Side.Left) panel.x - 2 else panel.right + 2 - w
-    val x = offset.max(0).min(area.w - w).floor
+    // Align the two buffers to the same output edge, including the rail end cap that the
+    // panel completes. Leave room for the desktop return and shadow at the far edge.
+    val gap = if (side == Side.Left) panel.x else area.w - panel.right
+    val w = area.w.min((panel.w.max(reserve.w) + gap + Contour.tipPadding).max(600).ceil)
+    val h = area.h.min((panel.h.max(reserve.h) + 2 * Contour.endPadding).max(740).ceil)
+    val x = if (side == Side.Left) 0f else area.w - w
     val y = (panel.cy - h / 2).max(0).min(area.h - h).floor
     Rect(x, y, w, h)
   }
@@ -97,13 +104,17 @@ private object Placement {
       }
   }
 
-  def hint(area: Size, side: Side, gap: Int, y: Int): Rect =
+  def hint(area: Size, side: Side, panel: Rect): Rect = {
+    val gap = if (side == Side.Left) panel.x else area.w - panel.right
+    val w = area.w.min(Chrome.hintWidth + gap + Contour.railPadding)
+    val h = area.h.min(Chrome.hintHeight.toFloat + 2 * Contour.endPadding)
     Rect(
-      if (side == Side.Left) gap.toFloat else area.w - gap - Chrome.hintWidth,
-      y.toFloat,
-      Chrome.hintWidth.toFloat,
-      Chrome.hintHeight.toFloat,
+      if (side == Side.Left) 0f else area.w - w,
+      (panel.cy - h / 2).max(0).min(area.h - h).floor,
+      w,
+      h,
     )
+  }
 }
 
 /** Only the root receives seat events. Use exactly the rectangles sent to wl_region. */
@@ -119,6 +130,7 @@ private final case class OverlayInput(modal: Boolean, parts: Vector[Placement]) 
   def hit(point: Point): Option[Plane] =
     interactive.collectFirst { case (role, rects) if rects.exists(_.contains(point)) => role }
   def bounds(plane: Plane): Option[Rect] = parts.find(_.plane == plane).map(_.bounds)
+  def occupied(plane: Plane): Option[Rect] = parts.find(_.plane == plane).flatMap(_.occupied)
   def origin(plane: Plane): Point = bounds(plane).fold(Point(0, 0))(_.origin)
 }
 

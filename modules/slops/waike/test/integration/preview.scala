@@ -99,12 +99,65 @@ network = false
     )
     val fingerprints = pages.map { page =>
       val image = render(config, "--panel", "settings", "--page", page)
-      assert(image.rgb(106, 88) == accent, page)
+      assert(image.rgb(106, 56) == accent, page)
       assert((0 until 760 by 40).forall(y => image.getRGB(970, y) == plain.getRGB(970, y)), page)
       // Compare the body alone so a highlighted navigation tab cannot distinguish two pages.
       java.util.Arrays.hashCode(image.getRGB(290, 114, 551, 493, null, 0, 551))
     }
     assert(fingerprints.distinct.size == pages.size, "indistinguishable settings pages")
+    val joints = root / "joints.toml"
+    for (side <- List("left", "right"); margin <- List(0, 6, 40)) {
+      os.write.over(
+        joints,
+        s"""[bar]
+side = "$side"
+width = 48
+margin = $margin
+[theme]
+radius = 32
+opacity = 60
+[wallpaper]
+source = "#F4EEE9"
+""",
+      )
+      for (scale <- List(1.0, 1.25, 1.5)) {
+        def check(panel: String): Unit = {
+          val image =
+            render(joints, "--panel", panel, "--size", "780x660", "--scale", scale.toString)
+          def x(dx: Int) = {
+            val x = ((48 + margin + dx) * scale).toInt
+            if (side == "left") x else image.getWidth - 1 - x
+          }
+          def pixel(dx: Int, y: Int) = image.rgb(x(dx), (y * scale).toInt)
+          // Compare both sides of the split, as well as the two pixels on the seam itself.
+          for (y <- List(220, 355)) {
+            val reference = pixel(6, y)
+            // 60% Night background (#181E29) over #F4EEE9, including the settings panel.
+            assert(image.near(x(6), (y * scale).toInt, 0x707176, 1), s"$panel ignored opacity")
+            for (dx <- -3 to 3)
+              assert(
+                image.near(x(dx), (y * scale).toInt, reference, 1),
+                s"$panel $side $margin $scale at ($dx, $y)",
+              )
+          }
+          if (panel == "settings" && margin == 40) {
+            assert(pixel(0, 12) == 0xf4eee9)
+            assert(pixel(0, 648) == 0xf4eee9)
+            assert(image.near(x(-2), (44 * scale).toInt, pixel(6, 44), 1))
+          }
+          if (panel == "calendar" && margin == 0) {
+            val idle = render(joints, "--size", "780x660", "--scale", scale.toString)
+            for (dx <- -1 to 20) {
+              val y = (9 * scale).toInt
+              assert(image.near(x(dx), y, idle.rgb(x(dx), y), 1), "idle edge changed")
+            }
+          }
+        }
+        check("settings")
+        check("calendar")
+      }
+    }
+    println("PASS  continuous rail joints at both edges and fractional scales")
     val tiny = render(
       fjord,
       "--size",

@@ -467,6 +467,6 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       .keyed("rail-background")
       .onSecondary(Toggle(Panel.Settings))
     val background = if (state.popup.nonEmpty) area.onClick(Close) else area
-    stack((background +: all)*).behind((c, _, _) => Chrome.background(c, bounds, bar, theme))
+    stack((background +: all)*)
   }
 }

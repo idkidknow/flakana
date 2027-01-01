@@ -263,6 +263,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       width(false) * (1 - spread) + width(true) * spread,
       modules,
       offset,
+      state.theme.radius.toFloat,
     )
     val frame = layout(motion.spread, motion.offset(index))
     val animate = state.theme.motion && !jump && painted.forall(_.rail == frame.rail)
@@ -298,11 +299,19 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   }
 
   def input(frame: Frame): Vector[Rect] = Option.unless(motion.closing)(frame.panel).toVector
+  def attachment(frame: Frame, state: Model, area: Size): Attachment.Shape =
+    Attachment(state.bar(name), area.h, state.theme.radius.toFloat)
+      .shape(area.w, frame.panel, motion.amount)
   def bufferBounds(frame: Frame): Rect = reserved.getOrElse(frame.panel)
   def occupiedBounds: Option[Rect] = reserved.orElse(painted.map(_.panel))
 
   def railChanged(frame: Option[Frame]): Boolean =
     frame != paintedRail || (frame.isDefined && (motion.moving || railDirty))
+
+  def covered(frame: Frame, railBounds: Rect): Option[(Rect, Float)] = {
+    val amount = frame.spread * motion.amount
+    Option.when(amount > 0)(frame.strip.copy(x = railBounds.x) -> amount)
+  }
 
   def paintRail(c: Canvas, state: Model, frame: Option[Frame], railBounds: Rect): Unit = {
     paintedRail = frame
@@ -320,11 +329,17 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
       m.theme != state.theme || m.apps != state.apps || m.settings != state.settings
     )
 
-  def paint(c: Canvas, state: Model, frame: Frame, images: Map[Long, WindowImage]): Unit = {
+  def paint(
+      c: Canvas,
+      state: Model,
+      frame: Frame,
+      shape: Attachment.Shape,
+      images: Map[Long, WindowImage],
+  ): Unit = {
     painted = Some(frame)
     previous = Some(state)
     dirty = motion.moving
-    slide = offset(frame)
-    WorkspaceMapView.paint(c, frame, state, state.bar(name), motion, images)
+    slide = shape.slide
+    WorkspaceMapView.paint(c, frame, state, shape, motion, images)
   }
 }

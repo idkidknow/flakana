@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Bar, Side}
+import waike.config.{Bar, Side, Theme}
 import waike.desktop.{Window, Workspace}
 import waike.graphics.*
 
@@ -237,6 +237,7 @@ private[shell] object WorkspaceLayout {
       toggleWidth: Float,
       modules: Vector[Rect] = Vector.empty,
       aimOffset: Float = 0,
+      radius: Float = Theme().radius.toFloat,
   ): Frame = {
     val rail = Chrome.rail(area, bar)
     val bySpace = windows.groupBy(_.workspace)
@@ -246,7 +247,8 @@ private[shell] object WorkspaceLayout {
     val preferred = (560f + (widest - 5).max(0) * 68f).min(760)
     val width = (area.w - bar.margin - bar.width - 12).max(1).min(preferred)
     val x = if (bar.side == Side.Left) rail.right else rail.x - width
-    val height = (area.h - 84).max(1)
+    val attachment = Attachment(bar, area.h, radius)
+    val height = (attachment.available - 60).max(1)
     val main = (width * .34f).max(120).min(maxRowHeight).min(height * .62f)
     val nearby = ((height - main - 16) / 2).min(44).max(0)
     // The expanded map has one resting geometry per output. Only explicit user scrolling
@@ -275,21 +277,27 @@ private[shell] object WorkspaceLayout {
     }
     val positions = heights.scanLeft(0f)((y, h) => y + h + mix(8, gap))
     val above = aim.min(1) * (nearby + 8)
-    val below = (spaces.size - 1 - aim).min(1) * (nearby + 8)
     val fullHeight = full.sum + (spaces.size - 1) * gap
-    val compact = main + above + below
     val expanded = fullHeight.min(height)
-    val visible = mix(compact, expanded)
     val overflow = (fullHeight - height).max(0)
     val scroll = offset.getOrElse(0f).max(0).min(overflow)
     val origin = mix(aim * (nearby + 8) - above, scroll)
     val focusY = anchor.cy + (aim - index) * anchor.h
-    def clamp(y: Float, h: Float) = y.min(area.h - h - 72).max(12)
+    // Snap each resting row before interpolating. Crossing the snap threshold while the pointer
+    // travels over the numbers must not make the whole map jump.
+    def preview(i: Int): Attachment.Span = {
+      val before = if (i > 0) nearby + 8 else 0f
+      val after = if (i < spaces.size - 1) nearby + 8 else 0f
+      val y = anchor.cy + (i - index) * anchor.h - 48 - before - main / 2
+      attachment.place(y, 60 + before + main + after)
+    }
+    val a = preview(aim.toInt)
+    val b = preview(aim.ceil.toInt)
+    def between(x: Float, y: Float) = x + (y - x) * (aim - aim.toInt)
     // Anchor the expanded rows to the whole workspace group, independent of the entry tile.
-    val top = mix(
-      clamp(focusY - 48 - above - main / 2, compact),
-      clamp(group.cy - 48 - expanded / 2, expanded),
-    )
+    val all = attachment.place(group.cy - 48 - expanded / 2, expanded + 60)
+    val top = mix(between(a.y, b.y), all.y)
+    val visible = (mix(between(a.height, b.height), all.height) - 60).max(1)
     val panel = Rect(x, top, width, visible + 60)
     val body = Rect(x + 14, top + 48, (width - 28).max(1), visible)
     val toggle = Rect(panel.right - 12 - toggleWidth, top + 8, toggleWidth, 32)

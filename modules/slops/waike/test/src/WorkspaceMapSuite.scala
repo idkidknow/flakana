@@ -102,9 +102,36 @@ class WorkspaceMapSuite extends FunSuite {
     )
     for (i <- spaces.indices) {
       assertEquals(at(-100, i, 1).body.cy, group.cy - 100)
-      assertEquals(at(310, i, 1).panel.bottom, screen.h - 12)
+      assertEquals(at(310, i, 1).panel.bottom, screen.h - Bar().margin)
       for (step <- 0 to 10)
-        assertEqualsFloat(at(-310, i, step / 10f).toggle.cy, 36f, .001f)
+        assertEqualsFloat(at(-310, i, step / 10f).toggle.cy, Bar().margin + 24f, .001f)
+    }
+  }
+
+  test("map snaps at the actual rail ends and interpolates across the threshold") {
+    for (side <- Side.values; margin <- List(0, 6, 40)) {
+      val bar = Bar(side = side, width = 48, margin = margin)
+      def at(offset: Float) = layout(
+        screen,
+        bar,
+        spaces,
+        windows,
+        2,
+        anchor.copy(y = margin + 190f),
+        group.copy(y = margin + 25f),
+        0,
+        None,
+        Map.empty,
+        110,
+        aimOffset = offset,
+        radius = 32,
+      )
+      val first = at(0)
+      val next = at(1)
+      assertEquals(first.panel.y, margin.toFloat)
+      assert(next.panel.y > margin + 40)
+      assertEqualsFloat(at(.5f).panel.y, (first.panel.y + next.panel.y) / 2, .001f)
+      assertEquals(first.hit(center(first.toggle)), Some(Hit.Toggle))
     }
   }
 
