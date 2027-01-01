@@ -250,10 +250,11 @@ private[shell] object WorkspaceLayout {
     val attachment = Attachment(bar, area.h, radius)
     val height = (attachment.available - 60).max(1)
     val main = (width * .34f).max(120).min(maxRowHeight).min(height * .62f)
-    val nearby = ((height - main - 16) / 2).min(44).max(0)
+    val gap = 12f
+    val nearby = ((height - main) / 2 - gap).min(44).max(0)
+    val previewStep = nearby + gap
     // The expanded map has one resting geometry per output. Only explicit user scrolling
     // and paging can displace it. Neither focus nor the rail entry point selects a page.
-    val gap = 12f
     val ideal = grid.map { cols =>
       if (cols.isEmpty) 44f
       else if (cols.exists(_.size > 1)) 116f
@@ -275,19 +276,18 @@ private[shell] object WorkspaceLayout {
     val heights = full.zipWithIndex.map { (h, i) =>
       mix(nearby + (main - nearby) * weight(i), h)
     }
-    val positions = heights.scanLeft(0f)((y, h) => y + h + mix(8, gap))
-    val above = aim.min(1) * (nearby + 8)
+    val positions = heights.scanLeft(0f)((y, h) => y + h + gap)
     val fullHeight = full.sum + (spaces.size - 1) * gap
     val expanded = fullHeight.min(height)
     val overflow = (fullHeight - height).max(0)
     val scroll = offset.getOrElse(0f).max(0).min(overflow)
-    val origin = mix(aim * (nearby + 8) - above, scroll)
+    val origin = mix((aim - 1).max(0) * previewStep, scroll)
     val focusY = anchor.cy + (aim - index) * anchor.h
     // Snap each resting row before interpolating. Crossing the snap threshold while the pointer
     // travels over the numbers must not make the whole map jump.
     def preview(i: Int): Attachment.Span = {
-      val before = if (i > 0) nearby + 8 else 0f
-      val after = if (i < spaces.size - 1) nearby + 8 else 0f
+      val before = if (i > 0) previewStep else 0f
+      val after = if (i < spaces.size - 1) previewStep else 0f
       val y = anchor.cy + (i - index) * anchor.h - 48 - before - main / 2
       attachment.place(y, 60 + before + main + after)
     }

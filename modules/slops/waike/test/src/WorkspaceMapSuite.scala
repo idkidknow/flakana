@@ -74,6 +74,9 @@ class WorkspaceMapSuite extends FunSuite {
     for (step <- 0 to 10) {
       val f =
         layout(screen, Bar(), spaces, windows, 2, anchor, group, step / 10f, None, Map.empty, 110)
+      f.rows.zip(f.rows.tail).foreach { (upper, lower) =>
+        assertEqualsFloat(lower.rect.y - upper.rect.bottom, 12f, .001f)
+      }
       if (step == 0) assertEqualsFloat(f.rows(1).rect.cy, anchor.cy, .001f)
       if (step == 10) {
         assertEquals(f.rows.size, spaces.size)
@@ -84,6 +87,29 @@ class WorkspaceMapSuite extends FunSuite {
         assertEquals(f.hit(center(f.rows.last.rect)), Some(Hit.Space(spaces.last.id)))
       }
     }
+  }
+
+  test("short previews fit both neighboring rows around the main row") {
+    val area = Size(320, 280)
+    val dy = (area.h - screen.h) / 2
+    val f = layout(
+      area,
+      Bar(),
+      spaces,
+      windows,
+      2,
+      anchor.offset(0, dy),
+      group.offset(0, dy),
+      0,
+      None,
+      Map.empty,
+      110,
+    )
+    assertEquals(f.rows.size, 3)
+    assertEquals(f.rows.head.rect.y, f.body.y)
+    assertEquals(f.rows.last.rect.bottom, f.body.bottom)
+    assertEquals(f.rows.head.rect.h, f.rows.last.rect.h)
+    assertEquals(f.rows(1).rect.cy, f.body.cy)
   }
 
   test("expansion follows the workspace group and stays within the screen margins") {
@@ -117,7 +143,7 @@ class WorkspaceMapSuite extends FunSuite {
         spaces,
         windows,
         2,
-        anchor.copy(y = margin + 190f),
+        anchor.copy(y = margin + 194f),
         group.copy(y = margin + 25f),
         0,
         None,
@@ -129,7 +155,7 @@ class WorkspaceMapSuite extends FunSuite {
       val first = at(0)
       val next = at(1)
       assertEquals(first.panel.y, margin.toFloat)
-      assert(next.panel.y > margin + 40)
+      assertEquals(next.panel.y, margin + 43f)
       assertEqualsFloat(at(.5f).panel.y, (first.panel.y + next.panel.y) / 2, .001f)
       assertEquals(first.hit(center(first.toggle)), Some(Hit.Toggle))
     }
@@ -574,7 +600,7 @@ class WorkspaceMapSuite extends FunSuite {
     assertEquals(old.rect.h, next.rect.h)
     assertEquals(old.dim, .5f)
     assertEquals(next.emphasis, .5f)
-    assertEquals(old.rect.bottom + 8, next.rect.y)
+    assertEquals(old.rect.bottom + 12, next.rect.y)
     assertEquals(mid.marker, anchor.cy + 15)
     assertEquals(mid.rows, at(2, .5f).rows)
     assertEquals(at(0, 0).rows.size, 2)

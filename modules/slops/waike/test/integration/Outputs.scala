@@ -569,21 +569,21 @@ Exec=${run("which", "touch")} $marker
       move(34, 450)
       eventually("workspace preview keeps the neighboring Files icon legible") {
         val image = frame()
-        image.near(100, 410, 0x3e373e, 6) && image.near(204, 328, 0x1687ce, 20)
+        image.near(100, 410, 0x3e373e, 6) && image.near(204, 324, 0x1687ce, 20)
       }
       snapshot("workspace-preview")
       // Enter the gap directly, before crossing the main row arms dwell-to-expand.
       val rowFill = 0x2c3a43
       val rowEdge = 0x699697
-      move(340, 328)
+      move(340, 324)
       eventually("the gap between adjacent windows highlights the entire row") {
         val image = frame()
-        image.near(340, 328, rowFill, 6) && image.near(125, 306, rowEdge) &&
-        image.near(555, 306, rowEdge) && !image.near(340, 572, rowFill, 6)
+        image.near(340, 324, rowFill, 6) && image.near(125, 302, rowEdge) &&
+        image.near(555, 302, rowEdge) && !image.near(340, 576, rowFill, 6)
       }
       snapshot("workspace-neighbor")
       move(200, 440)
-      move(200, 328)
+      move(200, 324)
       eventually("dwell expands neighboring workspaces")(frame().near(100, 230, 0x3e373e, 6))
       snapshot("workspace-map")
       def activeInSecond(id: Int): Unit =
