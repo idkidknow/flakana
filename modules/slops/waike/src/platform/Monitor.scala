@@ -199,7 +199,8 @@ private final class Monitor(
     active.traverse_ { popup =>
       val key = if (input == Key.ShiftEnter && !popup.searchable) Key.Enter else input
       val action = key match {
-        case Key.Escape if screen.sheet.reordering => screen.sheet.key(Key.Escape)
+        case Key.Escape if screen.sheet.reordering || screen.sheet.editingNumber =>
+          screen.sheet.key(Key.Escape)
         case _ if popup.panel == Panel.Settings =>
           val model = session.model
           if (key == Key.Find && model.editor.exists(_.searching)) {
@@ -224,6 +225,13 @@ private final class Monitor(
               case Key.Backspace if !screen.sheet.editing => Some(Message.Show(Panel.Controls))
               case _ => screen.sheet.key(key)
             })
+        case Key.SwitchTab if popup.panel == Panel.Calendar =>
+          Some(Message.OpenClock(popup.clockView.page.next))
+        case Key.Escape if popup.panel == Panel.Calendar && popup.clockView.nested =>
+          Some(Message.Time(ClockAction.Cancel))
+        case Key.Enter
+            if popup.panel == Panel.Calendar && screen.sheet.focused.contains("alarm-name") =>
+          Some(Message.Time(ClockAction.SaveAlarm))
         case Key.SwitchTab if popup.panel.inHub => Some(Message.Show(popup.panel.nextTab))
         case _ if popup.searchable => screen.searchKey(session.model, popup, key)
         case Key.Escape if popup.confirm.isDefined => Some(Message.Confirm(None))
@@ -385,6 +393,9 @@ private final class Monitor(
       _ <- wallpaper.show(next.isDefined)(Layer.open(platform, output, bar, Role.Wallpaper))
       _ <- layers.traverse_(_.updateLayout(bar))
       _ <- IO { if (rail.size.h > 0) session.capacity(name, rail.size.h); layout() }
+      _ <-
+        if (active.exists(_.panel == Panel.Calendar)) emit(screen.sheet.advanceWheel(now))
+        else IO.unit
       animate = backdrop.update(
         next,
         transition,

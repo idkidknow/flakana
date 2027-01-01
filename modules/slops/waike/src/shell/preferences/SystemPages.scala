@@ -151,15 +151,10 @@ private[preferences] final class SystemPages(form: Form) {
         copyControl("copy-" + target, target, words("Copy path", "复制路径"))
       },
     ).height(66).pad(inset, 0).tip(path)
-    val info =
-      if (state.timer.running || state.timer.remaining != state.duration)
-        words("Changes reset the timer", "修改后将重置计时器")
-      else ""
     scroll(
       column(gap)(
         group(
           choices(Fields.language, Language.values.toVector),
-          number(Fields.focus, Limits.focus, info),
           number(Fields.refresh, Limits.refresh),
         ),
         column(8)(

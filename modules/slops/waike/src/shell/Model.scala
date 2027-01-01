@@ -41,7 +41,8 @@ enum Message {
   case ResetLook
   case Configure(action: Edit)
   case Month(delta: Int)
-  case Timer, ResetTimer
+  case OpenClock(page: ClockPage)
+  case Time(action: ClockAction)
   case Adjust(control: Control)
   case Wifi(edit: WifiEdit)
   case Playback(transport: Transport)
@@ -94,6 +95,7 @@ final case class Popup(
     query: String = "",
     selected: Int = 0,
     month: Int = 0,
+    clockView: ClockView = ClockView(),
     confirm: Option[Power] = None,
     tray: Option[TrayItem] = None,
     entries: Vector[MenuEntry] = Vector.empty,
@@ -133,22 +135,6 @@ final case class Popup(
       (panel == Panel.Controls && state.notificationServer)
     case _ => false
   }
-}
-
-final case class Timer(remaining: Int, until: Option[Long] = None) {
-  def running = until.nonEmpty
-  def show: String = f"${remaining / 60}%02d:${remaining % 60}%02d"
-  def tick(now: Long): Timer = until match {
-    case None => this
-    case Some(deadline) if deadline <= now => Timer(0)
-    case Some(deadline) => copy(remaining = ((deadline - now + 999999999L) / 1000000000L).toInt)
-  }
-  def toggle(now: Long, length: Int): Timer =
-    if (running) tick(now).copy(until = None)
-    else {
-      val left = if (remaining == 0) length else remaining
-      Timer(left, Some(now + left * 1000000000L))
-    }
 }
 
 /** History and the unplayed part of a shuffle stay on the output and never enter preferences. */
@@ -219,7 +205,7 @@ object Slide {
 final case class Model(
     settings: Settings,
     clock: LocalClock,
-    timer: Timer,
+    time: ClockTools = ClockTools(),
     desktop: Desktop = Desktop(),
     info: SystemInfo = SystemInfo(),
     history: Vector[Machine] = Vector.empty,
@@ -345,9 +331,6 @@ final case class Model(
     val muted =
       if (options.mutedApps == settings.services.mutedApps) Set.empty[Int]
       else inbox.entries.iterator.filter(e => options.muted(e.notice.source)).map(_.notice.id).toSet
-    val nextTimer =
-      if (options.focusMinutes == settings.services.focusMinutes) timer
-      else Timer(options.focusMinutes * 60)
     val nextApps =
       if (prefs.settings.favorites == settings.favorites) apps
       else Applications.ordered(apps, prefs.settings.favorites)
@@ -357,7 +340,6 @@ final case class Model(
       declared = prefs.declared,
       popup = None,
       apps = nextApps,
-      timer = nextTimer,
       notificationServer = server,
       inbox =
         if (options.notifications) inbox.trim(options.historyLimit)
@@ -455,5 +437,4 @@ final case class Model(
       )
   def heldNotice: Option[Int] = toasts.held
   def player: Option[Track] = info.track.filter(_ => popup.exists(_.panel == Panel.Media))
-  def duration: Int = settings.services.focusMinutes * 60
 }

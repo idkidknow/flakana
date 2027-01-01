@@ -76,6 +76,92 @@ class SceneSuite extends FunSuite {
     assertEquals(s.key(Key.Left), Some(.45f))
   }
 
+  test(
+    "a wheel follows a captured drag and coasts across zero to the same tick at any frame rate"
+  ) {
+    val ms = 1000000L
+    def fling(interval: Int, motion: Boolean, pause: Int): Int = {
+      val s = new Scene[Int](Fixed, motion)
+      var selected = 58
+      def layout(): Unit =
+        s.update(controls.numberWheel("minute", selected, 60, 31)(identity), size)
+      def update(next: Option[Int]): Unit = next.foreach { value =>
+        selected = value
+        layout()
+      }
+      layout()
+      s.move(Point(60, 50), 0)
+      s.press(primary, 0)
+      update(s.move(Point(60, 85), 40 * ms))
+      assertEquals(selected, 59)
+      update(s.move(Point(180, 120), 80 * ms))
+      assertEquals(selected, 0)
+      assert(s.draggingWheel)
+      val release = (80 + pause) * ms
+      update(s.release(primary, release))
+      assert(!s.capturing)
+      for (i <- 0 to 1000 by interval) {
+        val now = release + i * ms
+        update(s.advanceWheel(now))
+        s.advance(now)
+      }
+      assert(!s.needsFrame)
+      selected
+    }
+    val fast = fling(8, true, 0)
+    assert(fast >= 2 && fast <= 5)
+    assertEquals(fling(33, true, 0), fast)
+    assertEquals(fling(16, true, 160), 0)
+    assertEquals(fling(16, false, 0), 0)
+  }
+
+  test("number wheels accept high resolution scrolling and release the grab on focus changes") {
+    val s = new Scene[Int](Fixed)
+    def mount(value: Int) =
+      s.update(
+        row()(
+          controls.numberWheel("digit", value, 60, 31)(identity).grow(),
+          box(28, 20).keyed("other").onClick(-1),
+        ),
+        size,
+      )
+    mount(59)
+    s.move(Point(35, 45))
+    assertEquals(s.wheel(-4, 0), None)
+    assertEquals(s.wheel(-4, 3000000L), Some(0))
+    mount(0)
+    s.press(primary)
+    assert(s.draggingWheel)
+    s.key(Key.Tab(false))
+    assertEquals(s.focused, Some("other"))
+    assert(!s.capturing)
+    assertEquals(s.move(Point(40, 120)), None)
+    assertEquals(s.release(primary), None)
+  }
+
+  test("a second press brakes a spinning column and unmounting drops its pending ticks") {
+    val s = new Scene[Int](Fixed)
+    def mount(n: Int) = s.update(controls.numberWheel("hour", n, 24, 31)(identity), size)
+    mount(0)
+    s.move(Point(60, 50), 0)
+    s.press(primary, 0)
+    assertEquals(s.move(Point(60, 15), 30000000L), Some(23))
+    mount(23)
+    s.release(primary, 30000000L)
+    val caught = s.advanceWheel(130000000L).get
+    assert(caught < 23)
+    mount(caught)
+    s.press(primary, 130000000L)
+    assertEquals(s.release(primary, 150000000L), None)
+    assert(!s.editingNumber)
+    assertEquals(s.advanceWheel(800000000L), None)
+    s.press(primary, 810000000L)
+    mount(s.move(Point(60, 85), 865000000L).get)
+    s.release(primary, 865000000L)
+    s.update(box(1, 1).keyed("other"), size)
+    assertEquals(s.advanceWheel(1000000000L), None)
+  }
+
   test("input and ellipsis never split a surrogate pair") {
     val e = new Scene[String](Fixed)
     val query = "a🪴文"

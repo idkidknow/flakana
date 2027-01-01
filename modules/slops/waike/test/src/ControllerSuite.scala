@@ -56,20 +56,6 @@ class ControllerSuite extends FunSuite {
     assertEquals(act(b.model, Message.Close).model.popup, None)
   }
 
-  test("focus timer uses a monotonic deadline and emits one completion") {
-    val a = Timer(2).toggle(0, 10)
-    assertEquals(a.tick(999999999).remaining, 2)
-    assertEquals(a.toggle(1000000000, 10), Timer(1))
-    val done = Controller.tick(initial.copy(timer = a), Some(output), 2000000000L).model
-    assertEquals(done.timer, Timer(0))
-    assertEquals(done.toasts.visible.headOption.map(_.output), Some(output))
-    assertEquals(
-      Controller.tick(done, Some(output), 9000000000L).model.toasts.visible.headOption,
-      None,
-    )
-    assertEquals(done.timer.toggle(0, 10).remaining, 10)
-  }
-
   test("notifications replace in place, expire once and honor transient messages") {
     val state = initial.copy(inbox = Inbox())
     val n = Notice(1, "App", "first", "body", timeout = 30)
@@ -876,7 +862,7 @@ class ControllerSuite extends FunSuite {
     assertEquals(click("volume", Middle), Message.Adjust(Control.Mute))
     val level = initial.info.sound.get.level
     assertEquals(screen.wheel(-10), Some(Message.Adjust(Control.Volume(level + 5))))
-    assertEquals(click("clock", Secondary), Message.Timer)
+    assertEquals(click("clock", Secondary), Message.OpenClock(ClockPage.Timer))
     assertEquals(click("notifications", Secondary), Message.DoNotDisturb)
     assertEquals(click("media", Secondary), Message.Playback(Transport.PlayPause))
     assertEquals(screen.wheel(10), Some(Message.Playback(Transport.Next)))
@@ -897,8 +883,6 @@ class ControllerSuite extends FunSuite {
     }
     refresh()
     val anchor = screen.panelBounds.origin
-    click("hub-focus")
-    assert(state.timer.running)
     click("hub-inbox", PointerButton.Secondary)
     assert(state.inbox.quiet)
     for (tab <- Panel.tabs.tail :+ Panel.Home) {
@@ -911,12 +895,22 @@ class ControllerSuite extends FunSuite {
         assert(!state.inbox.quiet)
       }
     }
-    val running = state.timer
-    click("hub-focus", PointerButton.Secondary)
-    assertEquals(state.popup.map(_.panel), Some(Panel.Calendar))
-    assertEquals(state.timer, running)
-    click("reset")
-    assertEquals(state.timer, Timer(state.duration))
+    click("hub-time")
+    assertEquals(state.popup.map(_.clockView.page), Some(ClockPage.Alarm))
+    click("clock-tab-Timer")
+    assertEquals(state.popup.map(_.clockView.page), Some(ClockPage.Timer))
+    click("timer-toggle")
+    assert(state.time.timer.running)
+    val running = state.time.timer
+    state = act(state, Message.Show(Panel.Home)).model
+    refresh()
+    click("hub-time")
+    assertEquals(state.popup.map(_.clockView.page), Some(ClockPage.Timer))
+    state = act(state, Message.Show(Panel.Home)).model
+    refresh()
+    click("hub-time", PointerButton.Secondary)
+    assertEquals(state.popup.map(_.clockView.page), Some(ClockPage.Alarm))
+    assertEquals(state.time.timer, running)
   }
 
   test("blank space on an idle output dismisses a sheet opened on the other output") {

@@ -374,8 +374,18 @@ private[waike] object Controller {
         customize(_.restore(List(Fields.scheme, Fields.output(output).wallpaper)))
       case Month(n) =>
         change(p => p.copy(month = if (n == 0) 0 else (p.month + n).max(-1200).min(1200)))
-      case Timer => Update(state.copy(timer = state.timer.toggle(now, state.duration)))
-      case ResetTimer => Update(state.copy(timer = waike.shell.Timer(state.duration)))
+      case OpenClock(page) =>
+        val popup = state.popup
+          .filter(p => p.output == output && p.panel == Panel.Calendar)
+          .getOrElse(Popup(output, Panel.Calendar))
+        val next = state.withPopup(popup.copy(clockView = ClockView(page)))
+        Update(
+          next.copy(
+            time = state.time.copy(sampled = now),
+            toasts = next.toasts.filter(!_.clockPage.contains(page)),
+          )
+        )
+      case Time(action) => Update(ClockController.edit(state, output, action, now))
       case Playback(transport) =>
         Update(
           state,
@@ -586,7 +596,6 @@ private[waike] object Controller {
     val expired = state.inbox.entries.collect {
       case e if e.active && e.expires <= now && !held.contains(e.notice.id) => e.notice.id
     }
-    val timer = state.timer.tick(now)
     val current = state.toasts
     val live =
       if (expired.isEmpty) current
@@ -598,38 +607,30 @@ private[waike] object Controller {
       if (live.visible.exists(_.deadline <= now))
         live.copy(visible = live.visible.filter(_.deadline > now))
       else live
-    val queued = if (state.timer.running && !timer.running) output.fold(remaining) { name =>
-      remaining.enqueue(
-        Toast(
-          name,
-          state.labels("Focus complete", "专注结束"),
-          state.labels("Time for a break", "休息一下吧"),
-          now + 6000000000L,
-        )
-      )
-    }
-    else remaining
-    val delivered = Notifications.present(state, queued, now, expired)
+    val timed = ClockController.tick(
+      if (remaining eq current) state else state.copy(toasts = remaining),
+      output,
+      now,
+    )
+    val delivered = Notifications.present(timed.model, timed.model.toasts, now, expired)
     val playhead = state.player.fold(0L)(_.elapsed(now))
     val indicator = state.indicator.filter(_.until > now)
     val next =
-      if (timer == state.timer && playhead == state.playhead && indicator == state.indicator)
+      if (playhead == state.playhead && indicator == state.indicator)
         delivered.model
       else
         delivered.model.copy(
-          timer = timer,
           playhead = playhead,
           indicator = indicator,
         )
     val refreshed = next.editor.filter(_.feedback.exists(_.until <= now)).fold(next) { e =>
       next.withEditor(e.copy(feedback = None))
     }
-    delivered.copy(model = refreshed.rotate(now))
+    delivered.copy(model = refreshed.rotate(now), effects = delivered.effects ++ timed.effects)
   }
 
   def deadline(state: Model): Long = {
-    val timer =
-      state.timer.until.fold(Long.MaxValue)(_ - (state.timer.remaining - 1L) * 1000000000L)
+    val timer = state.time.deadline(state.popup)
     val toast =
       state.toasts.visible
         .foldLeft(Long.MaxValue)((d, t) => d.min(t.deadline))

@@ -86,8 +86,10 @@ final case class Toast(
     menu: Boolean = false,
     priority: Boolean = false,
     preview: Boolean = true,
+    clockPage: Option[ClockPage] = None,
+    rangAt: Option[Long] = None,
 ) {
-  def id: Int = notice.getOrElse(0)
+  def id: Int = notice.getOrElse(clockPage.fold(0)(page => -1 - page.ordinal))
   def key: String = "banner-" + id
   def sticky: Boolean = duration == Long.MaxValue
   def remaining(now: Long): Float =

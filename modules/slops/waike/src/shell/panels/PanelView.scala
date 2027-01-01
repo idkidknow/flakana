@@ -58,6 +58,7 @@ private[waike] final class PanelView(
     (screen.w - (if (bar.enabled) bar.zone else 0) - 14).max(1).min(maxWidth)
   private val attachment = Attachment(bar, screen.h, theme.radius.toFloat)
   private[panels] val available = attachment.available
+  private[panels] val clockHeader = available >= 460
   private val hubHeight = available.min(605)
   private val verticalPad = if (popup.panel.inHub && available < 480) 12f else 20f
   private val hubHeader =
@@ -82,7 +83,7 @@ private[waike] final class PanelView(
       case Panel.Home | Panel.Launcher | Panel.Windows =>
         searchHeight.min(if (results.isEmpty) 349f else preferred.h)
       case Panel.Settings => settingsHeight
-      case Panel.Calendar => 546f
+      case Panel.Calendar => if (clockHeader) 460f else 400f
       case Panel.Network => 540f
       case Panel.Audio => preferred.h.max(255).min(578)
       case Panel.Media if info.track.isEmpty => 280f
@@ -197,13 +198,13 @@ private[waike] final class PanelView(
           Panel.Tray | Panel.Audio | Panel.Network | Panel.Appearance | Panel.Settings =>
         false
       case Panel.Controls => true
-      case Panel.Calendar => available < 360
+      case Panel.Calendar => available < 306
       case Panel.Media | Panel.Session => available < 496
       case Panel.Performance => false
     }
     val content = if (scroll) {
       val natural = popup.panel match {
-        case Panel.Calendar => contents.height(320)
+        case Panel.Calendar => contents.height(270)
         case _ => contents
       }
       stack(natural.scroll("viewport"))

@@ -56,6 +56,7 @@
       devShells.waike = (pkgs.mkShell.override { stdenv = pkgs.clangStdenv; }) {
         inherit (buildDeps) nativeBuildInputs buildInputs;
         WAIKE_SYSTEMD_LIB = "${pkgs.systemdLibs}/lib/libsystemd.so.0";
+        TZDIR = "${pkgs.tzdata}/share/zoneinfo";
         WAIKE_SOUND_DIR = "${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo";
         packages =
           tools

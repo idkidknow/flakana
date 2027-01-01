@@ -177,8 +177,8 @@ private final class Input private (
     def update = over.traverse_ { (m, _) =>
       import WpCursorShapeDeviceV1.Shape
       val next =
-        if (m.screen.sheet.reordering) Shape.Grabbing
-        else if (m.screen.sheet.overHandle) Shape.Grab
+        if (m.screen.sheet.reordering || m.screen.sheet.draggingWheel) Shape.Grabbing
+        else if (m.screen.sheet.overHandle || m.screen.sheet.overWheel) Shape.Grab
         else if (m.screen.overEditor) Shape.Text
         else if (m.screen.hovering || m.workspaceMap.hovering) Shape.Pointer
         else Shape.Default

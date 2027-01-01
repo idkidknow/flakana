@@ -211,7 +211,6 @@ private[waike] object Catalog {
     "services.network" -> Title("Network status", "网络状态", Icons.wifi, "无线 有线 wifi wi-fi ethernet"),
     "services.media" -> Title("Media controls", "媒体控制", Icons.music, "音乐 播放器 music mpris"),
     "general.language" -> Title("Language", "界面语言", Icons.globe, "中文 英文 English locale"),
-    "general.focus_minutes" -> Title("Focus timer", "专注时长", Icons.timer, "番茄钟 倒计时 pomodoro"),
     "general.refresh_seconds" -> Title(
       "Stats refresh interval",
       "系统信息刷新间隔",
@@ -375,7 +374,7 @@ private[waike] object Catalog {
         case "osd.duration_ms" => s"$n ms"
         case "general.refresh_seconds" | "notifications.toast_seconds" => words(s"$n s", s"$n 秒")
         case "wallpaper.duration_ms" => s"$n ms"
-        case "general.focus_minutes" | "wallpaper.minutes" => words(s"$n min", s"$n 分钟")
+        case "wallpaper.minutes" => words(s"$n min", s"$n 分钟")
         case "modules.tray_limit" | "notifications.history_limit" | "notifications.toast_limit" =>
           n.toString
         case _ => s"$n px"

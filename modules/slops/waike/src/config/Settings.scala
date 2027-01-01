@@ -154,7 +154,6 @@ final case class Services(
     network: Boolean = true,
     brightness: Boolean = true,
     refresh: Int = 5,
-    focusMinutes: Int = 25,
     osd: Boolean = true,
     notificationOutput: String = "focused",
     toastEnabled: Boolean = true,
@@ -220,7 +219,6 @@ private[waike] object Limits {
   val margin = 0 to 40
   val refresh = 2 to 120
   val idleSeconds = 0 to 7200
-  val focus = 1 to 180
   val trayLimit = 0 to 8
   val traySize = 14 to 24
   val wallpaperMinutes = 1 to 180

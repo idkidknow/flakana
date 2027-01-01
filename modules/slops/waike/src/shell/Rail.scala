@@ -152,7 +152,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       if (date != ClockDate.None) {
         val tall = date == ClockDate.MonthDay
         val pill = r.center(27, if (tall) 39 else 18).copy(y = r.y + 69)
-        if (state.timer.running) c.icon(Icons.timer, pill.center(16, 16), p.warm)
+        if (state.time.timer.running) c.icon(Icons.timer, pill.center(16, 16), p.warm)
         else if (tall) {
           val month = f"${today.date.getMonthValue}%02d"
           val day = f"${today.date.getDayOfMonth}%02d"
@@ -171,22 +171,13 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
         }
       }
     }
-    val title =
-      if (state.timer.running) words.focus + "  ·  " + state.timer.show
-      else words.date(today, short = true)
     Piece(
       widgets
         .button("clock", Toggle(Panel.Calendar))(face)
         .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), widgets.radius))
         .value(if (selected) 1 else 0)
-        .tip(
-          title,
-          if (state.timer.running) words("Right-click to pause", "右键 暂停专注")
-          else if (state.timer.remaining > 0 && state.timer.remaining < state.duration)
-            words("Right-click to resume", "右键 继续专注")
-          else words("Right-click to start focus timer", "右键 开始专注"),
-        )
-        .onSecondary(Timer),
+        .tip(words.date(today, short = true), words("Right-click for timer", "右键 打开计时器"))
+        .onSecondary(OpenClock(ClockPage.Timer)),
       height,
     )
   }

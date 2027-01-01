@@ -277,7 +277,8 @@ class PreferencesSuite extends FunSuite {
   test(
     "invalid command and wallpaper entries and out-of-range values are isolated"
   ) {
-    val p = Fields.refresh.set(Fields.focus.set(left.width.set(initial, 70), 60), 12)
+    val p =
+      Fields.refresh.set(Fields.language.set(left.width.set(initial, 70), Language.Chinese), 12)
     val json = ujson.read(PreferenceStore.encode(file, p))
     json("settings")("general.refresh_seconds")("value") = 1.5
     json("settings")("commands.terminal") = ujson.Str("wrong")
@@ -285,7 +286,7 @@ class PreferencesSuite extends FunSuite {
       ujson.Obj("base" -> "landscape", "value" -> "invalid")
     json("outputs")(left.name)("bar.width")("value") = 9999
     val restored = PreferenceStore.decode(file, base, ujson.write(json))
-    assertEquals(restored, Fields.focus.set(initial, 60))
+    assertEquals(restored, Fields.language.set(initial, Language.Chinese))
     json("version") = 999
     assertEquals(PreferenceStore.decode(file, base, ujson.write(json)), initial)
   }
@@ -381,7 +382,7 @@ class PreferencesSuite extends FunSuite {
 
   test("one malformed wallpaper leaves the other display, palette and valid preferences intact") {
     val p = Fields.scheme.set(
-      left.wallpaper.set(Fields.focus.set(initial, 41), Background.Dunes),
+      left.wallpaper.set(Fields.refresh.set(initial, 41), Background.Dunes),
       "fjord",
     )
     val saved = ujson.read(PreferenceStore.encode(file, p))
@@ -461,7 +462,6 @@ class PreferencesSuite extends FunSuite {
       Fields.idleSuspend.set(_, 1800),
       Fields.lockBeforeSleep.set(_, false),
       Fields.refresh.set(_, 120),
-      Fields.focus.set(_, 180),
       Fields.favorites.set(_, Vector("a.desktop", "常用应用.desktop")),
       left.enabled.set(_, false),
       left.side.set(_, Side.Right),
@@ -621,6 +621,12 @@ margin = 7
     val text = Overrides.toml(p, full = true)
     assert(text.contains("[[launcher.shortcuts]]") && text.contains("[[notifications.rules]]"))
     assertEquals(Settings.parse(text), p.settings)
+  }
+
+  test("old focus settings are ignored and no longer exported") {
+    val cfg = ConfigFile.parse("[general]\nfocus_minutes = 25\nrefresh_seconds = 9\n")
+    assertEquals(cfg.settings.services.refresh, 9)
+    assert(!Overrides.toml(cfg, full = true).contains("focus_minutes"))
   }
 
   test("retired modules do not invalidate a saved bar order against its previous baseline") {

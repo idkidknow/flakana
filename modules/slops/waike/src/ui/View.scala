@@ -85,6 +85,8 @@ private[ui] final case class RangeInput[+A](
 final case class Tooltip(title: String, gestures: String = "")
 final case class MenuAnchor(point: Point, keyboardFocus: Option[String] = None)
 
+private[ui] final case class WheelInput[+A](limit: Int, change: Int => A)
+
 private[ui] final case class Events[+A](
     click: Option[A] = None,
     secondary: Option[A] = None,
@@ -92,6 +94,7 @@ private[ui] final case class Events[+A](
     wheel: Option[Float => A] = None,
     steps: Option[Int => A] = None,
     range: Option[RangeInput[A]] = None,
+    number: Option[WheelInput[A]] = None,
     editor: Option[Editor[A]] = None,
     tip: Option[Tooltip] = None,
     source: Option[DragSource[A]] = None,
@@ -106,6 +109,7 @@ private[ui] final case class Events[+A](
     wheel.map(_.andThen(f)),
     steps.map(_.andThen(f)),
     range.map(r => r.copy(change = (v, gesture) => f(r.change(v, gesture)))),
+    number.map(n => n.copy(change = n.change.andThen(f))),
     editor.map(e => e.copy(change = e.change.andThen(f))),
     tip,
     source.map(s => s.copy(onDrop = (id, pos) => s.onDrop(id, pos).map(f))),
@@ -114,7 +118,7 @@ private[ui] final case class Events[+A](
     pointerClick.map(click => (r, p) => click(r, p).map(f)),
   )
 
-  def focusable = click.isDefined || range.isDefined || editor.isDefined
+  def focusable = click.isDefined || range.isDefined || number.isDefined || editor.isDefined
   def interactive =
     focusable || secondary.isDefined || middle.isDefined || tip.nonEmpty || source.nonEmpty ||
       context.nonEmpty || pointerClick.nonEmpty

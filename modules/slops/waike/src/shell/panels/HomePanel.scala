@@ -160,8 +160,9 @@ private final class HomePanel(ctx: PanelView) {
   }
 
   private def glance: View[Message] = {
-    val timer = state.timer
-    val running = timer.running
+    val time = state.time
+    val timer = time.timer
+    val page = time.glance
     val quiet = state.inbox.quiet
     val unread = state.inbox.unread
     val compact = inner < 332
@@ -187,24 +188,45 @@ private final class HomePanel(ctx: PanelView) {
         .behind((c, r, s) => c.rect(r, p.surface.mix(tone, .12f * s.value), widgets.radius))
         .value(if (active) 1 else 0)
     }
-    val dial = stack(
-      widgets.ring(timer.remaining.toFloat / state.duration, diameter, p.warm, 3),
-      icon(if (running) Icons.pause else Icons.play, 14, p.warm, 0),
-    ).size(diameter, diameter)
-    val focus = tile(
-      "hub-focus",
-      Message.Timer,
+    val (name, value, glyph) = page match {
+      case ClockPage.Alarm =>
+        time.book.upcoming match {
+          case Some(a) =>
+            val day = words.relativeDay(a.next.get / 1440, state.clock)
+            (words(s"Alarm · $day", s"闹钟 · $day"), a.show, Icons.alarm)
+          case None => (words.alarm, words("Not set", "未设置"), Icons.alarm)
+        }
+      case ClockPage.Stopwatch =>
+        (
+          if (time.watch.start.isDefined) words.stopwatch else words("Watch paused", "秒表已暂停"),
+          ClockTools.duration(time.watch.elapsed(time.sampled) / ClockTools.second),
+          Icons.timer,
+        )
+      case _ =>
+        val title =
+          if (timer.running) words.timer else words("Timer paused", "计时已暂停")
+        (title, timer.show(time.sampled), Icons.hourglass)
+    }
+    val dial = stack(icon(glyph, 19, p.warm))
+      .size(diameter, diameter)
+      .surface(p.warm.opacity(.14f), diameter / 2)
+    val glance = tile(
+      "hub-time",
+      OpenClock(page),
       dial,
-      if (running) words("Focusing", "专注中")
-      else if (timer.remaining > 0 && timer.remaining < state.duration) words("Paused", "已暂停")
-      else words("Focus", "专注"),
-      timer.show,
-      Font(if (compact) 14 else 17, 650, mono = true),
+      name,
+      value,
+      if (page == ClockPage.Alarm && time.book.upcoming.isEmpty) {
+        if (compact) body else strong
+      } else Font(if (compact) 14 else 17, 650, mono = true),
       p.warm,
-      running,
+      timer.running || time.watch.start.isDefined,
     )
-      .onSecondary(Show(Panel.Calendar))
-      .tip(words("Right-click for timer controls", "右键 打开计时详情"))
+      .onSecondary(OpenClock(ClockPage.Alarm))
+      .tip(
+        words.clockPage(page),
+        if (page == ClockPage.Alarm) "" else words("Right-click for alarms", "右键 打开闹钟"),
+      )
     val bell = stack(icon(if (quiet) Icons.moon else Icons.bell, 18, p.secondary))
       .size(diameter, diameter)
       .surface(p.secondary.opacity(.14f), diameter / 2)
@@ -220,8 +242,8 @@ private final class HomePanel(ctx: PanelView) {
     )
       .onSecondary(DoNotDisturb)
       .tip(words("Right-click for Do not disturb", "右键切换勿扰"))
-    if (narrow) column(gap)(focus.height(52), notices.height(52))
-    else row(gap)(focus.grow(), notices.grow()).height(glanceHeight)
+    if (narrow) column(gap)(glance.height(52), notices.height(52))
+    else row(gap)(glance.grow(), notices.grow()).height(glanceHeight)
   }
 
   private def footer: View[Message] = {

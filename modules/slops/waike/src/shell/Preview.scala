@@ -170,10 +170,11 @@ private[waike] object Preview {
         ),
       )
     )
+    val date = LocalDate.of(2026, 12, 17)
     val model = Model(
       settings,
-      LocalClock(LocalDate.of(2026, 12, 17), 9, 41),
-      Timer(settings.services.focusMinutes * 60),
+      LocalClock(date, 9, 41, date.toEpochDay * 1440 + 9 * 60 + 41),
+      ClockTools(),
       Desktop(spaces, windows, connected = true),
       info,
       history,

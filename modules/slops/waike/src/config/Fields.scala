@@ -6,7 +6,8 @@ import waike.graphics.Color
 
 /** One codec validates a field across TOML, saved preferences and the editor. */
 object Fields {
-  private[config] val retired = Set("modules.dock_limit", "modules.dock_running")
+  private[config] val retired =
+    Set("modules.dock_limit", "modules.dock_running", "general.focus_minutes")
   private def lower(a: Any): String = a.toString.toLowerCase(Locale.ROOT)
   private val boolean = Codec[Boolean](ujson.Bool(_), _.bool, _ => true, "true or false")
   private def number(bounds: Range.Inclusive): Codec[Int] =
@@ -329,9 +330,6 @@ object Fields {
     service("general.refresh_seconds", number(Limits.refresh))(_.refresh)((s, a) =>
       s.copy(refresh = a)
     )
-  val focus: Field[Int] = service("general.focus_minutes", number(Limits.focus))(_.focusMinutes)(
-    (s, a) => s.copy(focusMinutes = a)
-  )
   val osd: Field[Boolean] = service("osd.enabled", boolean)(_.osd)((s, a) => s.copy(osd = a))
   private def indicator[A](key: String, format: Codec[A])(get: OsdSettings => A)(
       put: (OsdSettings, A) => OsdSettings
@@ -426,7 +424,7 @@ object Fields {
     idle("lock_before_sleep", boolean)(_.lockBeforeSleep)((s, v) => s.copy(lockBeforeSleep = v))
   val serviceFields =
     Vector(tray, audio, media, network, brightness, lockBeforeSleep, idleLock, idleOff, idleSuspend)
-  val generalFields: Vector[Field[?]] = Vector(language, focus, refresh) ++ policy
+  val generalFields: Vector[Field[?]] = Vector(language, refresh) ++ policy
   val actionFields: Vector[Field[?]] = shortcuts +: commands
   val global: Vector[Field[?]] = appearanceFields ++ Vector(favorites) ++ actionFields ++
     notificationFields ++ osdFields ++ serviceFields ++ generalFields

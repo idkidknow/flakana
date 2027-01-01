@@ -21,6 +21,22 @@ final case class Palette(
 final class Widgets(val colors: Palette, val radius: Float = 14) {
   import colors.*
 
+  def group[A](inset: Float, clipRows: Boolean = false)(controls: View[A]*): View[A] = {
+    val rows = controls.zipWithIndex.map { (v, index) =>
+      if (index == 0) v
+      else v.behind { (c, r, _) => c.line(r.x + inset, r.y, r.right - inset, r.y, line, 1) }
+    }
+    val card = column()(rows*).surface(surface, radius)
+    if (!clipRows) card
+    else
+      card.layer { (c, r, draw) =>
+        c.saved {
+          c.roundClip(r, radius)
+          draw()
+        }
+      }
+  }
+
   def button[A](
       id: String,
       action: A,
@@ -63,6 +79,32 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
       c.circle(x, r.cy, 7 - s.depression, text.mix(ink, on))
       if (s.focusVisible) c.rect(track.inset(-2), accent, 14, 1)
     }.size(42, 30).elasticValue(if (enabled) 1 else 0)
+
+  def numberWheel[A](id: String, value: Int, limit: Int, size: Float)(change: Int => A): View[A] = {
+    val dial = paint(64, 102) { (c, r, s) =>
+      val band = r.center(r.w.min(78), NumberWheel.band)
+      val selected = s.focusVisible
+      if (selected) c.rect(band, accent, 10)
+      else c.rect(band, text.opacity(s.hover * .07f), 10)
+      val center = s.value.round
+      c.fadeEdges(r, 12, 12) {
+        for (i <- center - 2 to center + 2) {
+          val distance = s.value - i
+          val y = distance * NumberWheel.pitch
+          val strength = (1 - distance.abs).max(0)
+          val font = Font(
+            (17 + (size - 17) * strength).round.toFloat,
+            if (strength > .5f) 650 else 500,
+            mono = true,
+          )
+          val number = Math.floorMod(i, limit)
+          val color = muted.mix(if (selected) ink else text, strength)
+          c.text(f"$number%02d", r.offset(0, y), font, color, Align.Center)
+        }
+      }
+    }.keyed(id).value(value.toFloat, animate = false).clip
+    dial.copy(events = Events(number = Some(WheelInput(limit, change))))
+  }
 
   def slider[A](
       id: String,

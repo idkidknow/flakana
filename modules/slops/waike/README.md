@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Waike is a vertical desktop shell for [niri](https://github.com/YaLTeR/niri). Each monitor has its own sidebar and workspaces, with an optional wallpaper. Panels open next to the bar. The launcher, notification center, media controls and focus timer are shared across monitors.
+Waike is a vertical desktop shell for [niri](https://github.com/YaLTeR/niri). Each monitor has its own sidebar and workspaces, with an optional wallpaper. Panels open next to the bar. The launcher, notification center, media controls and clocks are shared across monitors.
 
 ## Try it
 
@@ -74,7 +74,11 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Launch or switch | Type in Home to search. **Ctrl+Tab** cycles tabs. Prefix a query with `>` for custom shortcuts. Window search spans all monitors. |
 | Preview a workspace | Hover over it in the bar. Click a window or workspace to switch focus. The map stays open until you move away. |
 | Expand the map | Middle-click a workspace, click All workspaces or click a neighboring row in the preview. Once expanded, click an empty workspace to switch to it. |
-| Focus timer | Right-click the clock or click the Focus card in Home to start or pause. Right-click the card to open the calendar, where you can reset the timer. |
+| Calendar and clocks | Click the clock for the calendar or right-click for the countdown. Ctrl+Tab cycles through the five tabs. A dot marks a timer or stopwatch running in another tab. Home shows running clocks first, then the next alarm or a paused clock. Click the card to open its page or right-click for alarms. |
+| Alarms | Add a time and optional label. Select weekdays to repeat, or leave them empty for a single alarm. Click an alarm to edit or delete it. Alarms follow local time and cannot wake the computer. On resume or startup, alarms up to ten minutes late ring, older ones show a missed alert. |
+| World clock | Add a city by name or time zone. Each row shows the time there and how its date and time compare with yours. Hover for the time zone and UTC offset. Alarms and the city list are saved separately from GUI preferences under `$XDG_STATE_HOME/waike/` for each config path. |
+| Setting a time | Drag an alarm or timer column vertically and release to let it coast. Press again to stop it. Scroll or click an adjacent number to step by one. Click the center to type two digits per column, advancing automatically. Use ↑/↓ to adjust, Tab or Shift+Tab to move between columns, Enter to confirm and Esc to undo the current column. |
+| Stopwatch and timer | Record laps while the stopwatch runs. For countdowns, pick a preset or set a duration. Both keep running with the panel closed and reset when Waike exits. |
 | Manage notifications | Right-click the bell for Do Not Disturb. Open **Notification settings** at the bottom of the notification center for global options. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
 | Browse the notification center | Click the count beside an app to expand its group. **×** dismisses one notification. **Clear group** appears below the expanded list. While reading older messages, click the new notification count in the header to jump to the top. |
 | Control playback | In Quick settings, playback controls take the place of the input device when a player is available. Click the cover to open Media. On the bar, right-click the media icon to play or pause and scroll to change tracks. |

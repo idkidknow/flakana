@@ -133,21 +133,10 @@ private[preferences] final class Form(
   def scopedPage(caption: String, content: View[Edit], wallpaper: Boolean = false): View[Edit] =
     column(10)(displays(caption, wallpaper), scroll(content)).grow()
 
-  def group(controls: View[Edit]*): View[Edit] = {
-    val rows = controls.zipWithIndex.map { (v, index) =>
-      if (index == 0) v
-      else v.behind { (c, r, _) => c.line(r.x + inset, r.y, r.right - inset, r.y, p.line, 1) }
-    }
-    column()(rows*).surface(p.surface, widgets.radius)
-  }
+  def group(controls: View[Edit]*): View[Edit] = widgets.group(inset)(controls*)
 
   def buttonGroup(rows: View[Edit]*): View[Edit] =
-    group(rows*).layer { (c, r, draw) =>
-      c.saved {
-        c.roundClip(r, widgets.radius)
-        draw()
-      }
-    }
+    widgets.group(inset, clipRows = true)(rows*)
 
   def scroll(content: View[Edit]): View[Edit] =
     content

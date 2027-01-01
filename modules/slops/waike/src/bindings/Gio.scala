@@ -11,6 +11,11 @@ private[waike] object Gio {
   type GList = CStruct3[Handle, Handle, Handle]
   type Error = CStruct3[Int, Int, CString]
 
+  def g_time_zone_new_identifier(id: CString): Handle = extern
+  def g_time_zone_find_interval(zone: Handle, kind: Int, time: Long): Int = extern
+  def g_time_zone_get_offset(zone: Handle, interval: Int): Int = extern
+  def g_time_zone_unref(zone: Handle): Unit = extern
+
   def g_get_user_name(): CString = extern
   @blocking def g_app_info_get_all(): Ptr[GList] = extern
   def g_app_info_get_id(app: Handle): CString = extern

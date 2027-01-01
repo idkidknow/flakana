@@ -7,6 +7,7 @@
   mkMavenRepository,
   makeBinaryWrapper,
   sound-theme-freedesktop,
+  tzdata,
 }:
 clangStdenv.mkDerivation {
   pname = "waike";
@@ -32,6 +33,7 @@ clangStdenv.mkDerivation {
   ];
 
   env.WAIKE_RELEASE = "1";
+  env.TZDIR = "${tzdata}/share/zoneinfo";
   buildPhase = ''
     runHook preBuild
     mill --no-daemon nativeLink
@@ -50,6 +52,7 @@ clangStdenv.mkDerivation {
     install -Dm644 -t "$out/share/waike" README.md README.zh-CN.md config.example.toml
     install -Dm644 -t "$out/share/waike/examples" examples/*
     wrapProgram "$out/bin/waike" --suffix PATH : "${lib.makeBinPath tools}" \
+      --set-default TZDIR "${tzdata}/share/zoneinfo" \
       --set-default WAIKE_SOUND_DIR "${sound-theme-freedesktop}/share/sounds/freedesktop/stereo"
     runHook postInstall
   '';

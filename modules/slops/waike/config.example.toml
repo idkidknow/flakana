@@ -3,7 +3,6 @@
 
 [general]
 language = "auto" # auto / en / zh
-focus_minutes = 25 # 1–180
 refresh_seconds = 5 # System statistics, 2–120
 
 [theme]

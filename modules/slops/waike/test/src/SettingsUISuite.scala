@@ -1059,23 +1059,23 @@ class SettingsUISuite extends FunSuite {
   }
 
   test(
-    "GUI commits preserve a running timer and active notices until their specific option changes"
+    "GUI commits preserve a running timer even when notification handling is disabled"
   ) {
     val h = new Harness()
-    val playing = h.state.copy(timer = Timer(90).toggle(1L, 90))
+    val playing = h.state.copy(time = ClockTools(timer = Countdown(90).toggle(1L)))
     val favorites = Vector("termi.desktop")
     val changed = Fields.favorites.set(Fields.osd.set(playing.preferences, false), favorites)
     val next = playing.committed(changed, server = true)
     assertEquals(next.inbox, playing.inbox)
-    assertEquals(next.timer, playing.timer)
+    assertEquals(next.time, playing.time)
     assertEquals(next.launcher.head.id, "termi.desktop")
     assertEquals(next.desktop, playing.desktop)
     assertEquals(next.info, playing.info)
     assert(next.popup.isEmpty)
-    val off = Fields.notifications.set(Fields.focus.set(changed, 35), false)
+    val off = Fields.notifications.set(changed, false)
     val stopped = next.committed(off, server = false)
     assert(stopped.inbox.entries.isEmpty)
-    assertEquals(stopped.timer, Timer(35 * 60))
+    assertEquals(stopped.time, playing.time)
   }
 
   test("the rail still opens settings if launcher and status are both absent") {

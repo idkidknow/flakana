@@ -86,8 +86,8 @@ private[preferences] final class PaletteEditor(form: Form, draft: PaletteDraft) 
     val timer = row(10)(
       icon(Icons.timer, 21, colors.secondary),
       column(2)(
-        label(words.focus, small, colors.muted),
-        label("25:00", Font(18, 650), colors.text),
+        label(words.timer, small, colors.muted),
+        label("05:00", Font(18, 650), colors.text),
       ).wrapHeight.grow(),
       stack(icon(Icons.play, 16, colors.ink, 0)).size(34, 34).surface(colors.accent, 17),
     ).pad(12, 0).height(70).surface(colors.surface, 13)

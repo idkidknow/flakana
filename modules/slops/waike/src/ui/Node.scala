@@ -9,6 +9,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
   var children = Vector.empty[Node[A]]
   private val highlight = new Spring()
   private val amount = new Spring(view.target)
+  private[ui] var wheel = Option.empty[NumberWheel]
   def value: Float = amount.value
   def value_=(next: Float): Unit = amount.snap(next)
   private def hover = highlight.value
@@ -307,7 +308,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
           down.contains(this),
           current,
           current && keyboard,
-          value,
+          wheel.fold(value)(_.position),
           selection.caret,
           selection.anchor,
           view.geometry.padding,

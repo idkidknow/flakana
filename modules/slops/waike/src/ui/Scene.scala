@@ -49,6 +49,9 @@ final class Scene[A](
       n.events.pointerClick.exists(click => point.exists(p => click(n.shown, p).isDefined))
   )
   def overHandle: Boolean = hot.exists(_.events.source.nonEmpty)
+  def overWheel: Boolean = hot.exists(_.events.number.nonEmpty)
+  def draggingWheel: Boolean = held.exists(_._1.wheel.isDefined)
+  def editingNumber: Boolean = keyboard && focus.exists(_.events.number.nonEmpty)
   def reordering: Boolean = reorder.exists(_.active)
   def capturing: Boolean = held.isDefined || drag.isDefined || reordering
   def cancelReorder(): Unit = if (reorder.isDefined) {
@@ -151,9 +154,15 @@ final class Scene[A](
   def requestFocus(id: String, showRing: Boolean = false): Unit =
     root.locate(id).filter(_.events.focusable).foreach(takeFocus(_, showRing))
 
+  private def setFocus(next: Option[Node[A]]): Unit = if (next != focus) {
+    if (draggingWheel) held = None
+    focus.foreach(_.wheel = None)
+    preedit = Preedit.empty
+    focus = next
+  }
+
   private def takeFocus(node: Node[A], showRing: Boolean): Unit = {
-    if (!focus.contains(node)) preedit = Preedit.empty
-    focus = Some(node)
+    setFocus(Some(node))
     keyboard = showRing
     root.reveal(node)
     refreshHover()
@@ -161,7 +170,12 @@ final class Scene[A](
   }
 
   private def refreshTree(): Unit = {
-    focus = focus.filter(n => n.events.focusable && root.visible(n))
+    setFocus(focus.filter(n => n.events.focusable && root.visible(n)))
+    focus.foreach { n =>
+      n.wheel = n.wheel.filter(w =>
+        n.events.number.exists(_.limit == w.limit) && w.selected == n.view.target.toInt
+      )
+    }
     held = held.filter((n, _) => n.events.interactive && root.all.contains(n))
     drag = drag.filter((n, _) => n.scrollable && root.all.contains(n))
     if (!editing) preedit = Preedit.empty
@@ -203,7 +217,21 @@ final class Scene[A](
       dirty = true
     }
 
-  def move(p: Point): Option[A] = {
+  private def adjust(node: Node[A])(f: NumberWheel => Unit): Option[A] =
+    node.events.number.flatMap { input =>
+      val value = node.view.target.toInt
+      val wheel = node.wheel.getOrElse(new NumberWheel(value, input.limit))
+      node.wheel = Some(wheel)
+      f(wheel)
+      dirty = true
+      Option.when(wheel.selected != value)(input.change(wheel.selected))
+    }
+
+  /** Dispatch crossed ticks before painting, using the latest action after reconciliation. */
+  def advanceWheel(now: Long): Option[A] =
+    focus.filter(_.wheel.exists(_.moving)).flatMap(n => adjust(n)(_.advance(now, motion)))
+
+  def move(p: Point, now: Long = System.nanoTime()): Option[A] = {
     point = Some(p)
     if (reorder.exists(_.move(p))) {
       held = None
@@ -215,11 +243,13 @@ final class Scene[A](
     }
     held.filter(_._2 == PointerButton.Primary).flatMap { (n, _) =>
       select(n, p, extend = true)
-      slide(n, p)
+      if (n.wheel.isDefined) adjust(n)(_.drag(p.y, now))
+      else slide(n, p)
     }
   }
 
   def leave(): Unit = {
+    if (draggingWheel) focus.foreach(_.wheel = None)
     point = None
     scroller = None
     drag = None
@@ -229,7 +259,7 @@ final class Scene[A](
     dirty = true
   }
 
-  def press(button: PointerButton): Option[A] = {
+  def press(button: PointerButton, now: Long = System.nanoTime()): Option[A] = {
     keyboard = false
     val target = button match {
       case PointerButton.Primary => hot
@@ -256,21 +286,26 @@ final class Scene[A](
     }
     held.map(_._1).flatMap { node =>
       if (motion) node.press()
-      if (node.events.focusable) {
-        if (!focus.contains(node)) preedit = Preedit.empty
-        focus = Some(node)
-      }
+      if (node.events.focusable) setFocus(Some(node))
       if (button != PointerButton.Primary) None
       else
         point.flatMap { p =>
           if (node.events.range.isDefined) gesture = new SliderGesture
           select(node, p, extend = false)
-          slide(node, p)
+          if (node.events.number.isDefined) adjust(node)(_.press(p.y, now))
+          else slide(node, p)
         }
     }
   }
 
-  def release(button: PointerButton): Option[A] = {
+  def release(button: PointerButton, now: Long = System.nanoTime()): Option[A] = {
+    if (button == PointerButton.Primary && draggingWheel) {
+      val n = held.get._1
+      held = None
+      return adjust(n) { w =>
+        keyboard = w.release(point.fold(0f)(_.y - n.shown.cy), now, motion)
+      }
+    }
     if (button == PointerButton.Primary && reordering) {
       val result = reorder.flatMap(_.drop(root))
       cancelReorder()
@@ -308,10 +343,11 @@ final class Scene[A](
   }
 
   def wheel(delta: Float, now: Long = System.nanoTime()): Option[A] = point.flatMap { p =>
-    // Inside an overflowing panel, a trackpad gesture should move the
-    // viewport, never change the volume or month as the rows pass under it.
+    // A number wheel is itself a scrolling surface. Other adjustments such as
+    // volume or month must yield to the viewport when the panel overflows.
     root
-      .hit(p, _.scrollable)
+      .hit(p, _.events.number.nonEmpty)
+      .orElse(root.hit(p, _.scrollable))
       .orElse {
         root.hit(
           p,
@@ -320,7 +356,7 @@ final class Scene[A](
       }
       .flatMap { n =>
         val e = n.events
-        if (e.steps.nonEmpty || e.range.nonEmpty) {
+        if (e.number.nonEmpty || e.steps.nonEmpty || e.range.nonEmpty) {
           if (!scroller.contains(n) || now - lastWheel > 250000000L || wheelTravel * delta < 0)
             wheelTravel = 0
           lastWheel = now
@@ -330,11 +366,19 @@ final class Scene[A](
           else {
             val direction = wheelTravel.sign.toInt
             wheelTravel = 0
-            e.steps
-              .map(_(direction))
-              .orElse(e.range.map { r =>
-                r.change((n.view.target - direction * r.step).max(0).min(1), None)
-              })
+            if (e.number.nonEmpty) {
+              if (draggingWheel) None
+              else {
+                setFocus(Some(n))
+                keyboard = false
+                adjust(n)(_.step(-direction, now, motion))
+              }
+            } else
+              e.steps
+                .map(_(direction))
+                .orElse(e.range.map { r =>
+                  r.change((n.view.target - direction * r.step).max(0).min(1), None)
+                })
           }
         } else
           e.wheel.map(_(delta)).orElse {
@@ -386,6 +430,31 @@ final class Scene[A](
     target.foreach(takeFocus(_, showRing = true))
   }
 
+  private def numberKey(node: Node[A], key: Key): Option[A] = {
+    var next = false
+    val result = adjust(node) { w =>
+      keyboard = true
+      key match {
+        case Key.Up | Key.Down => w.step(if (key == Key.Up) 1 else -1, System.nanoTime(), motion)
+        case Key.Text(s) if s.length == 1 && s.head >= '0' && s.head <= '9' =>
+          next = w.digit(s.head - '0')
+        case Key.Backspace | Key.Clear | Key.Delete => w.set(0)
+        case Key.Escape => w.cancel()
+        case _ => ()
+      }
+    }
+    if (key == Key.Enter || key == Key.Escape) setFocus(None)
+    else if (next)
+      root.all
+        .filter(_.events.focusable)
+        .dropWhile(_ != node)
+        .drop(1)
+        .nextOption()
+        .filter(_.events.number.isDefined)
+        .foreach(takeFocus(_, showRing = true))
+    result
+  }
+
   def key(key: Key): Option[A] = key match {
     case Key.ContextMenu =>
       focus.flatMap { n =>
@@ -415,6 +484,9 @@ final class Scene[A](
     case Key.Tab(back) =>
       cycle(back)
       None
+    case _ if draggingWheel => None
+    case _ if focus.exists(_.events.number.isDefined) && key != Key.Left && key != Key.Right =>
+      numberKey(focus.get, key)
     case Key.Up | Key.Down | Key.Left | Key.Right
         if !editing && focus.forall(_.events.range.isEmpty) =>
       navigate(key)
@@ -453,6 +525,7 @@ final class Scene[A](
     dirty = false
     if (reorder.exists(_.scroll(root, elapsed))) refreshTree()
     if (root.advance(now, hot, held.map(_._1), motion)) dirty = true
+    if (focus.exists(_.wheel.exists(_.moving))) dirty = true
     refreshHover()
     lastFrame = if (dirty) now else 0
   }

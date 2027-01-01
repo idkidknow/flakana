@@ -12,7 +12,20 @@ import scala.util.Using
 import waike.config.Services
 import waike.desktop.bus.NetworkManager
 
-final case class LocalClock(date: LocalDate, hour: Int, minute: Int) {
+final case class LocalClock(
+    date: LocalDate,
+    hour: Int,
+    minute: Int,
+    epochMinute: Long = 0,
+    minuteStartNanos: Long = 0,
+) {
+  def minuteOfDay: Int = hour * 60 + minute
+  lazy val localMinute: Long = date.toEpochDay * 1440 + minuteOfDay
+  // Keep the countdown monotonic. Only project its deadline into local time for display.
+  def atDeadline(nanos: Long): LocalClock = {
+    val minutes = Math.floorDiv(nanos - minuteStartNanos, 60000000000L)
+    LocalClock.at(epochMinute + minutes, minuteStartNanos + minutes * 60000000000L)
+  }
   def hours = f"$hour%02d"
   def minutes = f"$minute%02d"
   def clock = s"$hours:$minutes"
@@ -37,15 +50,21 @@ object LocalClock {
     "December",
   )
   def read: IO[LocalClock] = IO {
+    val millis = System.currentTimeMillis()
+    at(millis / 60000, System.nanoTime() - millis % 60000 * 1000000L)
+  }
+  private def at(epochMinute: Long, minuteStartNanos: Long): LocalClock = {
     import timeOps.*
     val now = stackalloc[time.time_t]()
     val local = stackalloc[time.tm]()
-    time.time(now)
+    !now = (epochMinute * 60).toSize
     require(time.localtime_r(now, local) != null, "cannot read local time")
     LocalClock(
       LocalDate.of(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday),
       local.tm_hour,
       local.tm_min,
+      epochMinute,
+      minuteStartNanos,
     )
   }
 }

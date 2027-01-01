@@ -173,9 +173,13 @@ private[shell] object Banner {
     val menu = notice.filter(_ => data.menu).map(n => Banner.menu(n, state, p.surface))
     val message =
       if (menu.isDefined) Message.NoticeMenu(data.id)
+      else if (data.clockPage.nonEmpty) Message.OpenClock(data.clockPage.get)
       else data.notice.fold[Message](Message.Dismiss(0))(id => Message.Invoke(id, "default"))
     val tint = if (notice.exists(_.critical)) p.warm else p.accent
-    val glyph = notice.fold(View.icon(Icons.mark, 20, p.accent, 0))(n => iconFor(n, state, 20))
+    val glyph = data.clockPage match {
+      case Some(page) => icon(if (page == ClockPage.Timer) Icons.timer else Icons.bell, 21, p.warm)
+      case None => notice.fold(View.icon(Icons.mark, 20, p.accent, 0))(n => iconFor(n, state, 20))
+    }
     val showBody = (options.toastBody && data.preview) || notice.isEmpty
     val photo = notice.filter(n => showBody && hasImage(n))
     val avatar = photo

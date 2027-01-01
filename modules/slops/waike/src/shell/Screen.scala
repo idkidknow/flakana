@@ -159,8 +159,7 @@ private[waike] final class Screen(
     def popup(m: Model) = m.popup.filter(_.output == name).map(_.panel)
     a.settings != b.settings ||
     a.notificationServer != b.notificationServer || a.clock != b.clock || a.desktop != b.desktop || a.items != b.items || a.inbox != b.inbox ||
-    a.apps != b.apps || a.timer.running != b.timer.running || (a.timer != b.timer && rail.hovered
-      .contains("clock")) ||
+    a.apps != b.apps || a.time.timer.running != b.time.timer.running ||
     a.popup.isDefined != b.popup.isDefined || popup(a) != popup(
       b
     ) || left.machine.battery != right.machine.battery || left.network != right.network ||
@@ -271,7 +270,23 @@ private[waike] final class Screen(
               preferences.SettingsPanel
                 .focus(sheet, e, last.flatMap(_.editor), state.wallpaper(e.output), position)
             )
-        else if (popup.panel == Panel.Appearance && last.forall(_.panel != Panel.Appearance))
+        else if (popup.panel == Panel.Calendar) {
+          val view = popup.clockView
+          if (view.search.nonEmpty) {
+            val old = last.flatMap(_.clockView.search)
+            if (old.isEmpty) sheet.requestFocus("city-query")
+            if (old != view.search) sheet.scrollTo("city-results", 0)
+          } else
+            before.foreach { old =>
+              val book = state.time.book
+              if (book.zones.size > old.time.book.zones.size)
+                sheet.reveal("world-" + book.zones.last)
+              if (book.alarms.size > old.time.book.alarms.size)
+                sheet.reveal("edit-alarm-" + (book.alarms.size - 1))
+              if (state.time.watch.laps.size > old.time.watch.laps.size)
+                sheet.scrollTo("laps", 0)
+            }
+        } else if (popup.panel == Panel.Appearance && last.forall(_.panel != Panel.Appearance))
           sheet.reveal("color-" + state.settings.theme.preset)
         else if (popup.panel == Panel.Network) {
           val previous = last.flatMap(_.wifi.focus)
@@ -438,7 +453,7 @@ private[waike] final class Screen(
       leave()
       over = Some(scene)
     }
-    val action = scene.move(point)
+    val action = scene.move(point, now)
     val eligible = (scene == rail && railHintsEnabled) ||
       (scene == sheet && showing && !closing)
     val next = scene.tooltip.filter(_ => eligible).map(_._1)

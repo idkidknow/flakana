@@ -15,7 +15,16 @@ private[waike] final class Labels(language: Language) {
   val notifications = apply("Notifications", "通知")
   val quiet = apply("Do not disturb", "勿扰模式")
   val stats = apply("Performance", "系统性能")
-  val focus = apply("Focus timer", "专注计时")
+  val timer = apply("Timer", "计时器")
+  val alarm = apply("Alarm", "闹钟")
+  val stopwatch = apply("Stopwatch", "秒表")
+  def clockPage(page: ClockPage): String = page match {
+    case ClockPage.Calendar => calendar
+    case ClockPage.Alarm => alarm
+    case ClockPage.World => apply("World clock", "世界时钟")
+    case ClockPage.Stopwatch => stopwatch
+    case ClockPage.Timer => timer
+  }
   val overview = apply("Workspace overview", "工作区概览")
   val session = apply("Session", "会话")
   val volume = apply("Volume", "音量")
@@ -69,6 +78,24 @@ private[waike] final class Labels(language: Language) {
 
   val weekdays =
     if (chinese) Vector("一", "二", "三", "四", "五", "六", "日") else LocalClock.days.map(_.take(2))
+  def relativeDay(epochDay: Long, now: LocalClock): String =
+    (epochDay - now.date.toEpochDay) match {
+      case -1 => apply("Yesterday", "昨天")
+      case 0 => apply("Today", "今天")
+      case 1 => apply("Tomorrow", "明天")
+      case _ =>
+        val index = LocalDate.ofEpochDay(epochDay).getDayOfWeek.getValue - 1
+        apply(LocalClock.days(index), "周" + weekdays(index))
+    }
+
+  def hoursMinutes(minutes: Long): String = {
+    val h = minutes / 60
+    val m = minutes % 60
+    if (h == 0) apply(s"${m}m", s"$m 分钟")
+    else if (m == 0) apply(s"${h}h", s"$h 小时")
+    else apply(s"${h}h ${m}m", s"$h 小时 $m 分钟")
+  }
+
   def month(date: LocalDate): String =
     apply(
       s"${LocalClock.months(date.getMonthValue - 1)} ${date.getYear}",

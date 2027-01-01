@@ -45,6 +45,7 @@ private[waike] final class Session private (
     wifiVisible: SignallingRef[IO, Boolean],
     processInterval: SignallingRef[IO, Option[Int]],
     services: SignallingRef[IO, Services],
+    clocks: SignallingRef[IO, ClockBook],
 ) {
   import Session.*
   private var state = initial
@@ -249,7 +250,10 @@ private[waike] final class Session private (
     val menu = state.popup.exists(_.panel == Panel.Session) && !previous.popup.exists(
       _.panel == Panel.Session
     )
-    applyPreferences(previous) *> capabilities.whenA(menu) *> result.effects.traverse_ {
+    val persist =
+      if (previous.time.book eq state.time.book) IO.unit else clocks.set(state.time.book)
+    val prepare = persist *> applyPreferences(previous) *> capabilities.whenA(menu)
+    prepare *> result.effects.traverse_ {
       case Effect.SessionAction(p) => run(state.labels.power(p), power.perform(p))
       case Effect.Niri(action @ Action.Spawn(program :: _)) =>
         run(state.labels(s"Could not launch $program", s"无法启动 $program"), Niri.send(action))
@@ -517,6 +521,11 @@ private[waike] final class Session private (
   def drain: IO[Unit] = for {
     events <- mailbox.events.tryTakeN(None)
     _ <- events.traverse_(accept)
+    // On resume the monotonic sleep to the next minute may still be pending.
+    _ <- IO.defer {
+      if (System.currentTimeMillis() / 60000 == state.clock.epochMinute) IO.unit
+      else LocalClock.read.flatMap(c => IO { state = state.copy(clock = c) })
+    }
     _ <- bus.drain(state.settings.services)(receive)
     _ <- IO.defer {
       val now = System.nanoTime()
@@ -705,6 +714,35 @@ private[waike] object Session {
       .compile
       .drain
 
+  private def clockWriter(
+      path: Path,
+      books: SignallingRef[IO, ClockBook],
+      initial: ClockBook,
+      mailbox: Mailbox,
+      worker: ExecutionContext,
+  ): Resource[IO, Unit] = {
+    // One writer coalesces edits. Stop it before flushing the last snapshot on reload or exit.
+    var saved = initial
+    def write(book: ClockBook): IO[Unit] = IO.defer {
+      if (book == saved) IO.unit
+      else IO.uncancelable(_ => ClockStore.save(path, book) *> IO { saved = book })
+    }
+    val writes = books.discrete
+      .evalMap(b =>
+        write(b).handleErrorWith { e =>
+          mailbox.publish(Event.Failed("Could not save clocks", e))
+        }
+      )
+      .compile
+      .drain
+    Resource.onFinalize(
+      books.get
+        .flatMap(write)
+        .handleErrorWith(e => IO(System.err.println(s"waike: cannot save clocks: ${e.getMessage}")))
+    ) *>
+      writes.evalOn(worker).background.void
+  }
+
   def open(
       initial: Model,
       path: Path,
@@ -722,6 +760,8 @@ private[waike] object Session {
       wifiVisible <- Resource.eval(SignallingRef[IO, Boolean](false))
       processInterval <- Resource.eval(SignallingRef[IO, Option[Int]](None))
       services <- Resource.eval(SignallingRef[IO, Services](initial.settings.services))
+      clocks <- Resource.eval(SignallingRef[IO, ClockBook](initial.time.book))
+      _ <- clockWriter(path, clocks, initial.time.book, mailbox, worker)
       session = new Session(
         initial,
         path,
@@ -735,6 +775,7 @@ private[waike] object Session {
         wifiVisible,
         processInterval,
         services,
+        clocks,
       )
       settings = initial.settings
       tasks = List(

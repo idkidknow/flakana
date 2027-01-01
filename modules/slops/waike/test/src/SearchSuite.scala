@@ -337,7 +337,7 @@ class SearchSuite extends FunSuite {
         (id, action) <- List(
           "hub-clock" -> Message.Show(Panel.Calendar),
           "hub-performance" -> Message.Show(Panel.Performance),
-          "hub-focus" -> Message.Timer,
+          "hub-time" -> Message.OpenClock(ClockPage.Alarm),
           "hub-inbox" -> Message.Show(Panel.Notifications),
           "play" -> Message.Playback(waike.desktop.Transport.PlayPause),
           "hub-controls" -> Message.Show(Panel.Controls),

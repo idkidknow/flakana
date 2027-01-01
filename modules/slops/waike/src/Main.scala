@@ -8,7 +8,7 @@ import waike.desktop.{LocalClock, PowerManager, SystemInfo}
 import waike.desktop.bus.{DesktopBus, SessionBus}
 import waike.graphics.Size
 import waike.platform.Wayland
-import waike.shell.{Doctor, Model, Preview, Session, Timer}
+import waike.shell.{Doctor, ClockStore, ClockTools, Model, Preview, Session}
 
 object Main extends IOApp {
   override protected def computeWorkerThreadCount = 2
@@ -45,11 +45,12 @@ object Main extends IOApp {
       }
       for {
         clock <- LocalClock.read
+        book <- ClockStore.load(path)
         _ <- serve(
           Model(
             prefs.settings,
             clock,
-            Timer(prefs.settings.services.focusMinutes * 60),
+            ClockTools(book = book),
             baseConfig = Some(prefs.base),
             declared = prefs.declared,
             configPath = Some(path.toAbsolutePath.normalize.toString),
