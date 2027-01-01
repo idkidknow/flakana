@@ -119,6 +119,10 @@ Keyboard backlight monitoring is independent of display brightness. Waike watche
 
 #### Show an OSD from a script
 
+Open **Settings → OSD → Custom** and choose Text, Toggle, Choice or Gauge. The preview updates as you type. Use the arrow in the icon field to pick a built-in icon, or type a theme icon name. Pick a theme color or enter `#RRGGBB`. **More options** lets you set an update ID, duration and display for this call.
+
+Click **Preview** or press **Enter** in a field to try the OSD on screen. Click the copy button beside the command or press **Ctrl+C** outside a text field to copy the complete shell command. Editing and copying still work when OSDs are disabled. Each type keeps its own draft until you close Settings. Drafts never change your configuration. For values beginning with `--`, use an equals sign, as in `--label=--help`.
+
 `waike --osd` displays feedback without changing a device or adding a notification to history. By default it follows the `output` setting under `[osd]`. This can follow focus or pin the OSD to a monitor. If the pinned monitor is unavailable, Waike falls back to an available one.
 
 ```sh
@@ -271,7 +275,7 @@ mill test/integration/smoke.scala
 
 The [Mill scripts](https://mill-build.org/mill/scalalib/script.html) run on the JVM and exercise the Scala Native executable at `out/nativeLink.dest/waike`. Set `WAIKE_BIN` to test another build and `WAIKE_EXAMPLES` to the directory containing `config.example.toml` and `examples/`.
 
-The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_OVERLAY=1` to check overlay lifetimes, input routing and IME focus. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
+The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_OSD=1` to check OSD settings, custom previews and command copying. Use `WAIKE_ONLY_OVERLAY=1` to check overlay lifetimes, input routing and IME focus. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
 
 For a UI change, start with [the component test](test/src/ExampleSuite.scala). A `Scene` retains focus and animation state by sibling key. [Session](src/shell/Session.scala) sends input to the model and drains worker events on the display loop. Keep Wayland and EGL work on that loop. For a new setting, follow its codec in `src/config/Fields.scala` through the editor in `src/shell/preferences` and the round-trip tests in `test/src/SettingsSuite.scala`.
 

@@ -11,6 +11,7 @@ import waike.shell.{
   LevelSource,
   Osd,
   OsdOverlay,
+  OsdSource,
   ToggleSource,
 }
 import waike.ui.{Insets, View}
@@ -43,7 +44,7 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
       val active = editor.osdTab == value
       val tone = if (active) p.accent else p.muted
       val text = label(caption, Font(if (compactTitle) 12 else 13, 650), tone, Align.Center)
-      val face = if (narrow) text else row(7)(icon(path, 16, tone), text).wrapWidth
+      val face = if (width < 514) text else row(7)(icon(path, 16, tone), text).wrapWidth
       widgets
         .button(
           "osd-tab-" + value,
@@ -57,17 +58,19 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
       tab(
         OsdTab.Display,
         Icons.sliders,
-        if (narrow) words("Style", "外观") else words("Appearance", "外观与位置"),
+        if (width < 514) words("Style", "外观") else words("Appearance", "外观与位置"),
       ),
       tab(
         OsdTab.Sources,
         Icons.list,
         if (tiny) words("Sources", "来源") else words("Sources", "提示来源"),
       ),
+      tab(OsdTab.Custom, Icons.terminal, words("Custom", "自定义")),
     ).pad(4).height(42).surface(p.surface, 13)
     val field = Fields.osd
     val track = widgets.switchTrack(services.osd)
-    val face = if (tiny) track else row(10)(label(title(field), body, p.text), track).pad(4, 0)
+    val face =
+      if (width < 438) track else row(10)(label(title(field), body, p.text), track).pad(4, 0)
     val hint = new FieldInfo(field, prefs, words).tooltip(title(field))
     val toggle = widgets
       .button("edit-" + field.key, Change(field, !services.osd))(
@@ -78,14 +81,15 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
       .readOnly(field.locked(prefs))
       .tip(hint.title, hint.gestures)
     val master = row(3)(mark(field), toggle).wrapWidth.keyed(field.key)
-    val bar =
-      if (narrow) row(6)(tabs.grow(), master)
-      else row(8)(tabs.width((width * .56f).min(296)), space, master)
-    bar.height(42).pad(edge)
+    row(if (narrow) 6 else 12)(tabs.grow(), master).height(42).pad(edge)
   }
 
-  private def illustration(source: BuiltinSource, sample: Osd, h: Float): View[Nothing] = {
-    val target = state.osdOutput(output)
+  private def illustration(
+      source: OsdSource,
+      sample: Osd,
+      h: Float,
+      target: String,
+  ): View[Nothing] = {
     val background = state.wallpaper(target) match {
       case Background.External => Background.Landscape
       case other => other
@@ -143,7 +147,8 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
       if (narrow) row(8)(picker.grow(), button)
       else row(6)(picker.width(210), space, button)
     val tools = bar.height(if (tiny) 44 else 52).pad(Insets(7, 0, 10, 0))
-    column()(illustration(source, sample, h), tools).surface(p.surface, widgets.radius)
+    column()(illustration(source, sample, h, state.osdOutput(output)), tools)
+      .surface(p.surface, widgets.radius)
   }
 
   private def display: View[Edit] = {
@@ -224,6 +229,7 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
     val content = editor.osdTab match {
       case OsdTab.Display => display
       case OsdTab.Sources => sources
+      case OsdTab.Custom => new OsdComposerView(form).view(illustration)
     }
     column(spacing)(toolbar, content.keyed("osd-" + editor.osdTab)).grow()
   }

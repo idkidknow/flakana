@@ -779,6 +779,119 @@ class SettingsUISuite extends FunSuite {
     assert(h.editor.overrides.isEmpty)
   }
 
+  test("custom OSD examples keep independent drafts and never change settings or hardware") {
+    import waike.shell.preferences.{CopyTarget, OsdKind}
+    val h = new Harness()
+    val before = h.state
+    h.click("page-osd")
+    h.click("osd-tab-Custom")
+    val initial = h.editor.osdDraft
+    assertEquals(initial.kind, OsdKind.Gauge)
+    h.click("custom-value")
+    h.key(Key.SelectAll)
+    h.key(Key.Text("1500"))
+    assertEquals(h.editor.osdDraft.value, "1500")
+    h.click("custom-muted")
+    h.click("custom-tone-secondary")
+    h.click("custom-icons")
+    h.click("custom-icon-mic")
+    h.click("custom-icons")
+    h.click("custom-play")
+    val custom = h.editor.osdDraft.request.toOption.get
+    assertEquals(custom.content, Osd.Gauge(1500, 2400, " RPM", true))
+    assertEquals(h.state.indicator.map(_.osd), Some(custom.osd(None)))
+    assertEquals(custom.icon, Some("mic"))
+    assertEquals(custom.color, Some("secondary"))
+    h.click("custom-copy")
+    val command = h.editor.osdDraft.command.get
+    assertEquals(h.effects, List(Effect.CopyText(CopyTarget.OsdCommand, command)))
+    assert(command.contains("--value 1500 --max 2400 --unit ' RPM' --muted"))
+    for (kind <- List(OsdKind.Toggle, OsdKind.Text, OsdKind.Choice)) {
+      h.click("custom-" + kind.key)
+      if (kind == OsdKind.Toggle) h.click("custom-state")
+      h.click("custom-play")
+      assertEquals(
+        h.state.indicator.map(_.osd),
+        h.editor.osdDraft.request.toOption.map(_.osd(None)),
+      )
+      if (kind == OsdKind.Toggle) assertEquals(h.state.indicator.get.osd.content, Osd.Toggle(false))
+      assert(h.effects.isEmpty)
+    }
+    h.click("custom-gauge")
+    assertEquals(h.editor.osdDraft.request, Right(custom))
+    h.click("osd-tab-Display")
+    h.click("osd-tab-Custom")
+    assertEquals(h.editor.osdDraft.request, Right(custom))
+    assertEquals(h.editor.undo, Nil)
+    assertEquals(h.state.preferences, before.preferences)
+    assertEquals(h.state.info, before.info)
+    assertEquals(h.state.saves, before.saves)
+    h.click("settings-close")
+    h.emit(Message.Toggle(Panel.Settings))
+    assertEquals(h.editor.osdDraft, initial)
+  }
+
+  test(
+    "custom preview honors overrides, rejects incomplete edits and keeps copying available when disabled"
+  ) {
+    import waike.shell.preferences.CopyTarget
+    val h = new Harness()
+    h.click("page-osd")
+    h.click("osd-tab-Custom")
+    h.click("custom-more")
+    h.click("custom-duration-ms")
+    h.key(Key.Text("700"))
+    h.sheet.reveal("next-custom-output")
+    h.click("next-custom-output")
+    if (h.editor.osdDraft.output.contains(left)) h.click("next-custom-output")
+    assertEquals(h.editor.osdDraft.output, Some(right))
+    h.click("custom-play")
+    val preview = h.state.indicator.get
+    assertEquals(preview.output, right)
+    assertEquals(preview.until, h.time + 700000000L)
+    assertEquals(h.state.settings.services.indicators.output, "focused")
+    h.sheet.reveal("custom-max")
+    h.click("custom-max")
+    h.key(Key.SelectAll)
+    h.key(Key.Text("0"))
+    assertEquals(h.editor.osdDraft.request.left.toOption, Some("max"))
+    h.click("custom-copy")
+    assert(h.effects.isEmpty)
+    h.edit(Edit.PreviewCustomOsd)
+    assertEquals(h.state.indicator, Some(preview))
+    h.edit(Edit.Copy(CopyTarget.OsdCommand))
+    assert(h.effects.isEmpty)
+    h.click("custom-max")
+    h.key(Key.SelectAll)
+    h.key(Key.Text("2000"))
+    h.click("edit-osd.enabled")
+    h.edit(Edit.PreviewCustomOsd)
+    assertEquals(h.state.indicator, None)
+    h.key(Key.Copy)
+    val command = h.editor.osdDraft.command.get
+    assert(command.endsWith("--duration-ms 700 --output " + right))
+    assertEquals(h.effects, List(Effect.CopyText(CopyTarget.OsdCommand, command)))
+  }
+
+  test("custom OSD keeps the preview and actions reachable on small displays") {
+    for (size <- List(Size(320, 360), Size(420, 480), Size(680, 940), full)) {
+      val h = new Harness(size)
+      h.edit(Edit.Section(Page.Osd))
+      h.click("osd-tab-Custom")
+      val panel = h.screen.panelBounds.size.bounds
+      for (
+        key <- List("custom-copy", "custom-play", "custom-value", "custom-icon", "custom-tone-warm")
+      ) {
+        h.sheet.reveal(key)
+        val r = h.bounds(key)
+        assert(
+          r.w > 0 && r.h > 0 && r.x >= 0 && r.right <= panel.right && r.y >= 0 && r.bottom <= panel.bottom,
+          s"$size $key $r in $panel",
+        )
+      }
+    }
+  }
+
   test("gauge styles can change during a preview and follow undo and reset") {
     for (size <- List(full, Size(420, 480))) {
       val h = new Harness(size)

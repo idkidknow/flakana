@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import java.util.Locale
 import waike.ui.{MenuAnchor, SliderGesture}
-import waike.shell.{BuiltinSource, Doctor, LevelSource}
+import waike.shell.{BuiltinSource, Doctor, Labels, LevelSource, Osd}
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
@@ -67,7 +67,7 @@ enum Pane {
 
 // Two visits to the same page can have different scroll offsets and focus.
 final class Visit
-enum OsdTab { case Display, Sources }
+enum OsdTab { case Display, Sources, Custom }
 
 final case class Location(
     visit: Visit,
@@ -83,7 +83,7 @@ final case class Location(
 )
 
 enum CopyTarget {
-  case Overrides, Full, ConfigPath, StatePath, Report
+  case Overrides, Full, ConfigPath, StatePath, Report, OsdCommand
 }
 
 enum Diagnosis {
@@ -138,6 +138,8 @@ enum Edit {
   case ShowOsdTab(tab: OsdTab)
   case SelectOsdSample(source: BuiltinSource)
   case PreviewOsd(source: BuiltinSource)
+  case ComposeOsd(form: OsdComposer)
+  case PreviewCustomOsd
   case BrowseWallpapers
   case PickWallpaper(wallpaper: Background)
   case Highlight(row: String)
@@ -191,6 +193,8 @@ final case class Editor(
     previewSeed: Float = .37f,
     osdTab: OsdTab = OsdTab.Display,
     osdSample: BuiltinSource = LevelSource.Speaker,
+    composer: OsdComposer = OsdComposer(),
+    osdIcon: Option[Osd.ThemeIcon] = None,
     private[waike] val index: FavoriteIndex = FavoriteIndex(Vector.empty, Vector.empty),
 ) {
   private[waike] def withApps(apps: Vector[Application]): Editor = {
@@ -266,6 +270,12 @@ final case class Editor(
   def menu: Boolean = pane == Pane.Outline
   def searching: Boolean = pane == Pane.Search
   def browsing: Boolean = pane == Pane.Wallpapers
+  def composingOsd: Boolean = isPage(Page.Osd) && osdTab == OsdTab.Custom
+  lazy val osdDraft: OsdDraft = composer.current(new Labels(values.settings.language))
+  private[shell] def themeIconName: Option[String] =
+    if (!composingOsd) None
+    else osdDraft.request.toOption.filter(_.builtin.isEmpty).flatMap(_.icon)
+
   def isPage(p: Page): Boolean = pane == Pane.Details && page == p
   def report: Option[Doctor.Report] = diagnosis match {
     case Diagnosis.Complete(result, _) if pane == Pane.Diagnostics => Some(result)
@@ -480,6 +490,7 @@ final case class Editor(
       case ShowOsdTab(tab) if isPage(Page.Osd) =>
         copy(osdTab = tab, reveal = None, merging = None)
       case SelectOsdSample(source) if isPage(Page.Osd) => copy(osdSample = source)
+      case ComposeOsd(form) if composingOsd => copy(composer = form)
       case Diagnose if isPage(Page.Services) =>
         enter(Pane.Diagnostics).copy(diagnosis = Diagnosis.Running(now))
       case Diagnose if pane == Pane.Diagnostics && diagnosis.pending.isEmpty =>

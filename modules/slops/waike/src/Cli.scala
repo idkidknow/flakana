@@ -82,9 +82,15 @@ private[waike] object Cli {
         rest match {
           case Nil => acc
           case flag :: tail if flag.startsWith("--") =>
-            val key = flag.drop(2)
-            require(!acc.contains(key), s"repeated OSD option '$flag'")
-            if (key == "muted") collect(tail, acc.updated(key, "on"))
+            val (name, attached) = flag.span(_ != '=')
+            val key = name.drop(2)
+            require(!acc.contains(key), s"repeated OSD option '$name'")
+            if (key == "muted") {
+              require(attached.isEmpty, "--muted takes no value")
+              collect(tail, acc.updated(key, "on"))
+            }
+            // --label=--foo is unambiguous even when the value looks like a flag.
+            else if (attached.nonEmpty) collect(tail, acc.updated(key, attached.tail))
             else
               tail match {
                 case value :: more if !value.startsWith("--") =>

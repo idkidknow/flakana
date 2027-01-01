@@ -185,8 +185,16 @@ private[waike] object Controller {
       edit match {
         case Edit.PreviewOsd(source) if editor.isPage(Page.Osd) =>
           Update(state.showBuiltin(Some(output), source, source.sample(state.labels), now))
+        case Edit.PreviewCustomOsd if editor.composingOsd =>
+          val draft = editor.osdDraft
+          val preview = for {
+            request <- draft.request.toOption
+            target <- draft.destination(state)
+          } yield state.showOsd(target, request.source, request.osd(editor.osdIcon), now)
+          Update(preview.getOrElse(state))
         case Edit.Copy(target) =>
           val text = target match {
+            case CopyTarget.OsdCommand if editor.composingOsd => editor.osdDraft.command
             case CopyTarget.Report => editor.report.map(_.text)
             case CopyTarget.Overrides if editor.reviewing && editor.reviewed.nonEmpty =>
               Some(Overrides.render(editor.values, editor.reviewed))

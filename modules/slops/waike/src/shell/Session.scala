@@ -192,12 +192,22 @@ private[waike] final class Session private (
     }
   }
 
+  private def themeIcon(name: String): IO[Option[Osd.ThemeIcon]] =
+    IO.blocking(icons.notification(name).map(Osd.ThemeIcon(_)))
+
   private def applyPreferences(previous: Model): IO[Unit] = {
     val after = state.settings.services
     val before = previous.settings.services
     val theme = state.settings.theme.iconTheme
     val reloadIcons = theme != previous.settings.theme.iconTheme
     if (reloadIcons) icons = new Applications.Icons(theme)
+    val icon = state.editor.flatMap(_.themeIconName)
+    val resolve =
+      if (icon == previous.editor.flatMap(_.themeIconName) && !reloadIcons) IO.unit
+      else
+        icon.flatTraverse(themeIcon).flatMap { file =>
+          IO { state.editor.foreach(e => state = state.withEditor(e.copy(osdIcon = file))) }
+        }
     if (previous.settings != state.settings) {
       val saves = state.saves.edit(previous.preferences, state.preferences, writing.nonEmpty)
       if (saves.pending != state.saves.pending)
@@ -223,7 +233,7 @@ private[waike] final class Session private (
             failure(state.labels("Could not update desktop services", "更新桌面服务失败"), e)
           ) *>
           IO { state = state.copy(notificationServer = bus.notifications) }
-    power.configure(state.settings).whenA(previous.settings != state.settings) *>
+    resolve *> power.configure(state.settings).whenA(previous.settings != state.settings) *>
       refreshApps.offer(theme).whenA(reloadIcons) *> update *> (services.set(after) *> IO {
         observed = observed.enabled(after)
       })
@@ -394,8 +404,8 @@ private[waike] final class Session private (
         val output = requested.getOrElse("")
         request.icon match {
           case Some(name) if request.builtin.isEmpty && state.settings.services.osd =>
-            IO.blocking(icons.notification(name)).flatMap { file =>
-              deliver(output, show.copy(themed = file.map(Osd.ThemeIcon(_))))
+            themeIcon(name).flatMap { file =>
+              deliver(output, show.copy(themed = file))
             }
           case _ => deliver(output, event)
         }

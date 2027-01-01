@@ -45,6 +45,67 @@ class CustomOsdSuite extends FunSuite {
     }
   }
 
+  test("command generation preserves shell metacharacters, flag-like labels and empty units") {
+    import waike.shell.preferences.{OsdDraft, OsdKind}
+    val name = "--Joe's $HOME"
+    val draft = OsdDraft(
+      OsdKind.Gauge,
+      name,
+      "sun",
+      "#ABCDEF",
+      "7",
+      unit = "",
+      id = "a; b",
+      output = Some(pinned),
+    )
+    val command =
+      """waike --osd gauge --label='--Joe'\''s $HOME' --value 7 --unit '' --icon sun --color '#ABCDEF' --id 'a; b' --output DP-2"""
+    assertEquals(draft.command, Some(command))
+    val args = List(
+      "--osd",
+      "gauge",
+      "--label=" + name,
+      "--value",
+      "7",
+      "--unit",
+      "",
+      "--icon",
+      "sun",
+      "--color",
+      "#ABCDEF",
+      "--id",
+      "a; b",
+      "--output",
+      pinned,
+    )
+    val parsed = Cli.parse(args)
+    assertEquals(parsed.operation, Operation.ShowOsd(draft.request.toOption.get))
+    assertEquals(parsed.output, Some(pinned))
+    intercept[IllegalArgumentException](Cli.parse(args :+ "--muted=off"))
+    intercept[IllegalArgumentException](Cli.parse(args :+ "--id=repeat"))
+  }
+
+  test("invalid composer fields cannot produce a command or a preview") {
+    import waike.shell.preferences.{OsdDraft, OsdKind}
+    val draft = OsdDraft(OsdKind.Gauge, "CPU", "info", value = "75")
+    val invalid = List(
+      draft.copy(label = "") -> "label",
+      draft.copy(icon = "/etc/passwd") -> "icon",
+      draft.copy(value = "2147483648") -> "value",
+      draft.copy(maximum = "0") -> "max",
+      draft.copy(unit = "  ") -> "unit",
+      draft.copy(color = "#abc") -> "color",
+      draft.copy(id = " ") -> "id",
+      draft.copy(duration = "299") -> "duration-ms",
+      draft.copy(output = Some("")) -> "output",
+      draft.copy(kind = OsdKind.Choice, value = "") -> "value",
+    )
+    for ((form, field) <- invalid) {
+      assertEquals(form.request.left.toOption, Some(field))
+      assertEquals(form.command, None)
+    }
+  }
+
   test("all OSD kinds accept color, icon, duration and one-shot output options") {
     val cases = List(
       List("text") -> Osd.Text,

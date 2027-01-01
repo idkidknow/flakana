@@ -17,6 +17,7 @@ object Smoke {
         val hardware = new Hardware(session)
         val settings = new Settings(session, drag)
         if (cycles > 0) stress(session, cycles)
+        else if (enabled("WAIKE_ONLY_OSD")) settings.checkOsd()
         else if (enabled("WAIKE_ONLY_OVERLAY")) new Outputs(session).overlayLifecycle()
         else if (enabled("WAIKE_ONLY_MAP")) {
           val outputs = new Outputs(session)

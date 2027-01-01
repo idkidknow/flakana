@@ -318,7 +318,8 @@ final class Settings(session: Session, dragPointer: (Int, Int) => Unit) {
     println("PASS  settings search, drag and drop, locks, undo, auto-save, export and reset")
   }
 
-  private def checkOsd(): Unit = {
+  def checkOsd(): Unit = {
+    layout()
     val osd = root / "osd.toml"
     os.write(
       osd,
@@ -370,10 +371,78 @@ duration_ms = 2500
         )
       }
       snapshot("osd-input-method", secondary)
+      click(615, 192)
+      pause(220)
+      snap("osd-custom")
+      ctrl("c")
+      val command = copied("copy custom OSD", "waike --osd gauge")
+      assert(command.contains("--unit ' RPM'") && !command.contains("--output"), command)
+      click(799, 375)
+      def fan = frame(secondary).near(540, 360, 0xffc3a4)
+      eventually("custom preview follows the pinned display")(fan)
+      click(350, 508)
+      ctrl("a")
+      run("wtype", "-s", "80", "Desk's $HOME")
+      click(727, 376)
+      val expected =
+        """waike --osd gauge --label 'Desk'\''s $HOME' --value 1800 --max 2400 --unit ' RPM' --icon sliders --color warm"""
+      eventually("copy edited command including literal shell characters")(clipboard() == expected)
+      eventually("custom preview expires", 4)(!fan)
+      // Let sh interpret only our fixed fixture, never unchecked clipboard contents.
+      val args =
+        run("sh", "-c", """set -- """ + expected + """; printf '%s\n' "$@" """).linesIterator.toList
+      assert(args.take(5) == List("waike", "--osd", "gauge", "--label", "Desk's $HOME"))
+      assert(args.sliding(2).contains(List("--unit", " RPM")))
+      run((bin :: args.tail)*)
+      eventually("generated command reproduces preview")(fan)
       assert(visible())
       key("Escape")
     }
-    println("PASS  OSD preview and live position on fractional display")
+    os.write.over(osd, ephemeral.replace("[general]", "[general]\nlanguage = \"zh\""))
+    os.write(
+      root / "share/icons/hicolor/scalable/apps/waike-swatch.svg",
+      """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+        <circle cx="12" cy="12" r="11" fill="#e423af"/></svg>""",
+      createFolders = true,
+    )
+    shell("settings-osd-zh", osd) {
+      eventually("OSD test rails")(ready)
+      showSettings()
+      find("osd.enabled")
+      click(615, 192)
+      pause(220)
+      snap("osd-custom-zh")
+      ctrl("c")
+      val command = copied("localized gauge command", "风扇转速")
+      assert(command.contains("--label '风扇转速'") && command.contains("--value 1800"), command)
+      click(835, 508)
+      snap("osd-icons-zh")
+      click(835, 508)
+      click(366, 436)
+      pause(180)
+      ctrl("c")
+      val text = copied("custom text command", "waike --osd text")
+      assert(text.contains("--icon copy") && !text.contains("--value"), text)
+      click(660, 508)
+      ctrl("a")
+      run("wtype", "-s", "80", "waike-swatch")
+      def swatch(x: Int, y: Int): Boolean = {
+        val image = frame()
+        (x - 100 to x).exists(i => (y - 22 to y + 22).exists(j => image.near(i, j, 0xe423af)))
+      }
+      eventually("theme icon in the live miniature")(swatch(576, 310))
+      key("Return")
+      eventually("Enter plays the same theme icon on screen")(swatch(720, 805))
+      if (captures.isDefined) {
+        try {
+          sway(s"output $primary mode 420x480")
+          pause(350)
+          snap("osd-narrow")
+        } finally sway(s"output $primary mode 1440x900")
+      }
+      closePanel()
+    }
+    println("PASS  custom OSD editor, clipboard command and fractional display preview")
   }
 
   private def checkMixed(): Unit = {

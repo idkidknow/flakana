@@ -29,6 +29,9 @@ private[waike] object SettingsPanel {
     case Key.Undo | Key.Redo if editor.paletteDraft.nonEmpty => None
     case Key.Escape => Some(if (editor.canCancel) Back else Close)
     case Key.AltLeft => Some(Back)
+    case Key.Copy if !editing && editor.composingOsd => Some(Copy(CopyTarget.OsdCommand))
+    case Key.Enter if editing && editor.composingOsd => Some(PreviewCustomOsd)
+    case Key.Undo | Key.Redo if editing && editor.composingOsd => None
     case Key.Copy if !editing && editor.report.nonEmpty => Some(Copy(CopyTarget.Report))
     case Key.Copy if !editing && editor.reviewing && editor.reviewed.nonEmpty =>
       Some(Copy(CopyTarget.Overrides))
@@ -177,6 +180,11 @@ private[waike] object SettingsPanel {
       if (previous.forall(_.pane != Pane.Colors)) sheet.requestFocus("solid-hex")
     } else if (editor.pane == Pane.Folders) {
       if (previous.forall(_.pane != Pane.Folders)) sheet.requestFocus("folder-path")
+    } else if (editor.composingOsd) {
+      previous.filter(_.composingOsd).foreach { old =>
+        if (editor.composer.advanced && !old.composer.advanced) sheet.reveal("next-custom-output")
+        if (editor.composer.icons && !old.composer.icons) sheet.reveal("custom-icon-info")
+      }
     } else if (editor.searching) {
       if (previous.forall(p => !p.searching || p.filter != editor.filter))
         sheet.requestFocus("settings-filter")

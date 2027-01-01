@@ -119,6 +119,10 @@ Waike 同一时间只显示一条提示。连续调节音量时，音量条原�
 
 #### 从脚本显示提示
 
+在 **设置 → 屏显提示 → 自定义** 选择文字、开关、选项或数值，编辑时可实时查看效果。点图标栏的箭头选择内建图标，也可以输入主题图标名称。颜色可选主题色或输入 `#RRGGBB`。展开「更多选项」可指定更新 ID、时长和单次显示的目标屏幕。
+
+点击「试播」或在输入框按 **Enter** 上屏预览。点击命令旁的复制按钮，或在输入框外按 **Ctrl+C**，即可复制完整的 shell 命令。关闭屏显总开关后仍能编辑、复制。各类型分别保留草稿，关闭设置页后丢弃，不写入配置。以 `--` 开头的参数值用等号连接，例如 `--label=--help`。
+
 `waike --osd` 只显示提示，不会操作设备或写入通知历史。默认遵循 `[osd]` 的 `output` 设置，可跟随焦点或固定到指定屏幕。固定屏幕不可用时，Waike 会回退到当前可用屏幕。
 
 ```sh
@@ -271,7 +275,7 @@ mill test/integration/smoke.scala
 
 [Mill 单文件脚本](https://mill-build.org/mill/scalalib/script.html) 在 JVM 上运行，默认测试 Scala Native 生成的 `out/nativeLink.dest/waike`。用 `WAIKE_BIN` 指定其他构建产物，用 `WAIKE_EXAMPLES` 指定包含 `config.example.toml` 和 `examples/` 的目录。
 
-冒烟测试在临时主目录下启动无头 Sway、嵌套 niri、私有 D-Bus、PipeWire 和虚拟输入设备。命令前加 `WAIKE_ONLY_SETTINGS=1` 或 `WAIKE_ONLY_HARDWARE=1` 可单独验证设置或硬件。用 `WAIKE_ONLY_OVERLAY=1` 可验证浮层生命周期、输入路由和输入法焦点。用 `WAIKE_ONLY_LOCK=1` 可单独验证多屏锁定、崩溃恢复、PAM 和 logind。测试会编译临时 PAM 模块，并在私有总线上模拟 login1。用 `WAIKE_CAPTURES=/tmp/waike-frames` 保留截图。`WAIKE_STRESS_CYCLES=100` 会单独测试两种缩放下反复开关面板的行为，记录文件描述符数量、内存和空闲 CPU 时间。
+冒烟测试在临时主目录下启动无头 Sway、嵌套 niri、私有 D-Bus、PipeWire 和虚拟输入设备。命令前加 `WAIKE_ONLY_SETTINGS=1` 或 `WAIKE_ONLY_HARDWARE=1` 可单独验证设置或硬件。用 `WAIKE_ONLY_OSD=1` 可验证屏显设置、自定义试播和命令复制。用 `WAIKE_ONLY_OVERLAY=1` 可验证浮层生命周期、输入路由和输入法焦点。用 `WAIKE_ONLY_LOCK=1` 可单独验证多屏锁定、崩溃恢复、PAM 和 logind。测试会编译临时 PAM 模块，并在私有总线上模拟 login1。用 `WAIKE_CAPTURES=/tmp/waike-frames` 保留截图。`WAIKE_STRESS_CYCLES=100` 会单独测试两种缩放下反复开关面板的行为，记录文件描述符数量、内存和空闲 CPU 时间。
 
 修改界面时可参考[组件测试](test/src/ExampleSuite.scala)。`Scene` 通过同级节点的稳定键保留焦点和动画状态。[Session](src/shell/Session.scala) 在显示循环中处理输入和后台事件，Wayland 和 EGL 操作也应留在该循环。添加设置时，可从 `src/config/Fields.scala` 的编解码器查到 `src/shell/preferences` 中的编辑界面，再用 `test/src/SettingsSuite.scala` 验证导出和重新读取。
 

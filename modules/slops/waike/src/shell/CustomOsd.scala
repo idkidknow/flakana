@@ -15,28 +15,30 @@ final case class CustomOsd(
     durationMs: Option[Int] = None,
 ) {
   import CustomOsd.*
-  require(line(label, 256), "--label needs a single line of 1–256 characters")
-  require(id.forall(line(_, 128)), "--id needs a single line of 1–128 characters")
-  require(
+  check("label", line(label, 256), "a single line of 1–256 characters")
+  check("id", id.forall(line(_, 128)), "a single line of 1–128 characters")
+  check(
+    "duration-ms",
     durationMs.forall(Limits.osdDurationMs.contains),
-    s"--duration-ms must be in ${Limits.osdDurationMs.start}..${Limits.osdDurationMs.end}",
+    s"a value in ${Limits.osdDurationMs.start}..${Limits.osdDurationMs.end}",
   )
-  require(
+  check(
+    "icon",
     icon.forall(name =>
       line(name, 128) && name != "." && name != ".." &&
         name.forall(c => c.isLetterOrDigit || "-_.+@".contains(c))
     ),
-    "--icon needs an icon name of 1–128 characters",
+    "an icon name of 1–128 characters",
   )
   val kind: String = content match {
     case Osd.Text => "text"
     case _: Osd.Toggle => "toggle"
     case Osd.Choice(value) =>
-      require(line(value, 256), "--value needs a single line of 1–256 characters")
+      check("value", line(value, 256), "a single line of 1–256 characters")
       "choice"
     case g: Osd.Gauge =>
-      require(g.value >= 0, "--value needs a non-negative integer")
-      require(g.unit.isEmpty || line(g.unit, 256), "--unit needs a single line or an empty string")
+      check("value", g.value >= 0, "a non-negative integer")
+      check("unit", g.unit.isEmpty || line(g.unit, 256), "a single line or an empty string")
       "gauge"
   }
   def source: OsdSource.Custom = OsdSource.Custom(id.fold(s"$kind:$label")("id:" + _))
@@ -49,7 +51,7 @@ final case class CustomOsd(
         val rgb = Color
           .parse(name)
           .getOrElse(
-            throw new IllegalArgumentException(s"--color needs #RRGGBB or one of $colors")
+            throw new InvalidOption("color", s"#RRGGBB or one of $colors")
           )
         Osd.Solid(rgb)
       }
@@ -59,6 +61,14 @@ final case class CustomOsd(
 }
 
 object CustomOsd {
+
+  /** Let the settings form identify the offending field without parsing CLI diagnostics. */
+  private[shell] final class InvalidOption(val key: String, reason: String)
+      extends IllegalArgumentException(s"--$key needs $reason")
+
+  private def check(key: String, valid: Boolean, reason: => String): Unit =
+    if (!valid) throw new InvalidOption(key, reason)
+
   val colors: String = Tone.values.map(_.key).mkString(", ")
 
   private def line(s: String, limit: Int): Boolean =
@@ -66,7 +76,7 @@ object CustomOsd {
       !s.exists(Osd.invalidLineChar)
 
   def validateOutput(output: Option[String]): Unit =
-    require(output.forall(line(_, 256)), "--output needs a display name")
+    check("output", output.forall(line(_, 256)), "a display name")
 
   private val common = Set("id", "icon", "color", "duration-ms")
 
@@ -80,7 +90,7 @@ object CustomOsd {
       throw new IllegalArgumentException(s"$kind needs --$key"),
     )
     def integer(key: String): Int = required(key).toIntOption.getOrElse(
-      throw new IllegalArgumentException(s"--$key needs an integer")
+      throw new InvalidOption(key, "an integer")
     )
     def enabled(key: String): Boolean = required(key) match {
       case "on" => true
@@ -101,7 +111,7 @@ object CustomOsd {
       case "gauge" =>
         allow("value", "max", "unit", "muted")
         val maximum = if (options.contains("max")) integer("max") else 100
-        require(maximum > 0, "--max needs a positive integer")
+        check("max", maximum > 0, "a positive integer")
         Osd.Gauge(
           integer("value"),
           maximum,
