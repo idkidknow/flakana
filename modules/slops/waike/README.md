@@ -101,6 +101,8 @@ Turn off **Show value** (`percentage = false`) to hide the number and unit on al
 
 Use **Sources** to enable and preview each source individually. All the following `[osd]` switches default to on. Initial snapshots and reconnections are silent. Turning off an OSD leaves the corresponding device and controls available.
 
+If an enabled source needs a service that is off, follow the link to its setting. The page also tells you when niri is disconnected, only one keyboard layout is configured or no keyboard backlight was detected. You can enable a source in advance and preview it with sample data.
+
 | Source | Settings | When it appears |
 | --- | --- | --- |
 | Speaker and microphone | `speaker`, `microphone` | Volume, gain or mute changes |
@@ -111,7 +113,7 @@ Use **Sources** to enable and preview each source individually. All the followin
 | Keyboard layout | `keyboard_layout` | niri switches XKB layouts |
 | Input method | `input_method` | The input method name in the Fcitx5 tray tooltip changes |
 
-Audio sources require `services.audio`. Device names take precedence over levels during a switch. Input method changes require `services.tray` and the Fcitx5 tray icon. Icon-only updates are silent.
+Audio sources require `services.audio`. Device names take precedence over levels during a switch. Display brightness feedback requires `services.brightness` and still works when the slider in Controls is hidden (`modules.show_light = false`). Input method changes require `services.tray` and the Fcitx5 tray icon. Icon-only updates are silent.
 
 Waike hides or skips a built-in OSD when a panel on the target display already shows the change. For example, Controls shows microphone mute status, so adjusting the gain still brings up the level. Using a control directly also avoids duplicate feedback on a different display. Panels leave scripted OSDs visible. Do Not Disturb leaves all OSDs available.
 

@@ -1,6 +1,6 @@
 package waike.shell.preferences
 
-import waike.config.{Background, Fields, GaugeStyle, Limits, OsdPosition}
+import waike.config.{Background, Field, Fields, GaugeStyle, Limits, OsdPosition}
 import waike.graphics.*
 import waike.shell.{
   BuiltinSource,
@@ -184,15 +184,46 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
     else column(spacing)(stack(card).pad(edge), scroll(controls)).grow()
   }
 
+  private def serviceLink(field: Field[Boolean], message: String): View[Edit] = {
+    val action = Navigate(Page.containing(field), Some(field.key))
+    val go = words("Go to settings", "前往设置")
+    val arrow = icon(Icons.right, 14, p.warm)
+    val link = if (tiny) arrow else row(3)(label(go, small, p.warm), arrow).wrapWidth
+    widgets
+      .button("osd-requires-" + field.key, action)(
+        row(if (narrow) 6 else 11)(
+          icon(Icons.info, 17, p.warm),
+          label(message, small, p.warm).grow(),
+          link,
+        ).pad(inset, 0)
+      )
+      .height(34)
+      .tip(go + " · " + title(field))
+  }
+
   private def sources: View[Edit] = {
+    def environment(source: BuiltinSource): String = source match {
+      case LevelSource.KeyboardBacklight if state.keyboardBacklightAvailable.contains(false) =>
+        words("No keyboard backlight found", "未发现支持的键盘背光设备")
+      case ToggleSource.Touchpad | ChoiceSource.KeyboardLayout if !state.desktop.connected =>
+        words("Not connected to niri", "未连接 niri")
+      case ChoiceSource.KeyboardLayout if state.desktop.layouts.names.size == 1 =>
+        words("Only one layout configured", "仅配置了一种键盘布局")
+      case _ => ""
+    }
     def item(source: BuiltinSource) = {
       val field = source.field
       val sample = source.sample(words)
       val tint = sample.tint(p)
-      val detail =
-        if (source == ChoiceSource.InputMethod)
-          words("Requires the Fcitx5 tray icon", "需要 Fcitx5 托盘图标")
-        else ""
+      val enabled = source.enabled(prefs)
+      val detail = if (enabled) environment(source) else ""
+      val warning = source match {
+        case LevelSource.Light if enabled && !services.brightness =>
+          Some(serviceLink(Fields.brightness, words("Brightness service is off", "亮度服务已关闭")))
+        case ChoiceSource.InputMethod if enabled && !services.tray =>
+          Some(serviceLink(Fields.tray, words("Tray service is off", "托盘服务已关闭")))
+        case _ => None
+      }
       val caption = if (tiny) sample.label else title(field)
       val play = symbol(
         "preview-" + source.key,
@@ -202,23 +233,31 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
         32,
         tint,
         tint.opacity(.11f),
-      ).enabled(source.enabled(prefs))
-      row()(
-        toggle(field, detail, caption = caption).grow(),
+      ).enabled(enabled)
+      val controls = row()(
+        toggle(field, detail, caption = caption).keyed("").grow(),
         play,
       ).height(if (detail.nonEmpty) 64 else if (height < 590) 50 else 55)
         .pad(Insets(0, 0, inset, 0))
+      column()((controls +: warning.toVector)*).keyed(field.key)
     }
-    def sectionOf(name: String, entries: Vector[BuiltinSource]) = {
+    def sectionOf(
+        name: String,
+        entries: Vector[BuiltinSource],
+        notice: Option[View[Edit]] = None,
+    ) = {
       val header = row()(
         section(name).grow(),
         label(words("Preview", "预览"), small, p.muted, Align.Center).width(54),
       ).height(24).pad(Insets(0, 0, (inset - 11).max(0), 0))
-      column(7)(header, group(entries.map(item)*))
+      column(7)(header, group((notice.toVector ++ entries.map(item))*))
+    }
+    val audioWarning = Option.when(!services.audio && audio.exists(_.enabled(prefs))) {
+      serviceLink(Fields.audio, words("Audio service is off", "音频服务已关闭"))
     }
     scroll(
       column(gap)(
-        sectionOf(words("Audio", "音频"), audio),
+        sectionOf(words("Audio", "音频"), audio, audioWarning),
         sectionOf(words("Brightness & system", "亮度与系统"), system),
         sectionOf(words("Keyboard & input", "键盘与输入法"), keyboard),
       )

@@ -17,6 +17,7 @@ import waike.desktop.{
   Backlight,
   Control,
   Desktop,
+  KeyboardBacklight,
   LocalClock,
   Machine,
   NetworkInfo,
@@ -496,15 +497,9 @@ private[waike] final class Session private (
           state =
             state.withResults(Applications.ordered(apps, state.settings.favorites), state.desktop)
         }
-      case Event.KeyboardBacklight(level) =>
+      case Event.KeyboardLight(event) =>
         IO {
-          val source = LevelSource.KeyboardBacklight
-          state = state.showBuiltin(
-            target(),
-            source,
-            source.reading(state.labels, level),
-            System.nanoTime(),
-          )
+          state = Controller.keyboardBacklight(state, event, target(), System.nanoTime())
         }
       case Event.Windows(desktop) =>
         IO { state = Controller.desktop(state, desktop, target(), System.nanoTime()) }
@@ -563,7 +558,7 @@ private[waike] object Session {
     case Capabilities(unavailable: Set[Power])
     case Time(clock: LocalClock)
     case Windows(desktop: Desktop)
-    case KeyboardBacklight(level: Int)
+    case KeyboardLight(event: KeyboardBacklight.Event)
     case Sample(machine: Machine)
     case Sound(audio: Audio)
     case Network(network: Option[NetworkInfo])
@@ -741,7 +736,7 @@ private[waike] object Session {
         watch(services, _.audio, mailbox)(PipeWire.events.map(Event.Sound.apply)),
         watch(services, _.brightness, mailbox)(Backlight.changes.map(Event.Light.apply)),
         watch(services, s => s.osd && s.indicators.keyboardBacklight, mailbox)(
-          waike.desktop.KeyboardBacklight.changes.map(Event.KeyboardBacklight.apply)
+          KeyboardBacklight.changes.map(Event.KeyboardLight.apply)
         ),
         watch(services, _.network, mailbox)(
           wifiVisible.discrete.changes.switchMap(NetworkManager.events).map(Event.Network.apply)

@@ -398,7 +398,12 @@ duration_ms = 2500
       assert(visible())
       key("Escape")
     }
-    os.write.over(osd, ephemeral.replace("[general]", "[general]\nlanguage = \"zh\""))
+    os.write.over(
+      osd,
+      ephemeral
+        .replace("[general]", "[general]\nlanguage = \"zh\"")
+        .replace("[services]", "[services]\naudio = false\ntray = false"),
+    )
     os.write(
       root / "share/icons/hicolor/scalable/apps/waike-swatch.svg",
       """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
@@ -409,6 +414,24 @@ duration_ms = 2500
       eventually("OSD test rails")(ready)
       showSettings()
       find("osd.enabled")
+      click(485, 192)
+      def serviceHint(y: Int) = {
+        val image = frame()
+        (310 to 425).exists(x => (y - 8 to y + 8).exists(j => image.near(x, j, 0xffc3a4, 24)))
+      }
+      eventually("disabled audio and brightness services have links")(
+        serviceHint(273) && serviceHint(629)
+      )
+      snap("osd-availability-zh")
+      click(789, 273)
+      eventually("follow the audio service link")(!serviceHint(273))
+      key("Return")
+      back()
+      eventually("return to Sources with only the brightness link in view")(
+        !serviceHint(273) && serviceHint(595)
+      )
+      find("osd.input_method")
+      snap("osd-input-zh")
       click(615, 192)
       pause(220)
       snap("osd-custom-zh")
@@ -438,11 +461,15 @@ duration_ms = 2500
           sway(s"output $primary mode 420x480")
           pause(350)
           snap("osd-narrow")
+          find("osd.input_method")
+          snap("osd-sources-narrow")
         } finally sway(s"output $primary mode 1440x900")
       }
       closePanel()
     }
-    println("PASS  custom OSD editor, clipboard command and fractional display preview")
+    println(
+      "PASS  OSD service links, custom editor, clipboard command and fractional display preview"
+    )
   }
 
   private def checkMixed(): Unit = {

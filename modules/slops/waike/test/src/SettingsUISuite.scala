@@ -779,6 +779,101 @@ class SettingsUISuite extends FunSuite {
     assert(h.editor.overrides.isEmpty)
   }
 
+  test("OSD service links preserve source preferences, previews and the return location") {
+    val cfg =
+      base.copy(services = base.services.copy(audio = false, brightness = false, tray = false))
+    for (size <- List(full, Size(420, 480), Size(320, 360))) {
+      val h = new Harness(size, cfg)
+      h.edit(Edit.Section(Page.Osd))
+      h.click("osd-tab-Sources")
+      val services = List(
+        Fields.audio -> LevelSource.Speaker,
+        Fields.brightness -> LevelSource.Light,
+        Fields.tray -> ChoiceSource.InputMethod,
+      )
+      h.click("edit-osd.enabled")
+      services.foreach { (field, _) => assert(h.sheet.bounds("osd-requires-" + field.key).isEmpty) }
+      h.click("edit-osd.enabled")
+      for ((field, source) <- services) {
+        val link = "osd-requires-" + field.key
+        h.sheet.reveal(source.field.key)
+        h.click("preview-" + source.key)
+        assertEquals(h.state.indicator.map(_.osd), Some(source.sample(h.state.labels)))
+        assert(!field.get(h.state.preferences))
+        assert(h.effects.isEmpty)
+        h.sheet.reveal(link)
+        h.click(link)
+        assert(h.editor.isPage(Page.Services))
+        assertEquals(h.sheet.focused, Some("edit-" + field.key))
+        h.click("edit-" + field.key)
+        h.key(Key.AltLeft)
+        assert(h.editor.isPage(Page.Osd))
+        assertEquals(h.editor.osdTab, preferences.OsdTab.Sources)
+        assert(field.get(h.state.preferences))
+        assert(h.sheet.bounds(link).isEmpty)
+      }
+      assertEquals(h.state.settings.services.indicators, cfg.services.indicators)
+    }
+  }
+
+  test("OSD advice only appears for enabled sources and groups shared audio requirements") {
+    val h =
+      new Harness(cfg = base.copy(services = base.services.copy(audio = false, brightness = false)))
+    h.click("page-osd")
+    h.click("osd-tab-Sources")
+    def toggle(field: Field[Boolean]): Unit = {
+      h.sheet.reveal(field.key)
+      h.click("edit-" + field.key)
+    }
+    toggle(Fields.osdBrightness)
+    assert(h.sheet.bounds("osd-requires-services.brightness").isEmpty)
+    toggle(Fields.osdBrightness)
+    h.bounds("osd-requires-services.brightness")
+    List(Fields.osdSpeaker, Fields.osdMicrophone, Fields.osdAudioOutput).foreach(toggle)
+    h.bounds("osd-requires-services.audio")
+    toggle(Fields.osdAudioInput)
+    assert(h.sheet.bounds("osd-requires-services.audio").isEmpty)
+    toggle(Fields.osdMicrophone)
+    h.bounds("osd-requires-services.audio")
+  }
+
+  test(
+    "the open OSD page reacts to keyboard hotplug and niri without guessing from missing events"
+  ) {
+    import waike.desktop.{Desktop, KeyboardLayouts}
+    val h = new Harness()
+    h.state = h.state.copy(desktop = Desktop(connected = true), items = Vector.empty)
+    h.click("page-osd")
+    h.click("osd-tab-Sources")
+    def detail(source: BuiltinSource) =
+      h.bounds(source.field.key).h > h.bounds(Fields.osdDoNotDisturb.key).h
+    val keyboard = LevelSource.KeyboardBacklight
+    val layout = ChoiceSource.KeyboardLayout
+    val touchpad = ToggleSource.Touchpad
+    assert(
+      !detail(keyboard) && !detail(layout) && !detail(touchpad) && !detail(ChoiceSource.InputMethod)
+    )
+    h.state = h.state.copy(keyboardBacklightAvailable = Some(false))
+    h.layout()
+    assert(detail(keyboard))
+    h.sheet.reveal(keyboard.field.key)
+    h.click("preview-" + keyboard.key)
+    assertEquals(h.state.indicator.map(_.osd), Some(keyboard.sample(h.state.labels)))
+    h.state = h.state.copy(keyboardBacklightAvailable = Some(true))
+    h.layout()
+    assert(!detail(keyboard))
+    h.state = h.state.copy(desktop = Desktop())
+    h.layout()
+    assert(detail(layout) && detail(touchpad))
+    for (names <- List(Vector("US"), Vector("US", "DE"))) {
+      h.state =
+        h.state.copy(desktop = Desktop(connected = true, layouts = KeyboardLayouts(names, 0)))
+      h.layout()
+      assertEquals(detail(layout), names.size == 1)
+      assert(!detail(touchpad))
+    }
+  }
+
   test("custom OSD examples keep independent drafts and never change settings or hardware") {
     import waike.shell.preferences.{CopyTarget, OsdKind}
     val h = new Harness()

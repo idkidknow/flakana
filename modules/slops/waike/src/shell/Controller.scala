@@ -2,7 +2,16 @@ package waike.shell
 
 import waike.config.{Preferences, Fields, Overrides}
 import waike.shell.preferences.{CommandDraft, CopyTarget, Edit, Editor, Page}
-import waike.desktop.{Action, AudioDevice, Control, Desktop, PowerManager, SystemInfo, WifiCommand}
+import waike.desktop.{
+  Action,
+  AudioDevice,
+  Control,
+  Desktop,
+  KeyboardBacklight,
+  PowerManager,
+  SystemInfo,
+  WifiCommand,
+}
 import waike.desktop.bus.{BusAction, BusEvent, CloseReason}
 
 private[waike] enum Effect {
@@ -63,6 +72,23 @@ private[waike] object Controller {
           updated.showBuiltin(output, source, source.reading(state.labels, name), now)
         }
     }
+  }
+
+  def keyboardBacklight(
+      state: Model,
+      event: KeyboardBacklight.Event,
+      output: Option[String],
+      now: Long,
+  ): Model = {
+    val source = LevelSource.KeyboardBacklight
+    if (!source.enabled(state.preferences)) state
+    else
+      event match {
+        case KeyboardBacklight.Event.Devices(available) =>
+          state.copy(keyboardBacklightAvailable = available)
+        case KeyboardBacklight.Event.Changed(level) =>
+          state.showBuiltin(output, source, source.reading(state.labels, level), now)
+      }
   }
 
   def readings(
@@ -127,7 +153,7 @@ private[waike] object Controller {
           .orElse(level(LevelSource.Microphone, old.microphone, info.microphone))
           .orElse(for {
             a <- old.machine.light
-            b <- next.controlLight(target) if a != b
+            b <- info.machine.light if state.settings.services.brightness && a != b
             source = LevelSource.Light
             shown <- next.offerOsd(target, source, source.reading(next.labels, b), now, from = from)
           } yield shown)

@@ -8,6 +8,18 @@ import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
 private[waike] object SettingsPanel {
+  // Rebuilding favorites on every clock tick would scan the installed app list.
+  def dataChanged(before: Model, state: Model): Boolean = {
+    def sourcesChanged =
+      before.desktop.connected != state.desktop.connected ||
+        before.desktop.layouts.names.size != state.desktop.layouts.names.size ||
+        before.keyboardBacklightAvailable != state.keyboardBacklightAvailable
+    before.inbox != state.inbox || before.slides != state.slides ||
+    before.connected != state.connected || before.apps != state.apps ||
+    before.saves != state.saves || before.reloadError != state.reloadError ||
+    (sourcesChanged && state.editor.exists(e => e.isPage(Page.Osd) && e.osdTab == OsdTab.Sources))
+  }
+
   def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
     case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.fieldMenu.nonEmpty =>
       Some(DismissField)

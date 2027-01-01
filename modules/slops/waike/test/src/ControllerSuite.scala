@@ -383,7 +383,7 @@ class ControllerSuite extends FunSuite {
     assertEquals(Controller.readings(off, next, Some(output), 200L).indicator, None)
   }
 
-  test("pinned OSD routes live and local changes, respects per-display brightness and falls back") {
+  test("pinned OSD routes live and local changes and falls back on unavailable displays") {
     val prefs = Fields.osdOutput.set(initial.preferences, other)
     val state = initial.committed(prefs, true).copy(connected = Vector(output, other))
     val adjust = Message.Adjust(Control.Volume(33))
@@ -396,7 +396,10 @@ class ControllerSuite extends FunSuite {
       report(state.committed(Fields.output(other).enabled.set(prefs, false), true)),
       Some(output),
     )
-    assertEquals(report(state.committed(Fields.output(other).light.set(prefs, false), true)), None)
+    assertEquals(
+      report(state.committed(Fields.output(other).light.set(prefs, false), true)),
+      Some(other),
+    )
     val opened = act(state, toggle(Panel.Controls)).model
     assertEquals(act(opened, adjust).model.indicator, None)
     val external =
@@ -405,6 +408,45 @@ class ControllerSuite extends FunSuite {
     val pinned = act(state, adjust).model
     assertEquals(act(pinned, toggle(Panel.Audio)).model.indicator, pinned.indicator)
     assertEquals(act(pinned, toggle(Panel.Audio), other).model.indicator, None)
+  }
+
+  test("hiding the brightness slider leaves live brightness OSDs visible, even in Controls") {
+    val hidden =
+      initial.committed(Fields.output(output).light.set(initial.preferences, false), true)
+    val next = hidden.info.preview(Control.Brightness(42))
+    def report(m: Model) = Controller.readings(m, next, Some(output), 100L)
+    def open(m: Model) = act(m, toggle(Panel.Controls)).model
+    assertEquals(hidden.controlLight(output), None)
+    val shown = report(hidden).indicator
+    assertEquals(shown.map(_.source), Some(LevelSource.Light))
+    assertEquals(open(report(hidden)).indicator, shown)
+    assertEquals(report(open(hidden)).indicator, shown)
+    val off = hidden.committed(Fields.brightness.set(hidden.preferences, false), true)
+    assertEquals(report(off.copy(info = hidden.info)).indicator, None)
+    val silent = initial.committed(Fields.osdBrightness.set(initial.preferences, false), true)
+    assertEquals(silent.controlLight(output), initial.controlLight(output))
+    assertEquals(report(silent).indicator, None)
+  }
+
+  test("keyboard discovery updates availability silently and forgets it when monitoring stops") {
+    import waike.desktop.KeyboardBacklight.Event
+    def send(m: Model, event: Event) = Controller.keyboardBacklight(m, event, Some(output), 100L)
+    val missing = send(initial, Event.Devices(Some(false)))
+    assertEquals(missing.keyboardBacklightAvailable, Some(false))
+    val attached = send(missing, Event.Devices(Some(true)))
+    assertEquals(attached.keyboardBacklightAvailable, Some(true))
+    assertEquals(attached.indicator, None)
+    val shown = send(attached, Event.Changed(67))
+    assertEquals(shown.indicator.map(_.osd.content), Some(Osd.Gauge(67)))
+    assertEquals(send(shown, Event.Devices(Some(false))).indicator, shown.indicator)
+    for (field <- List(Fields.osdKeyboardBacklight, Fields.osd)) {
+      val off = missing.committed(field.set(missing.preferences, false), true)
+      assertEquals(off.keyboardBacklightAvailable, None)
+      assertEquals(send(off, Event.Devices(Some(false))), off)
+      assertEquals(send(off, Event.Changed(50)), off)
+      val on = off.committed(field.set(off.preferences, true), true)
+      assertEquals(on.keyboardBacklightAvailable, None)
+    }
   }
 
   test("panels suppress only the controls they show, in either order") {

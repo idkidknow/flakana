@@ -16,6 +16,11 @@ import waike.platform.Readiness
  *  brightness_hw_changed. Treat either as a wakeup and compare the actual level per keyboard.
  */
 private[waike] object KeyboardBacklight {
+  enum Event {
+    case Devices(available: Option[Boolean])
+    case Changed(level: Int)
+  }
+
   private val modify = 0x00000002.toUInt // IN_MODIFY
   private[desktop] final case class Led(dir: Path, maximum: Int) {
     def percent: Option[Int] = number(dir.resolve("brightness"))
@@ -28,13 +33,17 @@ private[waike] object KeyboardBacklight {
 
   def matches(name: String): Boolean = name.endsWith(":kbd_backlight")
 
-  private[desktop] def discover(root: Path): Vector[Led] =
-    Option(root.toFile.listFiles()).toVector.flatten
-      .filter(file => matches(file.getName))
-      .flatMap { file =>
-        val dir = file.toPath
-        number(dir.resolve("max_brightness")).filter(_ > 0).map(Led(dir, _))
-      }
+  // An unreadable sysfs entry cannot establish that the device is absent.
+  private[desktop] def discover(root: Path): Option[Vector[Led]] =
+    Option(root.toFile.listFiles()).flatMap { files =>
+      val candidates = files.iterator
+        .filter(file => matches(file.getName))
+        .map(_.toPath)
+        .map(dir => dir -> number(dir.resolve("max_brightness")))
+        .toVector
+      val leds = candidates.collect { case (dir, Some(max)) if max > 0 => Led(dir, max) }
+      Option.when(leds.nonEmpty || candidates.forall(_._2.isDefined))(leds)
+    }
 
   private val descriptor = Resource.make(IO {
     val fd = inotify_init1(fcntl.O_CLOEXEC | fcntl.O_NONBLOCK)
@@ -73,16 +82,22 @@ private[waike] object KeyboardBacklight {
   private[desktop] def difference(before: Map[Led, Int], after: Map[Led, Int]): Vector[Int] =
     after.collect { case (led, n) if before.get(led).exists(_ != n) => n }.toVector.distinct
 
-  def changes: Stream[IO, Int] = Backlight.keyboardDevices.switchMap { _ =>
+  def changes: Stream[IO, Event] = Backlight.keyboardDevices.switchMap { _ =>
     Stream
       .eval(IO.blocking(discover(Path.of("/sys/class/leds"))))
-      .filter(_.nonEmpty)
-      .flatMap(samples)
-      .zipWithPrevious
-      .flatMap {
-        case (Some(before), after) => Stream.emits(difference(before, after))
-        case _ => Stream.empty
+      .flatMap { found =>
+        // Each hotplug starts a fresh baseline. Discovery itself never triggers an OSD.
+        val status = Stream.emit(Event.Devices(found.map(_.nonEmpty)))
+        found match {
+          case Some(leds) if leds.nonEmpty =>
+            status ++ samples(leds).zipWithPrevious.flatMap {
+              case (Some(before), after) =>
+                Stream.emits(difference(before, after)).map(Event.Changed.apply)
+              case _ => Stream.empty
+            }
+          case _ => status
+        }
       }
-      .handleErrorWith(_ => Stream.empty)
+      .handleErrorWith(_ => Stream.emit(Event.Devices(None)))
   }
 }

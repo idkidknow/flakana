@@ -40,6 +40,8 @@ private[preferences] final class FieldInfo(field: Field[?], prefs: Preferences, 
       else independent
     val lines = Vector.newBuilder[String]
     lines += field.key
+    if (field == Fields.osdInputMethod)
+      lines += words("Requires the Fcitx5 tray icon", "需要 Fcitx5 托盘图标")
     if (output.nonEmpty) {
       if (!inherited) lines += words("Current", "当前值") + s"  $value · ${source(field)}"
       if (field.changed(prefs) && !field.inherited(prefs.configured))

@@ -230,6 +230,7 @@ final case class Model(
     // A PipeWire default can briefly have no matching node during a device switch.
     missingSink: Option[String] = None,
     missingSource: Option[String] = None,
+    keyboardBacklightAvailable: Option[Boolean] = None,
     notificationServer: Boolean = false,
     playhead: Long = 0,
     saves: SaveState = SaveState(),
@@ -361,6 +362,8 @@ final case class Model(
       info = info.enabled(options),
       missingSink = missingSink.filter(_ => options.audio),
       missingSource = missingSource.filter(_ => options.audio),
+      keyboardBacklightAvailable =
+        keyboardBacklightAvailable.filter(_ => LevelSource.KeyboardBacklight.enabled(prefs)),
       toasts = toasts.filter(t =>
         t.notice.isEmpty || (options.notifications && options.toastEnabled && !muted(t.id))
       ),

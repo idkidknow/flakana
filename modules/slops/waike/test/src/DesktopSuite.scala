@@ -72,12 +72,14 @@ class DesktopSuite extends FunSuite {
       "broken::kbd_backlight" -> 0,
     )
     try {
+      assertEquals(KeyboardBacklight.discover(root.resolve("missing")), None)
+      assertEquals(KeyboardBacklight.discover(root), Some(Vector.empty))
       entries.foreach { (name, maximum) =>
         val dir = Files.createDirectory(root.resolve(name))
         Files.writeString(dir.resolve("max_brightness"), maximum.toString)
         Files.writeString(dir.resolve("brightness"), "1\n")
       }
-      val found = KeyboardBacklight.discover(root)
+      val found = KeyboardBacklight.discover(root).get
       assertEquals(found.flatMap(_.percent).sorted, Vector(33, 50))
       val baseline = found.map(led => led -> led.percent.get).toMap
       val full = found.map(_ -> 100).toMap
@@ -101,6 +103,10 @@ class DesktopSuite extends FunSuite {
       }
       Files.delete(file)
       assertEquals(led.percent, None)
+      Files.delete(led.dir.resolve("max_brightness"))
+      assertEquals(KeyboardBacklight.discover(root).get.map(_.maximum), Vector(3))
+      Files.delete(root.resolve("usb::kbd_backlight/max_brightness"))
+      assertEquals(KeyboardBacklight.discover(root), None)
     } finally {
       entries.foreach { (name, _) =>
         val dir = root.resolve(name)

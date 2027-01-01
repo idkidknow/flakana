@@ -58,7 +58,7 @@ unread_count = false
 show_network = true
 show_volume = true
 hide_full_battery = false
-show_light = true # Backlight slider on this output
+show_light = true # Brightness slider on this output, independent of the OSD
 session_overview = true
 
 [wallpaper]
@@ -143,7 +143,7 @@ speaker = true
 microphone = true
 audio_output = true # default PipeWire output device
 audio_input = true # default PipeWire microphone
-brightness = true
+brightness = true # requires services.brightness
 keyboard_backlight = true # Linux keyboard LEDs
 touchpad = true # niri toggle-touchpad
 do_not_disturb = true

@@ -207,14 +207,9 @@ private[waike] final class Screen(
       val settings = popup.panel == Panel.Settings
       panelTheme = if (settings) theme.copy(opacity = theme.opacity.max(.96f)) else theme
       if (settings && last.isEmpty) sheet.reset()
-      // Rebuilding favorites on every clock tick scans the installed app list.
       val dirty =
         if (settings)
-          changed || recolor ||
-          before.forall(m =>
-            m.inbox != state.inbox || m.slides != state.slides || m.connected != state.connected ||
-              m.apps != state.apps || m.saves != state.saves || m.reloadError != state.reloadError
-          )
+          changed || recolor || before.forall(preferences.SettingsPanel.dataChanged(_, state))
         else before.forall(_ != state)
       if (resized || dirty) {
         val previousFrame = paintedFrame(now)
