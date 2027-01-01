@@ -24,6 +24,7 @@ import waike.desktop.{
   Niri,
   PipeWire,
   PowerManager,
+  Processes,
   SystemInfo,
   WifiError,
 }
@@ -42,6 +43,7 @@ private[waike] final class Session private (
     controls: SignallingRef[IO, Session.Controls],
     refreshApps: Queue[IO, String],
     wifiVisible: SignallingRef[IO, Boolean],
+    processInterval: SignallingRef[IO, Option[Int]],
     services: SignallingRef[IO, Services],
 ) {
   import Session.*
@@ -472,9 +474,15 @@ private[waike] final class Session private (
       case Event.Sample(machine) =>
         IO {
           report(observed.copy(machine = machine))
-          state = state.copy(history = (state.history :+ machine).takeRight(60))
+          state = state.copy(history = (state.history :+ machine).takeRight(Machine.historyLimit))
         }
       case Event.Sound(audio) => IO(report(observed.copy(audio = audio)))
+      case Event.Ranking(ranking) =>
+        IO {
+          state.popup.filter(_.panel == Panel.Performance).foreach { popup =>
+            state = state.copy(popup = Some(popup.copy(processes = Some(ranking))))
+          }
+        }
       case Event.Light(level) =>
         IO(report(observed.copy(machine = observed.machine.copy(light = level))))
       case Event.Wireless(token, problem) =>
@@ -519,6 +527,10 @@ private[waike] final class Session private (
     _ <- saveDue
     visible = state.popup.exists(_.panel == Panel.Network)
     _ <- wifiVisible.get.flatMap(current => wifiVisible.set(visible).whenA(current != visible))
+    interval = state.popup
+      .filter(_.panel == Panel.Performance)
+      .map(_ => state.settings.services.refresh)
+    _ <- processInterval.get.flatMap(old => processInterval.set(interval).whenA(old != interval))
   } yield ()
 
   def await(deadline: Long): IO[Unit] = IO.defer {
@@ -560,6 +572,7 @@ private[waike] object Session {
     case Windows(desktop: Desktop)
     case KeyboardLight(event: KeyboardBacklight.Event)
     case Sample(machine: Machine)
+    case Ranking(ranking: Processes.Ranking)
     case Sound(audio: Audio)
     case Network(network: Option[NetworkInfo])
     case Wireless(token: Long, problem: Option[WifiError])
@@ -707,6 +720,7 @@ private[waike] object Session {
       controls <- Resource.eval(SignallingRef[IO, Controls](Vector.empty))
       refresh <- Resource.eval(Queue.circularBuffer[IO, String](1))
       wifiVisible <- Resource.eval(SignallingRef[IO, Boolean](false))
+      processInterval <- Resource.eval(SignallingRef[IO, Option[Int]](None))
       services <- Resource.eval(SignallingRef[IO, Services](initial.settings.services))
       session = new Session(
         initial,
@@ -719,6 +733,7 @@ private[waike] object Session {
         controls,
         refresh,
         wifiVisible,
+        processInterval,
         services,
       )
       settings = initial.settings
@@ -727,6 +742,14 @@ private[waike] object Session {
         clock(mailbox),
         power.failure.flatMap(e => mailbox.publish(Event.Failed("Lock", e))).foreverM,
         applications(settings, mailbox, refresh),
+        processInterval.discrete
+          .switchMap {
+            case Some(seconds) => Processes.monitor(seconds.seconds)
+            case None => Stream.empty
+          }
+          .evalMap(r => mailbox.publish(Event.Ranking(r)))
+          .compile
+          .drain,
         services.discrete
           .changesBy(s => (s.refresh, s.brightness))
           .switchMap(s => Stream.eval(sample(s, mailbox)))

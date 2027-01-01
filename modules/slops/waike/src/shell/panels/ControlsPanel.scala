@@ -234,49 +234,19 @@ private final class ControlsPanel(ctx: PanelView) {
   }
 
   private def summary: View[Message] = {
-    def metric(labelText: String, level: Int, tint: Color) =
+    def metric(labelText: String, level: Option[Int], tint: Color) =
       row(10)(
-        widgets.ring(level / 100f, 34, tint, 3.5f),
+        widgets.ring(level.getOrElse(0) / 100f, 34, tint, 3.5f),
         column(1)(
           label(labelText, small, palette.muted),
-          label(s"$level%", strong, palette.text),
+          label(words.percent(level), strong, palette.text),
         ).wrapHeight.grow(),
       ).grow()
     widgets.button("summary", Toggle(Panel.Performance), palette.surface)(
       row(12)(
         metric("CPU", machine.cpu, palette.accent),
-        metric(words("Memory", "内存"), machine.memory, palette.secondary),
+        metric(words("Memory", "内存"), machine.memory.percent, palette.secondary),
       ).pad(14)
-    )
-  }
-
-  def performance: View[Message] = {
-    def graph(name: String, tint: Color, stat: waike.desktop.Machine => Int) = {
-      val history = state.history.map(stat)
-      val chart = paint(280, 50) { (c, r, _) =>
-        val step = r.w / 36
-        history.takeRight(36).reverse.zipWithIndex.foreach { (value, index) =>
-          val x = r.right - step * (index + 1)
-          val height = (value * r.h / 100).max(3)
-          c.rect(Rect(x, r.bottom - height, step * .7f, height), tint.fade(1 - index * .019f), 3)
-        }
-      }.grow()
-      card(
-        column(12)(
-          row()(
-            label(name, body, palette.text).grow(),
-            label(s"${stat(machine)}%", Font(18, 650), tint, Align.End),
-          ).height(26),
-          chart,
-        ).pad(14)
-      ).grow()
-    }
-    val ram = f"${machine.memoryGiB}%.1f GiB"
-    column(12)(
-      heading(words.stats, Icons.pulse, words.uptime(machine.uptime)),
-      graph(words("Processor", "处理器"), palette.accent, _.cpu),
-      graph(s"${words("Memory", "内存")}  ·  $ram", palette.secondary, _.memory),
-      keyButton("settings", words.settings, Icons.sliders, Toggle(Panel.Controls)),
     )
   }
 }

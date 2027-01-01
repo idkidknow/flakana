@@ -289,6 +289,8 @@ private[waike] object Controller {
         Update(closed)
       case Show(panel) => open(state, output, panel)
       case Toggle(panel) => open(state, output, panel)
+      case SortProcesses(byMemory) =>
+        change(p => if (p.panel == Panel.Performance) p.copy(sortByMemory = byMemory) else p)
       case Overview => act(Action.Overview)
       case Workspace(id) => act(Action.FocusWorkspace(id))
       case Window(id) if state.popup.exists(_.focus.exists(_.current.contains(id))) =>

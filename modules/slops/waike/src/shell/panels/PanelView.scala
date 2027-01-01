@@ -84,7 +84,6 @@ private[waike] final class PanelView(
       case Panel.Network => 540f
       case Panel.Audio => preferred.h.max(255).min(578)
       case Panel.Media if info.track.isEmpty => 280f
-      case Panel.Performance => 428f
       case Panel.Notifications =>
         if (state.inbox.entries.size > 1) 564f else 564f.min(preferred.h.max(348))
       case Panel.Session if popup.confirm.isDefined => 222f
@@ -165,7 +164,7 @@ private[waike] final class PanelView(
       case Panel.Appearance => new AppearancePanel(this).view
       case Panel.Settings => new SettingsPanel(state, width, settingsHeight, metrics).view
       case Panel.Media => new MediaPanel(this).media
-      case Panel.Performance => new ControlsPanel(this).performance
+      case Panel.Performance => new PerformancePanel(this).view
       case Panel.Notifications => new NotificationPanel(this).notifications
       case Panel.Session => new MenuPanel(this).session
       case Panel.Tray => new MenuPanel(this).tray
@@ -178,12 +177,11 @@ private[waike] final class PanelView(
       case Panel.Appearance => true
       case Panel.Calendar => available < 360
       case Panel.Media | Panel.Session => available < 496
-      case Panel.Performance => available < 370
+      case Panel.Performance => false
     }
     val content = if (scroll) {
       val natural = popup.panel match {
         case Panel.Calendar => contents.height(320)
-        case Panel.Performance => contents.height(388)
         case _ => contents
       }
       stack(natural.scroll("viewport"))

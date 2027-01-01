@@ -54,16 +54,30 @@ private[waike] object Preview {
       Window(4, "Conversations", "chat", Some(13), false, false),
     )
     val machine = Machine(
-      27,
-      62,
-      9.7f,
+      Some(27),
+      Memory(16384000L, 6225920L, 8388608L, 7987200L),
       12560,
       Some(Battery(84, "Charging")),
       Option.when(services.brightness)(67),
+      Vector(12, 26, 9, 17, 96, 34, 6, 21, 39, 15, 31, 18).map(Some(_)),
     )
-    val history = Vector.tabulate(36)(i =>
-      machine.copy(cpu = (21 + math.sin(i * .78) * 12 + i % 6 * 3).toInt, memory = 52 + i / 4)
+    val history = Vector.tabulate(Machine.historyLimit - 1) { i =>
+      val burst = if (i >= 21 && i <= 29) 46 - (i - 25).abs * 7 else 0
+      val cpu = (21 + math.sin(i * .78) * 12 + i % 6 * 3).toInt + burst
+      val used = 50 + i / 5 + (if (i >= 22 && i < 37) 9 else 0)
+      machine.copy(
+        cpu = Some(cpu),
+        memory = machine.memory.copy(available = machine.memory.total * (100 - used) / 100),
+        uptime = machine.uptime - (Machine.historyLimit - 1 - i) * services.refresh,
+      )
+    } :+ machine
+    val processes = Vector(
+      Processes.Load("firefox", Some(9.4), 1835008L),
+      Processes.Load("clang", Some(7.6), 584704L),
+      Processes.Load("niri", Some(3.1), 167936L),
+      Processes.Load("code", Some(1.8), 1163264L),
     )
+    val ranking = Processes.Ranking(processes.take(3), processes.sortBy(-_.rssKiB).take(3))
     val audio = Audio(
       Vector(
         AudioDevice(12, "headset", "Headphones", false, 46, false),
@@ -171,7 +185,8 @@ private[waike] object Preview {
             waike.desktop.bus.TrayItem(n, "/StatusNotifierItem", n, n, menu = Some("/Menu"))
           )
         else Vector.empty,
-      popup = panel.map(Popup(name, _)),
+      popup =
+        panel.map(p => Popup(name, p, processes = Option.when(p == Panel.Performance)(ranking))),
       notificationServer = services.notifications,
       playhead = 82,
       connected = (Vector(name) ++ settings.outputs.keys.toVector.sorted).distinct,

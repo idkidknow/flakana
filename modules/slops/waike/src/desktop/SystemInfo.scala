@@ -53,14 +53,26 @@ object LocalClock {
 final case class Battery(level: Int, status: String) {
   def charging: Boolean = status == "Charging" || status == "Full"
 }
+
+/** All capacities use the KiB units reported by /proc/meminfo. */
+final case class Memory(total: Long, available: Long, swapTotal: Long, swapFree: Long) {
+  def used: Long = total - available
+  def swapUsed: Long = swapTotal - swapFree
+  val percent: Option[Int] = Option.when(total > 0)((used * 100f / total).round)
+}
+
 final case class Machine(
-    cpu: Int = 0,
-    memory: Int = 0,
-    memoryGiB: Float = 0,
+    cpu: Option[Int] = None,
+    memory: Memory = Memory(0, 0, 0, 0),
     uptime: Long = 0,
     battery: Option[Battery] = None,
     light: Option[Int] = None,
+    cores: Vector[Option[Int]] = Vector.empty,
 )
+object Machine {
+  val historyLimit = 60
+}
+
 final case class SystemInfo(
     machine: Machine = Machine(),
     audio: Audio = Audio(),
@@ -192,9 +204,9 @@ object SystemInfo {
       .nextOption()
 
   private[desktop] final case class Times(total: Long, idle: Long) {
-    def percent(prev: Times): Int = {
+    def percent(prev: Times): Option[Int] = {
       val delta = total - prev.total
-      if (delta <= 0) 0 else (100f * (delta - idle + prev.idle) / delta).round.min(100).max(0)
+      Option.when(delta > 0)((100f * (delta - idle + prev.idle) / delta).round.min(100).max(0))
     }
   }
 
@@ -203,37 +215,60 @@ object SystemInfo {
     Times(counts.sum, counts.slice(3, 5).sum)
   }
 
+  private[desktop] final case class CpuTimes(total: Times, cores: Map[Int, Times]) {
+    def loads(previous: Option[CpuTimes]): Vector[Option[Int]] =
+      cores.keysIterator.toVector.sorted.map { id =>
+        previous.flatMap(_.cores.get(id)).flatMap(cores(id).percent)
+      }
+  }
+
+  private[desktop] def cpuTimes(lines: Iterator[String]): CpuTimes = {
+    val total = times(lines.next())
+    val cores = lines.takeWhile(_.startsWith("cpu")).map { line =>
+      line.drop(3).takeWhile(_.isDigit).toInt -> times(line)
+    }
+    CpuTimes(total, cores.toMap)
+  }
+
+  private[desktop] def memory(lines: Iterator[String]): Memory = {
+    val fields = lines.flatMap { line =>
+      val key = line.takeWhile(_ != ':')
+      key match {
+        case "MemTotal" | "MemAvailable" | "SwapTotal" | "SwapFree" =>
+          line.drop(key.length + 1).trim.takeWhile(_.isDigit).toLongOption.map(key -> _)
+        case _ => None
+      }
+    }.toMap
+    val total = fields.getOrElse("MemTotal", 0L)
+    val swap = fields.getOrElse("SwapTotal", 0L)
+    Memory(
+      total,
+      fields.getOrElse("MemAvailable", total).min(total),
+      swap,
+      fields.getOrElse("SwapFree", swap).min(swap),
+    )
+  }
+
   /** Serial use by the monitoring stream. Counters are relative to its last sample. */
   final class Sampler(options: Services) {
-    private var previous = Option.empty[Times]
+    private var previous = Option.empty[CpuTimes]
 
     def machine: IO[Machine] = IO.blocking {
       val counters =
-        Using.resource(Source.fromFile("/proc/stat"))(src => times(src.getLines().next()))
-      val cpu = previous.fold(0)(counters.percent)
-      previous = Some(counters)
-      val memory = Using.resource(Source.fromFile("/proc/meminfo")) { src =>
-        src
-          .getLines()
-          .take(4)
-          .flatMap { line =>
-            val fields = line.split("\\s+")
-            fields.lift(1).flatMap(_.toLongOption).map(fields.head -> _)
-          }
-          .toMap
-      }
-      val total = memory.getOrElse("MemTotal:", 1L).max(1L)
-      val used = total - memory.getOrElse("MemAvailable:", total)
+        Using.resource(Source.fromFile("/proc/stat"))(src => cpuTimes(src.getLines()))
+      val ram = Using.resource(Source.fromFile("/proc/meminfo"))(src => memory(src.getLines()))
       val uptime =
         read(Paths.get("/proc/uptime")).flatMap(_.takeWhile(_ != '.').toLongOption).getOrElse(0L)
-      Machine(
-        cpu,
-        (used * 100f / total).round,
-        used / 1048576f,
+      val result = Machine(
+        previous.flatMap(p => counters.total.percent(p.total)),
+        ram,
         uptime,
         power,
         if (options.brightness) backlight.map(_._2) else None,
+        counters.loads(previous),
       )
+      previous = Some(counters)
+      result
     }
   }
 }

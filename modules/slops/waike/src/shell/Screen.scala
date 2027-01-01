@@ -164,9 +164,8 @@ private[waike] final class Screen(
       b
     ) || left.machine.battery != right.machine.battery || left.network != right.network ||
     left.sound != right.sound || left.track != right.track ||
-    (showStats(
-      b
-    ) && (left.machine.cpu != right.machine.cpu || left.machine.memory != right.machine.memory))
+    (showStats(b) && (left.machine.cpu != right.machine.cpu ||
+      left.machine.memory.percent != right.machine.memory.percent))
   }
 
   def update(state: Model, railArea: Size, area: Size, toastArea: Size, now: Long): Unit = {

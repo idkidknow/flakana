@@ -259,7 +259,7 @@ class ControllerSuite extends FunSuite {
     val sample = shown
       .preview(Control.Volume(35))
       .copy(
-        machine = shown.machine.copy(light = Some(40), cpu = 98),
+        machine = shown.machine.copy(light = Some(40), cpu = Some(98)),
         network = None,
       )
     feedback.pending(1L, Control.Volume(50))

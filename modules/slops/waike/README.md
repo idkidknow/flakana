@@ -190,6 +190,14 @@ Type `firefox` to see one row for the app. Its subtitle shows which window **Ent
 - Click the window count or press **Alt+↓** to expand a group. Use **↑** and **↓** to choose a window. **Alt+↑** or **Esc** collapses the group and returns to the app row with the query intact.
 - **Shift+Enter** or a middle click requests a new instance of an identified app. **Apps** always launches, and **Windows** lists individual windows. **Ctrl+F** returns to the search field on the current tab.
 
+### Performance
+
+CPU usage takes two samples to calculate, so the first sample shows “—”. After six consecutive CPU and memory readings, Home shows trends where space permits. Each chart holds up to 20 readings, with the newest on the right.
+
+Click the performance icon on the bar or CPU or RAM in Home to see up to 60 readings, individual logical CPU loads, memory and swap usage. The default five-second interval covers about five minutes. A warm-colored bar marks a logical CPU at 90% usage or higher.
+
+The process list shows the three highest CPU users. Click **Memory** to rank by resident memory (RSS), or **CPU** to switch back. Both the graph and process percentages use the whole machine as 100%. Waike samples processes only while this panel is open. The first results appear after about a second, then refresh every `general.refresh_seconds`. Waike reads short process names and skips command-line arguments.
+
 ## Locking, idle and power
 
 Run `waike --lock` to start a standalone foreground locker, even without the shell. It uses [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1) on all outputs, including hidden bars and new monitors. `waike --lock --wait-ready` starts it in a separate process and exits successfully only after the compositor confirms the lock. Press Enter to submit each PAM response. Esc or Ctrl+U clears your input. Untouched input clears after 30 seconds.

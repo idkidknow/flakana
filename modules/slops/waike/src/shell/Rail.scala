@@ -375,23 +375,26 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     case Module.Stats =>
       Option.when(bounds.h >= 650) {
         val stats = info.machine
+        val cpu = words.percent(stats.cpu)
+        val memory = words.percent(stats.memory.percent)
         val rings =
           if (bar.statsNumbers)
             column(0)(
-              label(s"${stats.cpu}%", Font(11, 600), p.accent, Align.Center).height(14),
-              label(s"${stats.memory}%", Font(11, 600), p.secondary, Align.Center).height(14),
+              label(cpu, Font(11, 600), p.accent, Align.Center).height(14),
+              label(memory, Font(11, 600), p.secondary, Align.Center).height(14),
             ).wrapHeight
           else
             stack(
-              widgets.ring(stats.cpu / 100f, 27, p.accent, 3, animate = false),
-              widgets.ring(stats.memory / 100f, 16, p.secondary, 3, animate = false),
+              widgets.ring(stats.cpu.getOrElse(0) / 100f, 27, p.accent, 3, animate = false),
+              widgets
+                .ring(stats.memory.percent.getOrElse(0) / 100f, 16, p.secondary, 3, animate = false),
             )
         Piece(
           widgets
             .button("stats", Toggle(Panel.Performance))(rings)
             .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), widgets.radius))
             .value(if (popup.contains(Panel.Performance)) 1 else 0)
-            .tip(s"CPU ${stats.cpu}%   ·   RAM ${stats.memory}%"),
+            .tip(s"CPU $cpu   ·   RAM $memory"),
           side,
         )
       }

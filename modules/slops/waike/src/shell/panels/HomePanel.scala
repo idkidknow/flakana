@@ -9,6 +9,25 @@ import waike.shell.preferences.LookPreview
 import waike.ui.*
 import waike.ui.View.*
 
+private[shell] object HomeTrend {
+  private val minimum = 6
+  private val maximum = 20
+
+  def columns(width: Float): Int = {
+    val count = (width / 4).toInt.min(maximum)
+    if (count < minimum) 0 else count
+  }
+
+  // Keep both charts on the same time span, starting after the last sampler restart.
+  def recent(history: Vector[Machine]): Vector[Machine] = {
+    val samples = history.reverseIterator
+      .take(maximum)
+      .takeWhile(m => m.cpu.isDefined && m.memory.percent.isDefined)
+      .toVector
+    if (samples.size < minimum) Vector.empty else samples
+  }
+}
+
 /** The blank query page. The tab strip and editor stay mounted above these cards. */
 private final class HomePanel(ctx: PanelView) {
   import ctx.*
@@ -28,6 +47,7 @@ private final class HomePanel(ctx: PanelView) {
     .floor
   private val sideBySide = clockHeight < 112 && !narrow
   private val ink = Color.rgb(0x0c1424)
+  private val trend = HomeTrend.recent(state.history)
 
   private def clock: View[Message] = {
     val image = state.wallpaper(output) match {
@@ -68,11 +88,11 @@ private final class HomePanel(ctx: PanelView) {
       if (sideBySide || inner < 176) {
         val top = r.center(r.w, 24).offset(0, -12)
         metric(c, top, "CPU", p.accent, _.cpu)
-        metric(c, top.offset(0, 24), "RAM", p.secondary, _.memory)
+        metric(c, top.offset(0, 24), "RAM", p.secondary, _.memory.percent)
       } else {
         val left = r.copy(w = r.w / 2)
         metric(c, left, "CPU", p.accent, _.cpu)
-        metric(c, left.offset(left.w, 0), "RAM", p.secondary, _.memory)
+        metric(c, left.offset(left.w, 0), "RAM", p.secondary, _.memory.percent)
         c.line(r.cx, r.y + 10, r.cx, r.bottom - 10, Color.White.opacity(.2f), 1)
       }
       feedback(c, r, s)
@@ -104,27 +124,36 @@ private final class HomePanel(ctx: PanelView) {
     if (s.focusVisible) c.rect(r.inset(2), color, widgets.radius, 1.5f)
   }
 
-  private def metric(c: Canvas, r: Rect, name: String, tint: Color, read: Machine => Int): Unit = {
+  private def metric(
+      c: Canvas,
+      r: Rect,
+      name: String,
+      tint: Color,
+      read: Machine => Option[Int],
+  ): Unit = {
     val tone = tint.mix(Color.White, if (tint.luminance < .4) .55f else .1f)
     val inset = if (r.w < 150) 9f else 16f
     val area = r.copy(x = r.x + inset, w = r.w - 2 * inset)
     val value = Font(13, 650, mono = true)
     val label = Font(11, 600)
-    c.text(name, area, label, tone)
-    c.text(s"${read(machine)}%", area, value, Color.White, Align.End)
-    val start = area.x + c.width("CPU", label).max(c.width("RAM", label)) + 8
-    val end = area.right - c.width("100%", value) - 8
-    val count = ((end - start) / 4).toInt.min(24)
-    if (count >= 6) {
-      val step = (end - start) / count
-      val height = (r.h - 6).min(24)
-      val bottom = r.cy + height / 2
-      state.history.takeRight(count).reverseIterator.zipWithIndex.foreach { (sample, i) =>
-        val h = (read(sample) * height / 100).max(2)
+    val nameWidth = c.width("CPU", label).max(c.width("RAM", label))
+    val valueWidth = c.width("100%", value)
+    val x = (area.x + nameWidth + 8).min(area.right - valueWidth).max(area.x)
+    c.text(name, area.copy(w = (x - area.x - 2).max(0)), label, tone)
+    c.text(words.percent(read(machine)), area.copy(x = x, w = area.right - x), value, Color.White)
+    val start = x + valueWidth + 6
+    val width = area.right - start
+    val count = HomeTrend.columns(width)
+    if (count > 0 && trend.nonEmpty) {
+      val step = width / count
+      val bottom = r.cy + 9
+      c.rect(Rect(start, bottom - 1, width, 1), tone.opacity(.2f), .5f)
+      trend.iterator.take(count).flatMap(read).zipWithIndex.foreach { (level, i) =>
+        val h = (level * 18 / 100f).max(2)
         c.rect(
-          Rect(end - (i + 1) * step, bottom - h, step - 1.4f, h),
-          tone.fade(1 - .5f * i / count),
-          2,
+          Rect(area.right - (i + 1) * step, bottom - h, step - 1.5f, h),
+          tone.fade(1 - .48f * i / count),
+          1.5f,
         )
       }
     }

@@ -239,8 +239,62 @@ class DesktopSuite extends FunSuite {
     assertEquals(Track.artwork("https://example.test/cover"), None)
     val old = SystemInfo.times("cpu  20 0 0 60 20 0 0 0")
     val current = SystemInfo.times("cpu  30 0 10 120 40 0 0 0")
-    assertEquals(current.percent(old), 20)
-    assertEquals(current.percent(current), 0)
+    assertEquals(current.percent(old), Some(20))
+    assertEquals(current.percent(current), None)
+    assertEquals(old.percent(current), None)
+    val idle = SystemInfo.times("cpu  30 0 10 220 40 0 0 0")
+    assertEquals(idle.percent(current), Some(0))
+  }
+
+  test("logical CPU counters survive hotplug and match by ID rather than row") {
+    val before = SystemInfo.cpuTimes(
+      Iterator("cpu  25 0 0 75", "cpu0 5 0 0 45", "cpu2 20 0 0 30", "intr 0")
+    )
+    val after = SystemInfo.cpuTimes(
+      Iterator("cpu  90 0 0 110", "cpu1 10 0 0 40", "cpu2 70 0 0 30", "intr 0")
+    )
+    assertEquals(after.loads(None), Vector(None, None))
+    assertEquals(after.loads(Some(before)), Vector(None, Some(100)))
+    assertEquals(after.total.percent(before.total), Some(65))
+  }
+
+  test("RAM and swap use available and free KiB independently of field order") {
+    val ram = SystemInfo.memory(
+      Iterator(
+        "MemTotal: 1000 kB",
+        "MemFree: 10 kB",
+        "Cached: 300 kB",
+        "SwapFree: 80 kB",
+        "SwapTotal: 512 kB",
+        "MemAvailable: 400 kB",
+      )
+    )
+    assertEquals(ram.used, 600L)
+    assertEquals(ram.percent, Some(60))
+    assertEquals(ram.swapUsed, 432L)
+    assertEquals(SystemInfo.memory(Iterator.empty).percent, None)
+    assertEquals(SystemInfo.memory(Iterator("SwapTotal: 0 kB")).swapUsed, 0L)
+  }
+
+  test("process names can contain spaces and parentheses, RSS uses the system page size") {
+    val stat = "55 (hello) \nworld) S 1 2 3 4 5 6 7 8 9 10 23 17 0 0 0 0 0 0 300 99999 80 0"
+    assertEquals(Processes.parse(stat, 16), Some(Processes.Task("hello) world", 300, 40, 1280)))
+    assertEquals(Processes.parse("12 (partial) S 1", 4), None)
+    assertEquals(Processes.parse("bad", 4), None)
+  }
+
+  test("top processes use whole-machine CPU and never reuse a departed PID's counters") {
+    import Processes.*
+    val tasks = (1 to 6).map(i => i -> Task(s"worker$i", i, 100, i * 1024L)).toMap
+    val before = Snapshot(3000, tasks)
+    val current = tasks.map { (id, task) => id -> task.copy(ticks = 100 + (6 - id) * 10) }
+    val after = Snapshot(3500, current.removed(5).updated(6, Task("new", 25, 900, 6000)))
+    val top = rank(before, after)
+    assertEquals(top.cpu.map(_.name), Vector("worker1", "worker2", "worker3"))
+    assertEquals(top.cpu.head.cpu, Some(10d))
+    assertEquals(top.memory.map(_.name), Vector("new", "worker4", "worker3"))
+    assertEquals(top.memory.head.cpu, None)
+    assert(rank(before, before).cpu.isEmpty)
   }
 
   test("media position advances with playback rate, caps at the end and sleeps when paused") {

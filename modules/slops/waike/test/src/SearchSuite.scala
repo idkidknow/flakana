@@ -4,6 +4,7 @@ import munit.FunSuite
 import waike.config.{Language, Settings, Shortcut}
 import waike.desktop.{Action, Application, Desktop, Window, Workspace}
 import waike.graphics.*
+import waike.shell.panels.{HomeTrend, PerformancePanel}
 import waike.ui.{Key, PointerButton}
 
 class SearchSuite extends FunSuite {
@@ -181,6 +182,58 @@ class SearchSuite extends FunSuite {
       h.send(h.key(Key.Backspace).get)
       assert(h.sheet.editing && h.sheet.bounds("hub-clock").nonEmpty)
       assertEquals(query.origin, origin)
+    }
+  }
+
+  test("Home trends wait for six paired samples, including idle CPU, after each restart") {
+    val first = base.info.machine.copy(cpu = None)
+    val idle = first.copy(cpu = Some(0))
+    assertEquals(base.labels.percent(first.cpu), "—")
+    assertEquals(base.labels.percent(idle.cpu), "0%")
+    val warmup = (base.history :+ first) ++ Vector.fill(5)(idle)
+    assert(HomeTrend.recent(warmup).isEmpty)
+    val ready = warmup :+ base.info.machine
+    assertEquals(HomeTrend.recent(ready), ready.takeRight(6).reverse)
+    assertEquals(HomeTrend.recent(base.history), base.history.takeRight(20).reverse)
+    assertEquals(HomeTrend.columns(23), 0)
+    assertEquals(HomeTrend.columns(24), 6)
+    assertEquals(HomeTrend.columns(120), 20)
+  }
+
+  test("performance history leaves gaps for missing counters and long sampling pauses") {
+    def at(t: Long) = base.info.machine.copy(uptime = t)
+    val samples =
+      Vector(at(0), at(5), at(10), at(15).copy(cpu = None), at(20), at(25), at(90), at(95))
+    val runs = PerformancePanel.segments(samples, 5, 5, _.cpu)
+    assertEquals(runs.map(_.map(_._1)), Vector(Vector(5L, 10L), Vector(20L, 25L), Vector(90L, 95L)))
+    assert(PerformancePanel.segments(samples, 95, 5, _.cpu).isEmpty)
+  }
+
+  test("performance sorting and quick settings stay reachable with a fixed heading") {
+    for (size <- List(Size(1024, 720), Size(382, 480), Size(320, 320))) {
+      val h = new Hub(Preview.sample(base.settings, output, Some(Panel.Performance)), size)
+      val close = h.sheet.bounds("close").get
+      val origin = h.screen.panelBounds
+      for ((id, memory) <- List("sort-memory" -> true, "sort-cpu" -> false)) {
+        h.sheet.reveal(id)
+        val before = h.sheet.bounds(id).get
+        val action = Message.SortProcesses(memory)
+        assertEquals(h.click(id, PointerButton.Primary), Some(action))
+        h.send(action)
+        // The sort arrow widens the highlight to the left, leaving the label in place.
+        val after = h.sheet.bounds(id).get
+        assertEquals(after.right, before.right)
+        assertEquals(after.w - before.w, 16f)
+        assertEquals(h.state.popup.get.sortByMemory, memory)
+        assertEquals(h.screen.panelBounds, origin)
+      }
+      h.sheet.reveal("settings")
+      assertEquals(h.click("settings", PointerButton.Primary), Some(Message.Toggle(Panel.Controls)))
+      assertEquals(h.sheet.bounds("close").get, close)
+      h.send(Message.Close)
+      h.send(Message.Show(Panel.Performance))
+      assert(h.state.popup.get.processes.isEmpty)
+      assertEquals(h.screen.panelBounds, origin)
     }
   }
 

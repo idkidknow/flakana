@@ -29,6 +29,7 @@ enum Message {
   case Window(id: Long)
   case Query(text: String)
   case Select(index: Int)
+  case SortProcesses(byMemory: Boolean)
   case ToggleWindows(group: String)
   case Launch(id: String)
   case SetupTerminal
@@ -104,6 +105,8 @@ final case class Popup(
     wifi: WifiPicker = WifiPicker(),
     focus: Option[WindowFocus] = None,
     openGroup: Option[String] = None,
+    processes: Option[Processes.Ranking] = None,
+    sortByMemory: Boolean = false,
 ) {
   def searchable: Boolean = panel == Panel.Home || panel == Panel.Launcher || panel == Panel.Windows
   def toggledBy(entry: Panel): Boolean =

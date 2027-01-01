@@ -38,6 +38,7 @@ private[waike] final class Labels(language: Language) {
     case WifiError.Timeout => apply("Request timed out. Check the network status.", "请求超时，请检查网络状态。")
   }
 
+  def percent(value: Option[Int]): String = value.fold("—")(n => s"$n%")
   def unread(count: Int): String = apply(s"$count unread", s"$count 条未读")
   def workspace(s: Workspace): String =
     if (s.name.nonEmpty) s.name else apply(s.title, s"工作区 ${s.index}")
