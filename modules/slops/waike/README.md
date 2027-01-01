@@ -111,7 +111,9 @@ Use **Sources** to enable and preview each source individually. All the followin
 | Keyboard layout | `keyboard_layout` | niri switches XKB layouts |
 | Input method | `input_method` | The input method name in the Fcitx5 tray tooltip changes |
 
-Audio sources require `services.audio`. Device names take precedence over levels during a switch. Waike skips duplicate feedback when a panel already shows the corresponding audio or quiet-mode controls. Input method changes require `services.tray` and the Fcitx5 tray icon. Icon-only updates are silent.
+Audio sources require `services.audio`. Device names take precedence over levels during a switch. Input method changes require `services.tray` and the Fcitx5 tray icon. Icon-only updates are silent.
+
+Waike hides or skips a built-in OSD when a panel on the target display already shows the change. For example, Controls shows microphone mute status, so adjusting the gain still brings up the level. Using a control directly also avoids duplicate feedback on a different display. Panels leave scripted OSDs visible. Do Not Disturb leaves all OSDs available.
 
 Keyboard backlight monitoring is independent of display brightness. Waike watches Linux `/sys/class/leds/*:kbd_backlight/brightness` and the optional `brightness_hw_changed` attribute. Hardware hotkeys require driver notifications. Disabling this source or the OSD master switch stops the keyboard backlight monitor.
 
@@ -218,6 +220,8 @@ terminal = ["foot"]
 
 ### How long notifications stay available
 
+Opening the notification center clears visible and queued app banners across displays. New notifications appear there as read. Closing the center does not replay them. Other panels leave banners and their timeouts alone. Hovering still pauses the individual banner.
+
 Actions on ordinary notifications stay available in the notification center after the popup disappears, with no fixed time limit. Ordinary notices without actions move to history when the popup ends, or immediately if there is no popup. Archiving preserves unread status. `history_limit` applies only to history. Notices with `archive = false` disappear on expiry.
 
 Waike keeps up to 64 active ordinary notifications per app and 256 overall. When a new arrival exceeds a limit, Waike expires the oldest read notification first, then the oldest unread one. Updates refresh a notification’s age. Waike skips hovered popups, expanded cards and cards with open menus. Explicit timeouts (including zero), critical, resident and transient notifications follow their own expiry rules.
@@ -242,6 +246,8 @@ Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/w
 
 ## Desktop services
 
+Each output creates one `waike-overlay` layer on demand. It stacks panels, the workspace map, tooltips, notification banners and the OSD in that order, from bottom to top. Opening or switching panels preserves existing banners and OSDs. Compositor rules that match this namespace, including screencast exclusions, apply to the entire overlay. The bar and wallpaper keep their own namespaces, `waike-bar` and `waike-wallpaper`.
+
 The live shell needs Wayland layer-shell, EGL 1.5, OpenGL ES 3 and installed fonts. Check `NIRI_SOCKET` if workspaces are missing. Commands, notifications, the tray and MPRIS use the session bus. Waike leaves an existing notification server in charge and joins an existing tray watcher.
 
 If the session bus starts late or restarts, the rail stays available and Waike retries the connection automatically. After a disconnect, Waike archives eligible notifications with their unread status intact. Actions from the old connection expire and transient notifications disappear.
@@ -265,7 +271,7 @@ mill test/integration/smoke.scala
 
 The [Mill scripts](https://mill-build.org/mill/scalalib/script.html) run on the JVM and exercise the Scala Native executable at `out/nativeLink.dest/waike`. Set `WAIKE_BIN` to test another build and `WAIKE_EXAMPLES` to the directory containing `config.example.toml` and `examples/`.
 
-The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
+The smoke test starts headless Sway, nested niri, private D-Bus and PipeWire services and virtual input devices in a temporary home. Prefix its command with `WAIKE_ONLY_SETTINGS=1` or `WAIKE_ONLY_HARDWARE=1` to narrow a run. Use `WAIKE_ONLY_OVERLAY=1` to check overlay lifetimes, input routing and IME focus. Use `WAIKE_ONLY_LOCK=1` for multi-output locking, recovery, PAM and logind. The test builds a temporary PAM module and uses a private bus with a fake login1 service. Set `WAIKE_CAPTURES=/tmp/waike-frames` to keep screenshots. `WAIKE_STRESS_CYCLES=100` runs a separate panel lifecycle check across two scales and reports descriptor counts, memory and idle CPU time.
 
 For a UI change, start with [the component test](test/src/ExampleSuite.scala). A `Scene` retains focus and animation state by sibling key. [Session](src/shell/Session.scala) sends input to the model and drains worker events on the display loop. Keep Wayland and EGL work on that loop. For a new setting, follow its codec in `src/config/Fields.scala` through the editor in `src/shell/preferences` and the round-trip tests in `test/src/SettingsSuite.scala`.
 

@@ -217,7 +217,13 @@ final class Hardware(session: Session) {
     eventually("volume slider", 3)(volume(sink).contains("Volume: 0.50"))
     click(104, 566)
     eventually("mute", 3)(volume(sink).contains("[MUTED]"))
+    set(64, source)
+    eventually("controls show mic mute but still allow gain feedback")(
+      frame().near(663, trackY, lavender)
+    )
+    snapshot("controls-microphone-gain")
     click(180, 627)
+    eventually("the audio panel takes over gain feedback", 1)(!frame().near(663, trackY, lavender))
     pause(300)
     def current =
       wp("inspect", sink).linesIterator.find(_.contains("node.name =")).get.split('"')(1)

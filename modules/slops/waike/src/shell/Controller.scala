@@ -65,38 +65,16 @@ private[waike] object Controller {
     }
   }
 
-  def readings(state: Model, info: SystemInfo, output: Option[String], now: Long): Model = {
-    val services = state.settings.services
+  def readings(
+      state: Model,
+      info: SystemInfo,
+      output: Option[String],
+      now: Long,
+      local: Boolean = false,
+  ): Model = {
     val old = state.info
     val sink = old.sound.map(_.name).orElse(state.missingSink)
     val mic = old.microphone.map(_.name).orElse(state.missingSource)
-    def switched(source: ChoiceSource, before: Option[String], after: Option[AudioDevice]) =
-      for {
-        device <- after if before.exists(_ != device.name) && source.enabled(state.preferences)
-      } yield source -> source.reading(state.labels, device.label)
-
-    def diff(source: LevelSource, before: Option[AudioDevice], after: Option[AudioDevice]) =
-      for {
-        a <- before if source.enabled(state.preferences)
-        b <- after
-        if a.name == b.name && (a.muted != b.muted || a.level != b.level)
-      } yield source -> source.reading(state.labels, b.level, b.muted)
-
-    val changed = for {
-      origin <- output if services.osd
-      name = state.osdOutput(origin)
-      if !state.popup.exists(p =>
-        (p.output == origin || p.output == name) && (p.panel == Panel.Controls || p.panel == Panel.Audio)
-      )
-      (source, osd) <- switched(ChoiceSource.AudioOutput, sink, info.sound)
-        .orElse(switched(ChoiceSource.AudioInput, mic, info.microphone))
-        .orElse(diff(LevelSource.Speaker, old.sound, info.sound))
-        .orElse(diff(LevelSource.Microphone, old.microphone, info.microphone))
-        .orElse(for {
-          a <- old.machine.light if LevelSource.Light.enabled(state.preferences)
-          b <- info.machine.light if a != b && state.bar(name).showLight
-        } yield LevelSource.Light -> LevelSource.Light.reading(state.labels, b))
-    } yield state.showOsd(name, source, osd, now)
     val popup =
       if (info.network == old.network) state.popup
       else
@@ -105,18 +83,59 @@ private[waike] object Controller {
         }
     // An empty graph marks a monitor restart. Its next snapshot is a new baseline.
     val live = info.audio != waike.desktop.Audio()
-    changed
-      .getOrElse(state)
-      .copy(
-        info = info,
-        popup = popup,
-        missingSink = sink.filter(_ => live && info.sound.isEmpty),
-        missingSource = mic.filter(_ => live && info.microphone.isEmpty),
-      )
+    val next = state.copy(
+      info = info,
+      popup = popup,
+      missingSink = sink.filter(_ => live && info.sound.isEmpty),
+      missingSource = mic.filter(_ => live && info.microphone.isEmpty),
+    )
+    if (!state.settings.services.osd) return next
+    output
+      .flatMap { origin =>
+        val target = next.osdOutput(origin)
+        // Only an actual panel adjustment has an originating control. Focus alone is not one.
+        val from = Option.when(local)(origin)
+        def switched(source: ChoiceSource, before: Option[String], after: Option[AudioDevice]) =
+          after.filter(d => before.exists(_ != d.name)).flatMap { device =>
+            next.offerOsd(
+              target,
+              source,
+              source.reading(next.labels, device.label),
+              now,
+              from = from,
+            )
+          }
+
+        def level(source: LevelSource, before: Option[AudioDevice], after: Option[AudioDevice]) =
+          for {
+            a <- before
+            b <- after
+            if a.name == b.name && (a.muted != b.muted || a.level != b.level)
+            shown <- next.offerOsd(
+              target,
+              source,
+              source.reading(next.labels, b.level, b.muted),
+              now,
+              muteOnly = a.level == b.level,
+              from = from,
+            )
+          } yield shown
+
+        switched(ChoiceSource.AudioOutput, sink, info.sound)
+          .orElse(switched(ChoiceSource.AudioInput, mic, info.microphone))
+          .orElse(level(LevelSource.Speaker, old.sound, info.sound))
+          .orElse(level(LevelSource.Microphone, old.microphone, info.microphone))
+          .orElse(for {
+            a <- old.machine.light
+            b <- next.controlLight(target) if a != b
+            source = LevelSource.Light
+            shown <- next.offerOsd(target, source, source.reading(next.labels, b), now, from = from)
+          } yield shown)
+      }
+      .getOrElse(next)
   }
 
   private def open(state: Model, output: String, panel: Panel): Update = {
-    val inbox = if (panel == Panel.Notifications) state.inbox.read else state.inbox
     val popup = Popup(
       output,
       panel,
@@ -124,12 +143,7 @@ private[waike] object Controller {
       editor = Option.when(panel == Panel.Settings)(Editor.start(state.preferences, output)),
     )
     Update(
-      state.copy(
-        popup = Some(popup),
-        inbox = inbox,
-        toasts = if (panel == Panel.Notifications) ToastQueue() else state.toasts,
-        indicator = None,
-      ),
+      state.withPopup(popup),
       Option.when(panel.inHub || panel == Panel.Settings)(RefreshApps).toList,
     )
   }
@@ -137,7 +151,7 @@ private[waike] object Controller {
   def update(state: Model, output: String, message: Message, now: Long): Update = {
     val closed = state.copy(popup = None)
     def change(f: Popup => Popup): Update =
-      Update(state.copy(popup = state.popup.map(f)))
+      Update(state.popup.fold(state)(p => state.withPopup(f(p))))
     def customize(f: Preferences => Preferences): Update =
       if (state.popup.exists(p => p.panel == Panel.Appearance && p.output == output)) {
         val next = f(state.preferences)
@@ -349,22 +363,15 @@ private[waike] object Controller {
         Update(state)
       case Adjust(control) =>
         val updated = state.info.preview(control)
-        Update(readings(state, updated, Some(output), now), List(Change(control)))
+        Update(readings(state, updated, Some(output), now, local = true), List(Change(control)))
       case DoNotDisturb =>
         val quiet = !state.inbox.quiet
         val next = state.copy(
           inbox = state.inbox.copy(quiet = quiet),
           toasts = state.toasts.filter(t => !quiet || t.notice.isEmpty || t.priority),
         )
-        val visible = state.popup.exists(p =>
-          (p.output == output || p.output == state.osdOutput(output)) &&
-            (p.panel == Panel.Controls || p.panel == Panel.Notifications || p.panel == Panel.Tools || p.homeCards)
-        )
         val source = ToggleSource.DoNotDisturb
-        Update(
-          if (visible) next
-          else next.showBuiltin(Some(output), source, source.reading(state.labels, quiet), now)
-        )
+        Update(next.showBuiltin(Some(output), source, source.reading(state.labels, quiet), now))
       case Clear => clear(state.inbox.entries.map(_.notice.id).toSet)
       case ClearGroup(group) =>
         clear(state.inbox.entries.iterator.filter(_.notice.groupId == group).map(_.notice.id).toSet)

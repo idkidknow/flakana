@@ -1,0 +1,55 @@
+package waike.platform
+
+import munit.FunSuite
+import waike.config.{Bar, OsdPosition, OsdSettings, Side, ToastPosition}
+import waike.graphics.{Point, Rect, Size}
+import waike.shell.Chrome
+
+class OverlaySuite extends FunSuite {
+  private val area = Size(1441, 901)
+
+  test("the toast stack avoids the rail on either edge and keeps its bottom margin") {
+    for (side <- Side.values) {
+      val bar = Bar(side = side)
+      val left = side == Side.Left
+      val auto = Placement.toast(area, bar, ToastPosition.Auto, 200)
+      assertEquals(if (left) area.w - auto.right else auto.x, 6f)
+      val corner = if (left) ToastPosition.BottomLeft else ToastPosition.BottomRight
+      val pinned = Placement.toast(area, bar, corner, 200)
+      assertEquals(if (left) pinned.x else area.w - pinned.right, bar.zone.toFloat)
+      assertEquals(area.h - pinned.bottom, 6f)
+      val hidden = Placement.toast(area, bar.copy(enabled = false), corner, 200)
+      assertEquals(if (left) hidden.x else area.w - hidden.right, 6f)
+    }
+  }
+
+  test("centered OSD has a stable integral origin on an odd-sized output") {
+    val settings = OsdSettings(position = OsdPosition.Center)
+    val r = Placement.indicator(area, settings)
+    assertEquals(r.x, 568f)
+    assertEquals(r.y, ((area.h - Chrome.osdHeight) / 2).floor)
+    assertEquals(r.size, Size(settings.width.toFloat, Chrome.osdHeight.toFloat))
+  }
+
+  test("hit testing follows the stacked clickable regions and skips the OSD and toast gaps") {
+    val map = Rect(0, 40, 180, 80)
+    val stack = Rect(100, 40, 376, 180)
+    val cards = Vector(Rect(110.6f, 50, 350, 50), Rect(111, 130, 350, 70))
+    val routing = OverlayInput(
+      false,
+      Vector(
+        Placement(Plane.WorkspaceMap, map, Vector(map)),
+        Placement(Plane.Toast, stack, cards),
+        Placement(Plane.Indicator, area.bounds),
+      ),
+    )
+    assertEquals(routing.origin(Plane.Toast), stack.origin)
+    assertEquals(routing.regions, Vector(Rect(111, 50, 350, 50), cards.last, map))
+    assertEquals(routing.hit(Point(110.9f, 60)), Some(Plane.WorkspaceMap))
+    assertEquals(routing.hit(Point(111, 60)), Some(Plane.Toast))
+    assertEquals(routing.hit(Point(111, 100)), Some(Plane.WorkspaceMap))
+    assertEquals(routing.hit(Point(200, 110)), None)
+    assertEquals(routing.hit(Point(200, 130)), Some(Plane.Toast))
+    assertEquals(routing.hit(Point(720, 450)), None)
+  }
+}

@@ -292,7 +292,101 @@ final class Outputs(session: Session) {
       only(primary) && status(primary, 0xffc3a4)
     )
     eventually("OSD expiry on both displays", 4)(!visible(primary) && !visible(secondary))
+    run((sample ++ Seq("--output", primary, "--duration-ms", "3500"))*)
+    eventually("script gauge on primary")(frame().near(663, 462, accent))
+    run(bin, "--toggle", "settings", "--output", primary)
+    eventually("settings opened over the center of the display")(frame().near(106, 137, accent))
+    pause(300)
+    assert(frame().near(663, 462, accent), "opening settings covered the existing script OSD")
+    snapshot("settings-existing-osd")
+    run(bin, "--close")
+    eventually("settings and gauge expire")(!visible(primary) && !frame().near(106, 137, accent))
     println("PASS  custom OSD pin, one-shot routing, invalid target and expiry")
+  }
+
+  def overlayLifecycle(): Unit = {
+    layout()
+    sway(s"focus output $primary")
+    move(975, 440)
+    val profile = root / "overlay.toml"
+    os.write(
+      profile,
+      config + s"""
+[osd]
+position = "center"
+duration_ms = 5000
+[notifications]
+output = "$primary"
+""",
+    )
+    // A screenshot after a remap cannot detect the missing frame. Inspect the isolated
+    // client's protocol requests as well, without enabling tracing for the rest of the session.
+    Using.resource(
+      startWith(env.updated("WAYLAND_DEBUG", "client"), "overlay", bin, "-c", profile.toString)
+    ) { _ =>
+      def trace = os.read(root / "overlay.log").linesIterator.toVector
+      def creations = trace.count(_.contains(".get_subsurface("))
+      def destroyed = trace.count(l => l.contains("wl_subsurface#") && l.contains(".destroy()"))
+      def roots = trace.count(l => l.contains(".get_layer_surface(") && l.contains("waike-overlay"))
+      def both = {
+        val im = frame()
+        im.near(663, 462, accent) && im.near(1076, 55, background)
+      }
+      eventually("overlay test rail")(frame().near(34, 21, accent))
+      run("notify-send", "-t", "0", "Overlay continuity")
+      eventually("banner before OSD")(frame().near(1076, 55, background))
+      // Sway only sends text_input.enter when an input method is bound to this seat.
+      VirtualInput.checkIme(session, switchPanel = true)
+      eventually("launcher detached while the banner remains")(destroyed == 1)
+      val ime = trace.filter(_.contains("zwp_text_input_v3#"))
+      assert(
+        ime.exists(_.contains(".enable(")) && ime.exists(_.contains(".disable(")),
+        ime.takeRight(8).mkString("\n"),
+      )
+      assert(roots == 1 && creations == 2)
+      run(bin, "--osd", "gauge", "--label", "Volume", "--value", "72", "--output", primary)
+      eventually("two independent children")(both)
+      assert(roots == 1 && creations == 3, s"$roots roots, $creations children")
+      run(bin, "--toggle", "settings", "--output", primary)
+      eventually("settings while both overlays are visible")(frame().near(106, 137, accent))
+      for (panel <- List("launcher", "settings", "calendar")) {
+        run(bin, "--toggle", panel, "--output", primary)
+        assert(both, s"missing overlay switching to $panel")
+      }
+      pause(250)
+      assert(
+        roots == 1 && creations == 4 && destroyed == 1,
+        "changing panels recreated an existing overlay",
+      )
+      assert(both)
+      val releases = trace.count(_.contains(".set_keyboard_interactivity(0)"))
+      click(720, 450)
+      eventually("click through OSD dismisses the panel") {
+        trace.count(_.contains(".set_keyboard_interactivity(0)")) > releases
+      }
+      assert(both && roots == 1)
+      eventually("calendar detached")(destroyed == 2)
+      run(bin, "--toggle", "controls", "--output", primary)
+      eventually("only the new panel is allocated")(roots == 1 && creations == 5 && both)
+      click(1395, 51)
+      eventually("dismiss banner with OSD still present") {
+        val im = frame()
+        !im.near(1076, 55, background) && im.near(663, 462, accent)
+      }
+      closePanel()
+      eventually("all children released after OSD expiry", 6)(destroyed == creations)
+      assert(roots == 1 && creations == 5)
+      captures.foreach { dir =>
+        val protocol = trace.filter(s =>
+          s.contains("zwp_text_input") || s.contains("wl_subsurface") ||
+            s.contains("keyboard_interactivity") || s.contains("waike-overlay")
+        )
+        os.write.over(dir / "overlay-protocol.log", protocol.mkString("\n"))
+      }
+    }
+    println(
+      "PASS  one root, stable OSD and toast surfaces across panel changes, click-through and focus release"
+    )
   }
 
   def dual(): Unit = {
@@ -429,7 +523,13 @@ Exec=${run("which", "touch")} $marker
       // The entry is 1 and the feed still reports 3 as active. Only the last click chose 4.
       move(34, 350)
       click(550, 154)
-      eventually("collapse to the last clicked window's workspace")(frame().near(57, 480, accent))
+      // The rail marker alone doesn't tell us whether the Pictures tile is under the click.
+      move(430, 480)
+      eventually("collapse to the last clicked window's workspace") {
+        val image = frame()
+        image.near(57, 480, accent) && image.near(470, 457, 0x1687ce)
+      }
+      snapshot("workspace-collapse")
       click(430, 480)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 18)))
       move(1440 + 1128, 103)
@@ -500,10 +600,18 @@ workspace "Code"
       eventually("nested niri")(os.exists(ipc) && os.exists(root / "wayland-2"))
       val nested = env ++ Map("NIRI_SOCKET" -> ipc.toString, "WAYLAND_DISPLAY" -> "wayland-2")
       def msg(command: String) = ujson.read(call(nested, "niri", "msg", "-j", command)).arr
-      def layers =
-        msg("layers").map(row => row("namespace").str -> row("keyboard_interactivity").str).toMap
-      def grabbed = layers.get("waike-panel").contains("Exclusive")
-      def released = !layers.contains("waike-panel")
+      val overlay = "waike-overlay"
+      def layers = {
+        val all =
+          msg("layers").map(row => row("namespace").str -> row("keyboard_interactivity").str)
+        assert(all.count(_._1 == overlay) <= 1, "multiple overlay roots for one output")
+        all.toMap
+      }
+      def grabbed = layers.get(overlay).contains("Exclusive")
+      def released = !grabbed
+      def idle = !layers.contains(overlay)
+      def osd = frame().near(720, 805, background)
+      def passive = layers.get(overlay).contains("None")
       def open(panel: String): Unit = {
         call(nested, bin, "--toggle", panel)
         eventually(s"$panel keyboard grab")(grabbed)
@@ -513,18 +621,18 @@ workspace "Code"
       val report = call(nested, bin, "--doctor")
       assert(report.contains("[OK] Niri IPC") && report.contains("[OK] Wayland"))
       eventually("workspace capsule")(frame().near(27, 80, accent))
-      assert(!layers.contains("waike-osd"), "startup layout triggered an OSD")
+      assert(!osd, "startup layout triggered an OSD")
       call(nested, "niri", "msg", "action", "switch-layout", "next")
-      eventually("layout OSD without a keyboard grab")(layers.get("waike-osd").contains("None"))
+      eventually("layout OSD without a keyboard grab")(passive && osd)
       snapshot("osd-layout")
       call(nested, "niri", "msg", "action", "switch-layout", "next")
-      eventually("layout OSD expired", 4)(!layers.contains("waike-osd"))
+      eventually("layout OSD expired", 4)(!osd && idle)
       println("PASS  niri keyboard layout changes and quiet initial snapshot")
       call(nested, "niri", "msg", "action", "toggle-touchpad")
-      eventually("touchpad OSD without a keyboard grab")(layers.get("waike-osd").contains("None"))
+      eventually("touchpad OSD without a keyboard grab")(passive && osd)
       snapshot("osd-touchpad")
       call(nested, "niri", "msg", "action", "toggle-touchpad")
-      eventually("touchpad OSD expired", 4)(!layers.contains("waike-osd"))
+      eventually("touchpad OSD expired", 4)(!osd && idle)
       println("PASS  niri touchpad toggle, quiet initial state and keyboard focus")
       // Only a StatusNotifierItem is present. There is no Fcitx controller to query.
       Using.resource(Bus.open(session)) { tray =>
@@ -561,31 +669,30 @@ workspace "Code"
         )(_ => ())
         respond("键盘 - 英语（美国）")
         pause(200)
-        assert(!layers.contains("waike-osd"), "initial Fcitx5 tray item triggered an OSD")
+        assert(!osd, "initial Fcitx5 tray item triggered an OSD")
         tray.signal(path, api, "NewToolTip")
         respond("中州韵")
-        eventually("Fcitx5 OSD without a keyboard grab")(layers.get("waike-osd").contains("None"))
+        eventually("Fcitx5 OSD without a keyboard grab")(passive && osd)
         snapshot("osd-fcitx5")
-        eventually("input method OSD expired", 4)(!layers.contains("waike-osd"))
+        eventually("input method OSD expired", 4)(!osd && idle)
         tray.signal(path, api, "NewIcon")
         respond("中州韵")
         pause(250)
-        assert(!layers.contains("waike-osd"), "unchanged input method triggered an OSD")
+        assert(!osd, "unchanged input method triggered an OSD")
       }
       println("PASS  Fcitx5 tray registration, input method switch and duplicate refresh")
       val sample = 0x15b875
       VirtualInput.window(session, sample, "Studio notes") { notes =>
         eventually("test window")(msg("windows").exists(_("app_id").str == "waike.test"))
         move(34, 80)
-        eventually("workspace map leaves keyboard focus with niri")(
-          layers.get("waike-workspace-map").contains("None") && !grabbed
-        )
         def previewShows(color: Int) = {
           val image = frame()
           // The window itself can occupy the same pixels before the layer has been painted.
           image.near(75, 140, accent) && image.near(160, 140, color)
         }
-        eventually("window snapshot inside the map")(previewShows(sample))
+        eventually("window snapshot inside the map without a keyboard grab")(
+          passive && previewShows(sample)
+        )
         snapshot("workspace-snapshot")
         val revised = 0xdc7631
         notes.paint(revised, 360, 220)
@@ -608,7 +715,7 @@ workspace "Code"
           image.near(27, 80, accent) && image.near(75, 210, accent)
         }
         move(900, 450)
-        eventually("workspace map dismisses on leave")(!layers.contains("waike-workspace-map"))
+        eventually("workspace map dismisses on leave")(idle)
         click(34, 110)
         eventually("second workspace")(frame().near(27, 110, accent))
         // The same app owns all three windows. Match each by ID, even off the active workspace.
@@ -630,7 +737,7 @@ workspace "Code"
             assert(msg("casts").isEmpty, "one-shot previews should not start a screencast")
             click(220, 108)
             eventually("window focus updates in the expanded map") {
-              layers.get("waike-workspace-map").contains("None") && frame().near(27, 108, accent)
+              passive && frame().near(27, 108, accent)
             }
             click(180, 208)
             eventually("pan left without reopening the map or moving the snapshots") {
@@ -645,17 +752,21 @@ workspace "Code"
             click(545, 36)
             eventually("collapse to the workspace chosen by number")(previewShows(sample))
             move(900, 450)
-            eventually("leave after switching focus")(!layers.contains("waike-workspace-map"))
+            eventually("leave after switching focus")(idle)
           }
         }
         move(34, 80)
         eventually("snapshot after reopening the map")(previewShows(sample))
       }
-      eventually("closed window drops its snapshot")(
-        layers.contains("waike-workspace-map") && !frame().near(160, 140, sample)
-      )
+      eventually("closed window drops its snapshot") {
+        // The focused tile's border fades out with its image. Check the persistent map
+        // marker and the cleared tile in the same frame.
+        val image = frame()
+        passive && msg("windows").isEmpty && image.near(57, 80, accent) &&
+        image.near(160, 140, background) && !image.near(75, 140, accent)
+      }
       move(900, 450)
-      eventually("map dismissed")(!layers.contains("waike-workspace-map"))
+      eventually("map dismissed")(idle)
       click(34, 110)
       eventually("niri action")(
         msg("workspaces").exists(w => w("is_focused").bool && w("idx").num == 2)
@@ -665,6 +776,38 @@ workspace "Code"
       call(nested, bin, "--close")
       eventually("released layer")(released)
       assert(layers("waike-wallpaper") == "None")
+      def banner = frame().near(1076, 55, background)
+      def dismissBanner(): Unit = {
+        eventually("non-interrupting notification over settings")(banner && grabbed)
+        pause(300)
+        click(1395, 51)
+        eventually("dismiss the banner without closing settings")(!banner && grabbed)
+      }
+      call(nested, "notify-send", "-t", "0", "Before settings")
+      eventually("visible banner before opening a panel")(banner)
+      call(
+        nested,
+        bin,
+        "--osd",
+        "gauge",
+        "--label",
+        "Monitor",
+        "--value",
+        "88",
+        "--duration-ms",
+        "5000",
+      )
+      eventually("both overlays before opening settings")(banner && osd && passive)
+      open("settings")
+      snapshot("settings-existing-notification")
+      assert(banner && osd && grabbed)
+      dismissBanner()
+      call(nested, "notify-send", "-t", "0", "While editing")
+      dismissBanner()
+      call(nested, bin, "--close")
+      eventually("settings release the keyboard while OSD remains")(passive && osd)
+      eventually("idle overlay root released", 6)(idle)
+      println("PASS  new and existing notifications stay interactive without stealing panel focus")
       new Notifications(session).stack(open("notifications"))
       call(nested, bin, "--close")
       eventually("released notification panel")(released)

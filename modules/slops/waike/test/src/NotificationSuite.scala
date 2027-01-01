@@ -17,6 +17,41 @@ class NotificationSuite extends FunSuite {
   private def tick(state: Model, time: Long) = Controller.tick(state, Some(output), time)
   private def close(id: Int, reason: CloseReason) = Effect.Send(BusAction.Close(id, reason))
 
+  test("unrelated panels leave incoming, hovered and queued notifications alone") {
+    val first = post(start(Services(toastLimit = 1)), note(1))
+    val held = Controller.hoverToast(first, Some(1), sec)
+    for (panel <- Panel.values if panel != Panel.Notifications) {
+      val open = Controller.update(held, output, Message.Show(panel), 2 * sec).model
+      val queued = post(open, note(2), 3 * sec)
+      val still = tick(queued, 7 * sec).model
+      assertEquals(still.toasts.visible, held.toasts.visible, panel.toString)
+      assertEquals(still.toasts.waiting.map(_.id), Vector(2))
+      val resumed = Controller.hoverToast(still, None, 7 * sec)
+      val promoted = tick(resumed, 12 * sec).model
+      assertEquals(promoted.toasts.visible.map(_.id), Vector(2), panel.toString)
+      assertEquals(promoted.inbox.unread, 2)
+      val closed = Controller.update(promoted, output, Message.Close, 13 * sec).model
+      assertEquals(closed.toasts, promoted.toasts)
+      assertEquals(tick(closed, 18 * sec).model.toasts, ToastQueue())
+    }
+  }
+
+  test("opening the shared inbox consumes application banners on every output without replay") {
+    val status = Toast(output, "Timer", "Done", 10 * sec)
+    val base = start(Services(toastLimit = 1)).copy(toasts = ToastQueue(visible = Vector(status)))
+    val pending = post(post(post(base, note(1)), note(2), name = second), note(3), name = second)
+    assertEquals(pending.toasts.waiting.map(_.id), Vector(1, 3))
+    val open = Controller.update(pending, output, Message.Show(Panel.Notifications), sec).model
+    assertEquals(open.toasts, base.toasts)
+    val seen = post(open, note(4), 2 * sec, second)
+    assertEquals(seen.toasts, base.toasts)
+    assertEquals(seen.inbox.unread, 0)
+    val closed = Controller.update(seen, output, Message.Close, 3 * sec).model
+    assertEquals(tick(closed, 11 * sec).model.toasts, ToastQueue())
+    val fresh = post(closed, note(5), 4 * sec, second)
+    assertEquals(fresh.toasts.on(second).map(_.id), Vector(5))
+  }
+
   test("a lost session bus retires old action targets without clearing unread history") {
     val live = post(post(start(), note(1)), note(2).copy(transient = true))
       .copy(notificationServer = true)

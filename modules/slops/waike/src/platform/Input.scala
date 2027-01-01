@@ -173,7 +173,8 @@ private final class Input private (
       focus = None
       repeating = None
     }
-    val update = over.traverse_ { (m, _) =>
+    if (active.isEmpty) repeating = None
+    def update = over.traverse_ { (m, _) =>
       import WpCursorShapeDeviceV1.Shape
       val next =
         if (m.screen.sheet.reordering) Shape.Grabbing
@@ -187,7 +188,7 @@ private final class Input private (
         pointer.current.flatten.traverse_(_.setShape(enterSerial, next))
       }
     }
-    update *> ime.sync
+    over.traverse_((m, l) => m.refreshPointer(l)) *> IO.defer(update) *> ime.sync
   }
 }
 

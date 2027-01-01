@@ -70,8 +70,8 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     if (!timer.exists(_._1 == action)) timer = Some(action -> (now + ms * 1000000L))
 
   def leave(now: Long): Unit = {
-    // A short list can shrink away from the pointer when the preview expands.
-    val following = full && pointer.nonEmpty && motion.spread < 1
+    // Either direction can move the toggle out from under a stationary pointer.
+    val following = pointer.nonEmpty && motion.spread != (if (full) 1f else 0f)
     pointer = None
     pressed = None
     middle = None

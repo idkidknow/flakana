@@ -365,7 +365,15 @@ class ControllerSuite extends FunSuite {
     val repeated = act(mic, Message.Adjust(Control.MuteMic)).model
     assertEquals(
       repeated.indicator,
-      Some(Indicator(output, source, source.reading(s.labels, 38, muted = true), 825000100L)),
+      Some(
+        Indicator(
+          output,
+          source,
+          source.reading(s.labels, 38, muted = true),
+          825000100L,
+          muteOnly = true,
+        )
+      ),
     )
     val quiet = repeated.committed(Fields.osdMicrophone.set(repeated.preferences, false), true)
     assertEquals(quiet.indicator, None)
@@ -391,6 +399,77 @@ class ControllerSuite extends FunSuite {
     assertEquals(report(state.committed(Fields.output(other).light.set(prefs, false), true)), None)
     val opened = act(state, toggle(Panel.Controls)).model
     assertEquals(act(opened, adjust).model.indicator, None)
+    val external =
+      Controller.readings(opened, state.info.preview(Control.Volume(33)), Some(output), 100L)
+    assertEquals(external.indicator.map(_.output), Some(other))
+    val pinned = act(state, adjust).model
+    assertEquals(act(pinned, toggle(Panel.Audio)).model.indicator, pinned.indicator)
+    assertEquals(act(pinned, toggle(Panel.Audio), other).model.indicator, None)
+  }
+
+  test("panels suppress only the controls they show, in either order") {
+    val controls = Set(Panel.Controls)
+    val audio = Set(Panel.Audio)
+    val both = controls ++ audio
+    val cases = List(
+      Control.Volume(30) -> both,
+      Control.Mute -> both,
+      Control.MicVolume(40) -> audio,
+      Control.MuteMic -> both,
+      Control.DefaultDevice(17) -> both,
+      Control.Brightness(75) -> controls,
+    )
+    for ((control, covered) <- cases; panel <- Panel.values) {
+      val adjust = Message.Adjust(control)
+      val show = Message.Show(panel)
+      val first = act(initial, adjust).model
+      assert(first.indicator.isDefined)
+      val expected = first.indicator.filterNot(_ => covered(panel))
+      assertEquals(act(first, show).model.indicator, expected, s"$control then $panel")
+      val opened = act(initial, show).model
+      assertEquals(act(opened, adjust).model.indicator, expected, s"$panel then $control")
+    }
+  }
+
+  test("covered changes neither displace a script nor mask the next change in a batch") {
+    val event = BusEvent.ShowOsd(CustomOsd("Volume", Osd.Gauge(40), id = Some("Speaker")), None)
+    def custom(s: Model) = Controller.receive(s, Some(output), event, 1L).model
+    val shown = custom(initial)
+    val open = act(shown, Message.Show(Panel.Audio)).model
+    assertEquals(open.indicator, shown.indicator)
+    assertEquals(custom(act(initial, Message.Show(Panel.Audio)).model).indicator, shown.indicator)
+    val adjusted = act(open, Message.Adjust(Control.Volume(30))).model
+    assertEquals(adjusted.indicator, shown.indicator)
+    val batch = adjusted.info.preview(Control.DefaultDevice(17)).preview(Control.Brightness(55))
+    val next = Controller.readings(adjusted, batch, Some(output), 200L)
+    assertEquals(next.indicator.map(_.source), Some(LevelSource.Light))
+    assertEquals(next.info, batch)
+  }
+
+  test("control center shows only the device it names and distinguishes gain from mute") {
+    val open = act(initial, Message.Show(Panel.Controls)).model
+    val mic = open.info.microphone.get.copy(id = 88, name = "usb", label = "USB")
+    val audio = open.info.audio
+    val info = open.info.copy(audio = audio.copy(devices = audio.devices :+ mic).select(88))
+    def reported(next: SystemInfo) = Controller.readings(open, next, Some(output), 0L).indicator
+    assertEquals(reported(info).map(_.source), Some(ChoiceSource.AudioInput))
+    assertEquals(reported(info.copy(audio = info.audio.copy(sink = ""))), None)
+    val both = open.info.preview(Control.MicVolume(42)).preview(Control.MuteMic)
+    assertEquals(reported(both).map(_.source), Some(LevelSource.Microphone))
+    val muted = open.info.preview(Control.MuteMic)
+    val unmuted = act(open.copy(info = muted), Message.Adjust(Control.MuteMic)).model
+    assertEquals(unmuted.indicator, None)
+  }
+
+  test("quiet mode follows the visible hub card during search and tab navigation") {
+    val home = act(initial, Message.Show(Panel.Home)).model
+    val search = act(home, Message.Query("mail")).model
+    val quiet = act(search, Message.DoNotDisturb).model
+    assertEquals(quiet.indicator.map(_.source), Some(ToggleSource.DoNotDisturb))
+    assertEquals(act(quiet, Message.Query("")).model.indicator, None)
+    assertEquals(act(quiet, Message.Show(Panel.Tools)).model.indicator, None)
+    val controls = act(initial.copy(notificationServer = false), Message.Show(Panel.Controls)).model
+    assert(act(controls, Message.DoNotDisturb).model.indicator.isDefined)
   }
 
   test(

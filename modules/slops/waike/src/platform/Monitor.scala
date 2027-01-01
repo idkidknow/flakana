@@ -35,55 +35,32 @@ private final class Monitor(
     backdrop: WallpaperTransition,
     rail: Layer,
     wallpaper: Slot[Layer],
-    sheet: Slot[Layer],
-    toast: Slot[Layer],
-    indicator: Slot[Layer],
-    hint: Slot[Layer],
-    mapLayer: Slot[Layer],
+    root: Slot[OverlayRoot],
 ) {
   val name = output.name
   private def bar = session.model.bar(name)
   val screen = new Screen(name, bar, session.model.theme, platform.graphics)
   val workspaceMap = new WorkspaceMap(name, screen.rail, platform.graphics)
   private val osdOverlay = new OsdOverlay(platform.graphics)
-  private var overMap = false
-  private var position = Option.empty[Point]
-  private var overSheet = false
-  private var overRail = false
 
-  def previews: Iterator[WindowCapture.Request] = mapLayer.current.iterator.flatMap { layer =>
-    val height = WorkspaceMap.previewHeight(layer.bufferScale)
+  def previews: Iterator[WindowCapture.Request] = root.current.iterator.flatMap { overlay =>
+    val height = WorkspaceMap.previewHeight(overlay.layer.bufferScale)
     workspaceMap.demand.iterator.map(w => WindowCapture.Request(w, height))
   }
 
-  def layers: List[Layer] =
-    rail :: List(
-      wallpaper.current,
-      sheet.current,
-      toast.current,
-      indicator.current,
-      hint.current,
-      mapLayer.current,
-    ).flatten
+  def layers: List[Layer] = rail :: (wallpaper.current.toList ++ root.current.map(_.layer))
+  def buffers: Iterator[SurfaceCanvas] =
+    layers.iterator.flatMap(_.canvas) ++ root.current.iterator.flatMap(_.children)
 
   def active = session.model.popup.filter(_.output == name)
   def deadline: Long = {
     val now = System.nanoTime()
     screen.deadline(now).min(workspaceMap.deadline).min(osdOverlay.deadline(now))
   }
-  def leave(): Unit = {
-    workspaceMap.leave(System.nanoTime())
-    overMap = false
-    position = None
-    overSheet = false
-    overRail = false
-    screen.leave()
-  }
 
   private def layout(): Unit = if (rail.size.h > 0) {
-    val area = sheet.current.map(_.size).filter(_.h > 0).getOrElse(Size(900, rail.size.h))
-    val toastSize = toast.current.map(_.size).filter(_.w > 0).getOrElse(Size(376, 100))
-    screen.update(session.model, rail.size, area, toastSize, System.nanoTime())
+    val area = root.current.map(_.layer.size).filter(_.h > 0).getOrElse(Size(900, rail.size.h))
+    screen.update(session.model, rail.size, area, Size(area.w.min(376), 100), System.nanoTime())
   }
 
   private def emit(
@@ -93,28 +70,76 @@ private final class Monitor(
   ): IO[Unit] =
     action.traverse_(message => session.dispatch(name, message, select, activate) *> IO(layout()))
 
+  private enum Hit { case Rail, Sheet, Map, Toast, Outside, Empty }
+  private case class Pointer(hit: Hit, local: Point, notice: Option[Int])
+  private var position = Option.empty[Point]
+  private var pointer = Option.empty[Pointer]
+  private var grab = Option.empty[(PointerButton, Hit)]
+
+  def leave(): Unit = {
+    workspaceMap.leave(System.nanoTime())
+    position = None
+    pointer = None
+    grab = None
+    screen.leave()
+  }
+
+  private def locate(layer: Layer, point: Point): Pointer = {
+    val routing = root.current.map(_.routing)
+    val railOrigin =
+      if (bar.side == Side.Right && layer.role == Role.Overlay)
+        Point(layer.size.w - rail.size.w, 0)
+      else Point(0, 0)
+    val hit = grab.map(_._2).getOrElse {
+      if (layer.role == Role.Rail) Hit.Rail
+      else
+        routing.flatMap(_.hit(point)) match {
+          case Some(Plane.Toast) => Hit.Toast
+          case Some(Plane.WorkspaceMap) => Hit.Map
+          case _ if routing.exists(_.modal) && active.isDefined =>
+            if (screen.railBounds.contains(point - railOrigin)) Hit.Rail
+            else if (screen.visibleBounds.contains(point)) Hit.Sheet
+            else Hit.Outside
+          case _ => Hit.Empty
+        }
+    }
+    val local = hit match {
+      case Hit.Rail => point - railOrigin
+      case Hit.Sheet => point - screen.contentOrigin
+      case Hit.Toast => point - routing.get.origin(Plane.Toast)
+      case _ => point
+    }
+    Pointer(hit, local, if (hit == Hit.Toast) screen.toastAt(local) else None)
+  }
+
+  private def route(at: Pointer, now: Long): IO[Unit] = IO.defer {
+    if (pointer.exists(p => p.hit == Hit.Map && at.hit != Hit.Map)) workspaceMap.leave(now)
+    if (pointer.flatMap(_.notice) != at.notice) session.hover(at.notice)
+    pointer = Some(at)
+    at.hit match {
+      case Hit.Map => IO { screen.leave(); workspaceMap.move(at.local, now) }
+      case Hit.Toast => emit(screen.pointer(screen.toast, at.local, now))
+      case Hit.Sheet => emit(screen.pointer(screen.sheet, at.local, now))
+      case Hit.Rail =>
+        val action = screen.pointer(screen.rail, at.local, now)
+        workspaceMap.onRail(now)
+        emit(action)
+      case _ => IO(screen.leave())
+    }
+  }
+
   def move(layer: Layer, point: Point): IO[Unit] = IO.defer {
     position = Some(point)
-    val space =
-      if (bar.side == Side.Right && layer.role == Role.Sheet) layer.size.w - rail.size.w else 0f
-    val local = Point(point.x - space, point.y)
-    val frame = screen.visibleBounds
-    val now = System.nanoTime()
-    overRail =
-      layer.role == Role.Rail || (layer.role == Role.Sheet && screen.railBounds.contains(local))
-    overSheet = layer.role == Role.Sheet && frame.contains(point)
-    overMap = layer.role == Role.WorkspaceMap
-    if (overMap) IO(workspaceMap.move(point, now))
-    else if (layer.role == Role.Toast) {
-      session.hover(screen.toastAt(point))
-      emit(screen.pointer(screen.toast, point, now))
-    } else if (screen.sheet.capturing || (overSheet && !screen.rail.capturing))
-      emit(screen.pointer(screen.sheet, point - screen.contentOrigin, now))
-    else if (overRail || screen.rail.capturing) {
-      val action = screen.pointer(screen.rail, local, now)
-      workspaceMap.onRail(now)
-      emit(action)
-    } else IO(screen.leave())
+    route(locate(layer, point), System.nanoTime())
+  }
+
+  /** A card can move under a still pointer. Never synthesize another slider edit during a grab. */
+  def refreshPointer(layer: Layer): IO[Unit] = IO.defer {
+    position.filter(_ => grab.isEmpty).traverse_ { point =>
+      val next = locate(layer, point)
+      if (pointer.contains(next)) IO.unit
+      else route(next, System.nanoTime()) *> session.wake
+    }
   }
 
   def button(
@@ -124,27 +149,32 @@ private final class Monitor(
       select: Session.Selection,
       activate: Session.Activation,
   ): IO[Unit] = IO.defer {
-    // An animation can move the hit target under a stationary pointer.
     val recheck = if (down) position.traverse_(move(layer, _)) else IO.unit
     recheck *> IO.defer {
-      if (overMap) emit(workspaceMap.button(button, down), select, activate)
-      else if (
-        overRail && layer.role == Role.Rail && workspaceMap.railButton(
-          button,
-          down,
-          System.nanoTime(),
-        )
-      ) IO.unit
-      else if (layer.role == Role.Sheet && down && !overRail && !overSheet)
-        if (session.model.editor.exists(_.fieldMenu.nonEmpty))
-          emit(Some(Message.Configure(Edit.DismissField)))
-        else emit(Some(Message.Close))
-      else emit(screen.button(button, down), select, activate)
+      val hit = pointer.fold(Hit.Empty)(_.hit)
+      if (down && grab.isEmpty) grab = Some(button -> hit)
+      else if (!down && grab.exists(_._1 == button)) grab = None
+      hit match {
+        case Hit.Map => emit(workspaceMap.button(button, down), select, activate)
+        case Hit.Rail
+            if layer.role == Role.Rail && workspaceMap.railButton(
+              button,
+              down,
+              System.nanoTime(),
+            ) =>
+          IO.unit
+        case Hit.Outside if down =>
+          if (session.model.editor.exists(_.fieldMenu.nonEmpty))
+            emit(Some(Message.Configure(Edit.DismissField)))
+          else emit(Some(Message.Close))
+        case Hit.Outside | Hit.Empty => IO.unit
+        case _ => emit(screen.button(button, down), select, activate)
+      }
     }
   }
 
   def wheel(delta: Float): IO[Unit] = IO.defer {
-    if (overMap) IO(workspaceMap.wheel(delta))
+    if (pointer.exists(_.hit == Hit.Map)) IO(workspaceMap.wheel(delta))
     else emit(screen.wheel(delta))
   }
 
@@ -201,29 +231,91 @@ private final class Monitor(
     }
   }
 
+  private def parts(
+      root: OverlayRoot,
+      model: Model,
+      now: Long,
+      images: Map[Long, WindowImage],
+      toastDirty: Boolean,
+  ): Vector[Part] = {
+    val area = root.layer.size
+    val parts = Vector.newBuilder[Part]
+    def attached(plane: Plane, r: Rect, dirty: Boolean, input: Vector[Rect] = Vector.empty)(
+        paint: Canvas => Unit
+    ): Unit = {
+      parts += Part(
+        Placement(plane, r, input),
+        dirty,
+        c => {
+          c.translate(-r.x, -r.y)
+          paint(c)
+        },
+      )
+    }
+    if (screen.showing) {
+      val dirty = screen.sheet.needsFrame || screen.animating
+      val bounds = Placement.attached(area, screen.paintedFrame(now), bar.side, screen.bufferSize)
+      attached(Plane.Sheet, bounds, dirty)(screen.paintSheet(_, now))
+    }
+    if (workspaceMap.visible) {
+      val frame = workspaceMap.frame(now, model, area, images.keySet)
+      val bounds = Placement.attached(area, workspaceMap.bufferBounds(frame), bar.side)
+      attached(
+        Plane.WorkspaceMap,
+        bounds,
+        workspaceMap.changed(model, frame),
+        workspaceMap.input(frame),
+      )(workspaceMap.paint(_, model, frame, images))
+    }
+    screen.railHint.foreach { (tip, y) =>
+      val r = Placement.hint(area, bar.side, bar.width + bar.margin - 1, y)
+      parts += Part(
+        Placement(Plane.Hint, r),
+        screen.hintDirty,
+        c => {
+          val amount = screen.hintAmount
+          c.saved {
+            c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
+            c.opacity(r.size.bounds, amount)(
+              Chrome.hint(c, r.size, bar.side, model.theme, tip, screen.hintDetail)
+            )
+          }
+        },
+      )
+    }
+    if (screen.toastVisible) {
+      val r = Placement.toast(area, bar, model.settings.services.toastPosition, screen.bannerHeight)
+      val regions = screen.toastRegions.map(_.offset(r.x, r.y))
+      parts += Part(Placement(Plane.Toast, r, regions), toastDirty, screen.paintToast(_, now))
+    }
+    model.indicator.filter(_.output == name).foreach { data =>
+      val r = Placement.indicator(area, model.settings.services.indicators)
+      osdOverlay.update(data, r.size, model, now)
+      parts += Part(
+        Placement(Plane.Indicator, r),
+        osdOverlay.needsFrame(now),
+        osdOverlay.paint(_, now),
+      )
+    }
+    parts.result()
+  }
+
   def draw(
       now: Long,
       pictures: WallpaperImages,
       loaded: Option[String],
       images: Map[Long, WindowImage],
   ): IO[Unit] = IO.defer {
-    if (loaded.nonEmpty) sheet.current.foreach(_.invalidate())
     val model = session.model
-    val osd = model.settings.services.indicators
-    val reading = model.indicator.filter(_.output == name)
-    val open = active.isDefined
-    val notify = model.toasts.visible.exists(t => t.output == name && (!open || t.notice.isEmpty))
+    val reading = model.indicator.exists(_.output == name)
+    if (!reading) osdOverlay.clear(now)
+    if (loaded.nonEmpty) screen.sheet.invalidate()
     val source = model.wallpaper(name)
     val transition = if (model.theme.motion) bar.wallpaperTransitions else Transitions.none
     val next = Option.when(source != Background.External)(source -> model.theme.colors)
     for {
       _ <- wallpaper.show(next.isDefined)(Layer.open(platform, output, bar, Role.Wallpaper))
-      _ <- sheet.show(open || screen.showing)(Layer.open(platform, output, bar, Role.Sheet))
-      _ <- toast.show(notify || screen.toastVisible)(Layer.open(platform, output, bar, Role.Toast))
-      _ <- indicator.show(reading.isDefined)(
-        Layer.open(platform, output, bar, Role.Indicator, osd)
-      )
-      _ <- layers.traverse_(_.updateLayout(bar, osd))
+      _ <- layers.traverse_(_.updateLayout(bar))
       _ <- IO { if (rail.size.h > 0) session.capacity(name, rail.size.h); layout() }
       animate = backdrop.update(
         next,
@@ -239,50 +331,17 @@ private final class Monitor(
       _ <- IO(screen.showHint(now))
       _ <- rail.draw(screen.rail.needsFrame)(screen.paintRail(_, now))
       _ <- IO(workspaceMap.tick(now, model, model.popup.nonEmpty || screen.showing))
-      _ <- mapLayer.show(workspaceMap.visible)(Layer.open(platform, output, bar, Role.WorkspaceMap))
-      _ <- mapLayer.current.filter(_.size.w > 0).traverse_ { layer =>
-        val frame = workspaceMap.frame(now, model, layer.size, images.keySet)
-        layer.mapInput(workspaceMap.input(frame)) *> layer.draw(
-          workspaceMap.changed(model, frame),
-          Some(workspaceMap.bufferBounds(frame)),
-        )(
-          workspaceMap.paint(_, model, frame, images)
-        )
-      }
-      railHint = screen.railHint
-      _ <- hint.show(railHint.isDefined)(Layer.open(platform, output, bar, Role.Hint))
-      _ <- (hint.current, railHint).tupled.traverse_ { (layer, message) =>
-        val (tip, y) = message
-        layer.showHint(tip.title, y) *> layer.draw(screen.hintDirty) { c =>
-          val amount = screen.hintAmount
-          c.saved {
-            c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
-            c.opacity(layer.size.bounds, amount)(
-              Chrome.hint(c, layer.size, bar.side, model.theme, tip, screen.hintDetail)
-            )
-          }
-        }
-      }
-      _ <- sheet.current.traverse_ { layer =>
-        layer.accept(open) *> layer.draw(
-          screen.sheet.needsFrame || screen.animating || !screen.showing,
-          Some(screen.paintedFrame(now)),
-        )(screen.paintSheet(_, now))
-      }
       toastDirty = screen.advanceToast(now)
-      _ <- toast.current.traverse_(t =>
-        t.placeToast(
-          screen.bannerHeight,
-          model.settings.services.toastPosition,
-          screen.toastRegions,
-        ) *>
-          t.draw(toastDirty)(screen.paintToast(_, now))
-      )
-      _ <- (indicator.current, reading) match {
-        case (Some(layer), Some(data)) =>
-          IO(osdOverlay.update(data, layer.size, model, now)) *>
-            IO.defer(layer.draw(osdOverlay.needsFrame(now))(osdOverlay.paint(_, now)))
-        case _ => IO(osdOverlay.clear(now))
+      needed =
+        active.isDefined || screen.showing || workspaceMap.visible || screen.railHint.isDefined ||
+          screen.toastVisible || reading
+      _ <-
+        if (!needed) root.current.traverse_ { current =>
+          current.draw(Vector.empty, modal = false).whenA(current.layer.size.w > 0) *> root.clear
+        }
+        else root.show(true)(OverlayRoot.open(platform, output, bar))
+      _ <- root.current.filter(_.layer.size.w > 0).traverse_ { current =>
+        current.draw(parts(current, model, now, images, toastDirty), active.isDefined)
       }
     } yield ()
   }
@@ -293,23 +352,7 @@ private object Monitor {
     for {
       rail <- Layer.open(platform, output, bar, Role.Rail)
       wallpaper <- Slot.empty[Layer]
-      sheet <- Slot.empty[Layer]
-      toast <- Slot.empty[Layer]
-      indicator <- Slot.empty[Layer]
-      hint <- Slot.empty[Layer]
-      mapLayer <- Slot.empty[Layer]
+      overlay <- Slot.empty[OverlayRoot]
       backdrop <- Resource.make(IO(new WallpaperTransition))(t => IO(t.stop()))
-    } yield new Monitor(
-      output,
-      session,
-      platform,
-      backdrop,
-      rail,
-      wallpaper,
-      sheet,
-      toast,
-      indicator,
-      hint,
-      mapLayer,
-    )
+    } yield new Monitor(output, session, platform, backdrop, rail, wallpaper, overlay)
 }

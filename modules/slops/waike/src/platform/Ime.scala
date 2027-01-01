@@ -2,6 +2,7 @@ package waike.platform
 
 import cats.effect.IO
 import cats.syntax.all.*
+import waike.shell.Panel
 import waike.ui.{Key, Preedit, TextInput}
 import wayland4s.core.client.ObjectRef
 import wayland4s.protocols.cats.client.wp.text_input.v3.*
@@ -11,7 +12,12 @@ import wayland4s.protocols.cats.client.wp.text_input.v3.*
  */
 private final class Ime(device: Option[W[ZwpTextInputV3]], outputs: Outputs) {
   private var focus = Option.empty[(Monitor, Layer)]
-  private var enabled = false
+  private var owner = Option.empty[(Panel, String)]
+  private var enabledAt = 0
+  private def editor(m: Monitor) = for {
+    popup <- m.active
+    id <- m.screen.sheet.focused if m.screen.sheet.editing
+  } yield (popup.panel, id)
   private var serial = 0
   private var synced = true
   private var pending = Preedit.empty
@@ -28,7 +34,7 @@ private final class Ime(device: Option[W[ZwpTextInputV3]], outputs: Outputs) {
   private def leave(): Unit = {
     focus.foreach(_._1.screen.sheet.compose(""))
     focus = None
-    enabled = false
+    owner = None
     sent = None
     synced = true
     clear()
@@ -40,7 +46,7 @@ private final class Ime(device: Option[W[ZwpTextInputV3]], outputs: Outputs) {
         leave()
         focus = outputs.monitors
           .flatMap(m => m.layers.map(m -> _))
-          .find((_, l) => l.role == Role.Sheet && target == ObjectRef.Known(l.surface))
+          .find((_, l) => l.role == Role.Overlay && target == ObjectRef.Known(l.surface))
       }
     case (_, ZwpTextInputV3.Event.Leave(_)) => IO(leave())
     case (_, ZwpTextInputV3.Event.PreeditString(s, begin, end)) =>
@@ -51,14 +57,19 @@ private final class Ime(device: Option[W[ZwpTextInputV3]], outputs: Outputs) {
         delete = Some(Key.DeleteAround(before, after))
       }
     case (_, ZwpTextInputV3.Event.Done(value)) =>
-      focus.filter(_ => enabled).traverse_ { (m, _) =>
-        delete
-          .traverse_(m.key) *> Option.when(commit.nonEmpty)(Key.Text(commit)).traverse_(m.key) *>
-          IO(m.screen.sheet.compose(pending))
-      } *> IO {
+      // Batches may lag within a field. Never carry one across disable/enable into another field.
+      focus
+        .filter { (m, _) =>
+          owner.isDefined && owner == editor(m) && value - enabledAt >= 0
+        }
+        .traverse_ { (m, _) =>
+          delete
+            .traverse_(m.key) *> Option.when(commit.nonEmpty)(Key.Text(commit)).traverse_(m.key) *>
+            IO(m.screen.sheet.compose(pending))
+        } *> IO {
         // Apply even stale batches, but wait for a matching serial before
         // publishing a new surrounding-text snapshot.
-        synced = value == serial
+        if (owner.isDefined && value - enabledAt >= 0) synced = value == serial
         clear()
       }
   }
@@ -67,25 +78,36 @@ private final class Ime(device: Option[W[ZwpTextInputV3]], outputs: Outputs) {
     if (focus.exists((_, l) => !outputs.layers.contains(l))) leave()
     (device, focus).tupled.traverse_ { (d, target) =>
       val m = target._1
-      val origin = m.screen.panelBounds.origin
-      val current = m.screen.sheet.editor.filter(_ => m.active.isDefined).map { field =>
-        field.copy(cursor = field.cursor.offset(origin.x, origin.y))
-      }
-      if (current == sent || (enabled && current.isDefined && !synced)) IO.unit
-      else {
-        val publish = d.commit *> IO { serial += 1 }
-        sent = current
-        current match {
-          case Some(TextInput(text, cursor, anchor, r)) =>
+      val field = editor(m).filter(_ => m.screen.sheet.editor.isDefined)
+      val publish = d.commit *> IO { serial += 1 }
+      val stop = if (owner.isDefined && field != owner) {
+        m.screen.sheet.compose("")
+        owner = None
+        sent = None
+        synced = true
+        clear()
+        d.disable *> publish
+      } else IO.unit
+      stop *> IO.defer {
+        val origin = m.screen.contentOrigin
+        val current = field.flatMap(_ => m.screen.sheet.editor).map { e =>
+          e.copy(cursor = e.cursor.offset(origin.x, origin.y))
+        }
+        if (current == sent || !synced) IO.unit
+        else
+          current.traverse_ { case TextInput(text, cursor, anchor, r) =>
             val start =
-              if (enabled) IO.unit
-              else
+              if (owner.isDefined) IO.unit
+              else {
+                enabledAt = serial + 1
+                owner = field
                 d.enable *>
                   d.setContentType(
                     ZwpTextInputV3.ContentHint.None,
                     ZwpTextInputV3.ContentPurpose.Normal,
                   )
-            enabled = true
+              }
+            sent = current
             // text-input-v3 limits surrounding text to 4000 UTF-8 bytes.
             val surrounding =
               if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 4000)
@@ -93,12 +115,7 @@ private final class Ime(device: Option[W[ZwpTextInputV3]], outputs: Outputs) {
               else d.setSurroundingText("", 0, 0)
             start *> surrounding *>
               d.setCursorRectangle(r.x.round, r.y.round, r.w.round, r.h.round) *> publish
-          case None =>
-            enabled = false
-            clear()
-            m.screen.sheet.compose("")
-            d.disable *> publish
-        }
+          }
       }
     }
   }

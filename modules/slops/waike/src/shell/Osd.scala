@@ -187,4 +187,11 @@ enum ToggleSource(val field: Field[Boolean]) extends BuiltinSource {
   }
 }
 
-final case class Indicator(output: String, source: OsdSource, osd: Osd, until: Long)
+final case class Indicator(
+    output: String,
+    source: OsdSource,
+    osd: Osd,
+    until: Long,
+    // A mute toggle and a gain adjustment can produce the same gauge.
+    muteOnly: Boolean = false,
+)

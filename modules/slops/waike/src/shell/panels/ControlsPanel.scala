@@ -12,7 +12,7 @@ private final class ControlsPanel(ctx: PanelView) {
 
   def controls: View[Message] = {
     val sound = info.sound
-    val light = machine.light.filter(_ => bar.showLight)
+    val light = state.controlLight(output)
     val battery = machine.battery.fold("")(b => s"   ·   ${b.level}% ${words.battery(b)}")
     val wifi = info.network.map { n =>
       val enabled = n.radio && !n.blocked
@@ -96,7 +96,7 @@ private final class ControlsPanel(ctx: PanelView) {
     ).flatten
     val sliders =
       Option.when(levels.nonEmpty)(card(column(10)(levels*).pad(12)).height(14 + levels.size * 46f))
-    val device = sound.orElse(info.microphone).map { selected =>
+    val device = state.controlDevice.map { selected =>
       widgets
         .button("devices", Show(Panel.Audio), palette.surface, 12)(
           row(10)(

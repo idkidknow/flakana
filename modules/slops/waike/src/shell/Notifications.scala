@@ -202,9 +202,7 @@ private[shell] object Notifications {
 
   def fill(state: Model, queue: ToastQueue, now: Long): ToastQueue =
     queue.fill(
-      name =>
-        if (state.popup.exists(_.output == name)) 0
-        else state.settings.services.toastLimit.min(state.toastCapacity.getOrElse(name, 4)),
+      name => state.settings.services.toastLimit.min(state.toastCapacity.getOrElse(name, 4)),
       now,
       state.inbox,
     )
@@ -253,7 +251,7 @@ private[shell] object Notifications {
         List(Effect.Send(BusAction.Close(n.id, CloseReason.Other))),
       )
 
-    val seen = state.popup.exists(_.panel == Panel.Notifications)
+    val seen = state.readingInbox
     val priority = n.critical || policy.delivery == Delivery.Priority
     val seconds =
       if (policy.seconds > 0) policy.seconds

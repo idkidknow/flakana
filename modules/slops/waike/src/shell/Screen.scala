@@ -24,6 +24,13 @@ private[waike] final class Screen(
   private var toastSize = Size(0, 0)
   private var frame = Rect(0, 0, 0, 0)
   private val geometry = new SpringRect(frame)
+  private var transitionSize = frame.size
+  // Allocate once for the larger endpoint, then shrink only when the transition settles.
+  def bufferSize: Size = if (geometry.moving) transitionSize else frame.size
+  private def resizeFrom(previous: Rect, now: Long, curve: Spring.Curve): Unit = {
+    transitionSize = Size(previous.w.max(frame.w), previous.h.max(frame.h))
+    geometry.to(frame, now, curve)
+  }
   private val blend = new Spring(1)
   private def settleFrame(): Unit = {
     geometry.snap(frame)
@@ -226,13 +233,13 @@ private[waike] final class Screen(
         if (!theme.motion || resized || progress != 1) settleFrame()
         else if (switching) {
           val far = (frame.cy - previousFrame.cy).abs > 240
-          geometry.to(frame, now, if (far) Spring.Layout else Spring.Resize)
+          resizeFrom(previousFrame, now, if (far) Spring.Layout else Spring.Resize)
           if (!switchingTab) {
             blend.snap(0)
             blend.to(1, now, Spring.Feedback)
           }
         } else if (popup.searchable && last.exists(_.searchable) && frame.size != oldSize)
-          geometry.to(frame, now, Spring.Resize)
+          resizeFrom(previousFrame, now, Spring.Resize)
         else if (geometry.target != frame) settleFrame()
         if (settings)
           state.editor
@@ -264,16 +271,15 @@ private[waike] final class Screen(
       }
     }
     val options = state.settings.services
-    val banners = state.toasts.on(name).filter(t => current.isEmpty || t.notice.isEmpty)
     val moved = before.exists(_.settings.services.toastPosition != options.toastPosition)
     if (
       resized || toastSize != toastArea || recolor || before.forall(m =>
         m.settings.services != options || m.toasts != state.toasts ||
-          m.inbox != state.inbox || m.apps != state.apps || m.popup != state.popup
+          m.inbox != state.inbox || m.apps != state.apps
       )
     ) {
       toastSize = toastArea
-      stack.update(state, banners, toastArea, railArea.h, now, moved || resized || current.nonEmpty)
+      stack.update(state, state.toasts.on(name), toastArea, railArea.h, now, moved || resized)
     }
     last = current
     previous = Some(state)

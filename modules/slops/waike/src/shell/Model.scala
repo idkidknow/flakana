@@ -112,6 +112,23 @@ final case class Popup(
 
   def homeCards: Boolean = panel == Panel.Home && query.isBlank
   def results(state: Model): Vector[Result] = Search.results(state, this)
+
+  /** Does this panel already show the change? Use the same test on arrival and on navigation. */
+  private[shell] def shows(state: Model, i: Indicator): Boolean = i.source match {
+    case LevelSource.Speaker =>
+      (panel == Panel.Controls || panel == Panel.Audio) && state.info.sound.isDefined
+    case LevelSource.Microphone =>
+      (panel == Panel.Audio || (panel == Panel.Controls && i.muteOnly)) && state.info.microphone.isDefined
+    case LevelSource.Light => panel == Panel.Controls && state.controlLight(output).isDefined
+    case ChoiceSource.AudioOutput =>
+      panel == Panel.Audio || (panel == Panel.Controls && state.controlDevice.exists(!_.input))
+    case ChoiceSource.AudioInput =>
+      panel == Panel.Audio || (panel == Panel.Controls && state.controlDevice.exists(_.input))
+    case ToggleSource.DoNotDisturb =>
+      panel == Panel.Notifications || panel == Panel.Tools || homeCards ||
+      (panel == Panel.Controls && state.notificationServer)
+    case _ => false
+  }
 }
 
 final case class Timer(remaining: Int, until: Option[Long] = None) {
@@ -356,22 +373,55 @@ final case class Model(
 
   def bar(output: String): Bar = settings.display(output)
 
+  private[shell] def controlDevice: Option[AudioDevice] = info.sound.orElse(info.microphone)
+  private[shell] def controlLight(output: String): Option[Int] =
+    info.machine.light.filter(_ => bar(output).showLight)
+
+  private[shell] def readingInbox: Boolean = popup.exists(_.panel == Panel.Notifications)
+
+  private[shell] def withPopup(next: Popup): Model = {
+    val opened = copy(
+      popup = Some(next),
+      indicator = indicator.filterNot(i => next.output == i.output && next.shows(this, i)),
+    )
+    // One shared inbox consumes notifications on all outputs. Shell messages have no inbox entry.
+    if (opened.readingInbox && !readingInbox)
+      opened.copy(inbox = inbox.read, toasts = toasts.filter(_.notice.isEmpty))
+    else opened
+  }
+
   private[shell] def showBuiltin(
       output: Option[String],
       source: BuiltinSource,
       osd: Osd,
       now: Long,
   ): Model =
-    output.fold(this)(origin => showOsd(osdOutput(origin), source, osd, now))
+    output
+      .flatMap(origin => offerOsd(osdOutput(origin), source, osd, now, from = output))
+      .getOrElse(this)
 
   /** One slot for all sources. Every accepted event starts a fresh timeout, even an exact repeat.
    */
-  private[shell] def showOsd(output: String, source: OsdSource, osd: Osd, now: Long): Model = {
-    val services = settings.services
-    if (!source.enabled(preferences)) this
+  private[shell] def showOsd(output: String, source: OsdSource, osd: Osd, now: Long): Model =
+    offerOsd(output, source, osd, now).getOrElse(this)
+
+  /** A skipped candidate leaves the slot untouched and lets the next change in a batch try. */
+  private[shell] def offerOsd(
+      output: String,
+      source: OsdSource,
+      osd: => Osd,
+      now: Long,
+      muteOnly: Boolean = false,
+      from: Option[String] = None,
+  ): Option[Model] = {
+    if (!source.enabled(preferences)) None
     else {
-      val duration = osd.durationMs.getOrElse(services.indicators.durationMs)
-      copy(indicator = Some(Indicator(output, source, osd, now + duration * 1000000L)))
+      val content = osd
+      val duration = content.durationMs.getOrElse(settings.services.indicators.durationMs)
+      val next = Indicator(output, source, content, now + duration * 1000000L, muteOnly)
+      val duplicate =
+        popup.exists(p => (p.output == output || from.contains(p.output)) && p.shows(this, next))
+      Option.unless(duplicate)(copy(indicator = Some(next)))
     }
   }
 

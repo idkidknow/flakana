@@ -280,47 +280,66 @@ object VirtualInput {
       }
     }
 
-  def checkIme(s: Session): Unit = devices(s, "zwp_input_method_manager_v2", "wl_seat") { client =>
-    var serial = 0
-    var active = false
-    var surrounding = Option.empty[(String, Int, Int)]
-    client.send(4, 0, ints(5, 6))
-    def expect(text: Option[String]): Unit = {
-      val wanted = text.map { t =>
-        val end = t.getBytes(UTF_8).length
-        (t, end, end)
-      }
-      val matched = (1 to 40).exists { _ =>
-        client.receive() match {
-          case (6, op @ (0 | 1), _) => active = op == 0; surrounding = None; false
-          case (6, 2, args) =>
-            surrounding = Some((readString(args), args.getInt(), args.getInt())); false
-          case (6, 5, _) =>
-            serial += 1 // Each done advances the IME's commit serial.
-            active == text.isDefined && surrounding == wanted
-          case (6, 6, _) => sys.error("test seat already has an input method")
-          case _ => false
+  def checkIme(s: Session, switchPanel: Boolean = false): Unit =
+    devices(s, "zwp_input_method_manager_v2", "wl_seat") { client =>
+      var serial = 0
+      var active = false
+      var surrounding = Option.empty[(String, Int, Int)]
+      client.send(4, 0, ints(5, 6))
+      def expect(text: Option[String]): Unit = {
+        val wanted = text.map { t =>
+          val end = t.getBytes(UTF_8).length
+          (t, end, end)
         }
+        val matched = (1 to 40).exists { _ =>
+          client.receive() match {
+            case (6, op @ (0 | 1), _) => active = op == 0; surrounding = None; false
+            case (6, 2, args) =>
+              surrounding = Some((readString(args), args.getInt(), args.getInt())); false
+            case (6, 5, _) =>
+              serial += 1 // Each done advances the IME's commit serial.
+              active == text.isDefined && surrounding == wanted
+            case (6, 6, _) => sys.error("test seat already has an input method")
+            case _ => false
+          }
+        }
+        assert(matched, s"expected $wanted, got $surrounding")
       }
-      assert(matched, s"expected $wanted, got $surrounding")
-    }
-    def commit(): Unit = client.send(6, 3, ints(serial))
-    s.toggle("launcher")
-    expect(Some(""))
-    for ((preedit, start, end) <- List(("hua", 3, 3), ("画shi", 3, 6), ("画shi", -1, -1))) {
-      client.send(6, 1, string(preedit) ++ ints(start, end))
-      commit()
+      def commit(): Unit = client.send(6, 3, ints(serial))
+      s.toggle("launcher")
       expect(Some(""))
+      // The animated panel moves the IME cursor several times. Drain the queued done
+      // events so the first preedit uses the compositor's current serial.
+      client.send(1, 0, ints(7))
+      var ready = false
+      while (!ready) client.receive() match {
+        case (6, 5, _) => serial += 1
+        case (7, _, _) => ready = true
+        case _ =>
+      }
+      for ((preedit, start, end) <- List(("hua", 3, 3), ("画shi", 3, 6), ("画shi", -1, -1))) {
+        client.send(6, 1, string(preedit) ++ ints(start, end))
+        commit()
+        expect(Some(""))
+      }
+      client.send(6, 0, string("画室🍵"))
+      commit()
+      expect(Some("画室🍵"))
+      client.send(6, 2, ints(7, 0)) // One CJK character and one emoji occupy seven UTF-8 bytes.
+      client.send(6, 0, string("板"))
+      commit()
+      expect(Some("画板"))
+      if (switchPanel) {
+        client.send(6, 1, string("pending") ++ ints(7, 7))
+        commit()
+        expect(Some("画板"))
+        s.toggle("calendar")
+        expect(None)
+        s.closePanel()
+      } else {
+        s.closePanel()
+        expect(None)
+      }
+      println("PASS  IME preedit, UTF-8 deletion and leave")
     }
-    client.send(6, 0, string("画室🍵"))
-    commit()
-    expect(Some("画室🍵"))
-    client.send(6, 2, ints(7, 0)) // One CJK character and one emoji occupy seven UTF-8 bytes.
-    client.send(6, 0, string("板"))
-    commit()
-    expect(Some("画板"))
-    s.closePanel()
-    expect(None)
-    println("PASS  IME preedit, UTF-8 deletion and leave")
-  }
 }

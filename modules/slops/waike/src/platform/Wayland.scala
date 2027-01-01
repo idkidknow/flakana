@@ -164,7 +164,7 @@ private final class Outputs(globals: Globals, platform: Platform, session: Sessi
         )
     })
     .orElse(WlCallback.events[IO].collect { case (proxy, WlCallback.Event.Done(_)) =>
-      layers.find(_.awaiting(proxy)).traverse_(_.done)
+      monitors.flatMap(_.buffers).find(_.awaiting(proxy)).traverse_(_.done)
     })
 
   val events = displays.orElse(surfaces)
@@ -262,8 +262,9 @@ private[waike] object Wayland {
       _ <- Resource.eval(c.defaultQueue.roundtrip(g.events))
       comp <- g.bind(WlCompositor, 6).managed
       layers <- g.bind(ZwlrLayerShellV1, 4).managed
-      scales <- (g.optional(WpViewporter), g.optional(WpFractionalScaleManagerV1)).tupled.traverse {
-        (vp, fs) => (vp.managed, fs.managed).tupled
+      viewporter <- g.optional(WpViewporter).traverse(_.managed)
+      scales <- (viewporter, g.optional(WpFractionalScaleManagerV1)).tupled.traverse { (vp, fs) =>
+        fs.managed.map(vp -> _)
       }
       shm <- g.optional(WlShm, 2).traverse(_.managed)
       pixels <- g.optional(WpSinglePixelBufferManagerV1).traverse(_.managed)
@@ -271,8 +272,8 @@ private[waike] object Wayland {
       pixel = pixels
         .map(_.createU32RgbaBuffer(0, 0, 0, 0).managed)
         .orElse(shm.map(SharedBuffer.transparent))
-      overlay <- (g.optional(WlSubcompositor), pixel, scales).tupled.traverse {
-        (sub, buffer, scaling) => sub.managed.map(Overlay.Support(_, buffer, scaling._1))
+      overlay <- (g.optional(WlSubcompositor), pixel, viewporter).tupled.traverse {
+        (sub, buffer, vp) => sub.managed.map(OverlayRoot.Support(_, buffer, vp))
       }
       address <- Resource.eval(c.display.unsafeAddress)
       device <- Device.open(address)

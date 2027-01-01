@@ -587,6 +587,24 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.editor.values.settings.services.notificationRules.head.category, "im.received")
   }
 
+  test("a notification arriving during settings remains interactive and keeps the editor open") {
+    val h = new Harness()
+    h.find("osd.duration_ms")
+    val before = h.editor
+    val n = Notice(48, "Files", "Finished", "One file copied")
+    h.state = Controller.receive(h.state, Some(left), BusEvent.Post(n), h.time).model
+    h.layout()
+    assert(h.screen.toastVisible)
+    val area = h.screen.toastRegions.head
+    assertEquals(h.screen.toastAt(Point(area.cx, area.cy)), Some(48))
+    val dismiss = h.screen.toast.bounds("dismiss").get
+    h.screen.toast.move(Point(dismiss.cx, dismiss.cy))
+    h.screen.toast.press(PointerButton.Primary).foreach(h.emit)
+    h.screen.toast.release(PointerButton.Primary).foreach(h.emit)
+    assertEquals(h.state.toasts, ToastQueue())
+    assertEquals(h.editor, before)
+  }
+
   test("right clicking a popup selects the matching category and edits neither it nor a wildcard") {
     val rules = Vector(
       NotificationRule("Chat", category = "request"),

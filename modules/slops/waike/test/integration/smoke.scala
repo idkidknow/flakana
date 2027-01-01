@@ -12,11 +12,12 @@ object Smoke {
   def main(args: Array[String]): Unit = isolated { (dir, base) =>
     val cycles = sys.env.get("WAIKE_STRESS_CYCLES").fold(0)(_.toInt)
     def enabled(name: String) = sys.env.get(name).exists(_.nonEmpty)
-    Session(dir, base, timeoutSeconds = 240L + 2L * cycles.max(0)) { session =>
+    Session(dir, base, timeoutSeconds = 300L + 2L * cycles.max(0)) { session =>
       VirtualInput.pointer(session) { drag =>
         val hardware = new Hardware(session)
         val settings = new Settings(session, drag)
         if (cycles > 0) stress(session, cycles)
+        else if (enabled("WAIKE_ONLY_OVERLAY")) new Outputs(session).overlayLifecycle()
         else if (enabled("WAIKE_ONLY_MAP")) {
           val outputs = new Outputs(session)
           outputs.dual()
@@ -35,6 +36,7 @@ object Smoke {
           desktop.appearance()
           desktop.images()
           settings.check()
+          outputs.overlayLifecycle()
           outputs.dual()
           desktop.coexistence()
           desktop.busRestart()

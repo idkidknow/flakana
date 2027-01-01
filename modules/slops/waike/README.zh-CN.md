@@ -111,7 +111,9 @@ Waike 同一时间只显示一条提示。连续调节音量时，音量条原�
 | 键盘布局 | `keyboard_layout` | niri 切换 XKB 布局 |
 | 输入法 | `input_method` | Fcitx5 托盘提示中的输入法名称变化 |
 
-音频来源依赖 `services.audio`。切换设备时优先显示设备名。面板已显示对应的音频或勿扰控件时不重复提示。输入法提示需要开启 `services.tray` 和 Fcitx5 托盘图标，只有图标变化时不会触发。
+音频来源依赖 `services.audio`。切换设备时优先显示设备名。输入法提示需要开启 `services.tray` 和 Fcitx5 托盘图标，只有图标变化时不会触发。
+
+如果目标屏幕的面板已经显示某项变化，Waike 会收起或跳过对应的内建提示。例如，快捷设置里能看到麦克风是否静音，调节增益时仍会弹出读数。直接操作面板里的控件也不会在另一块屏幕重复提示。打开面板不影响脚本发送的提示，勿扰模式也不影响屏显。
 
 键盘背光独立于屏幕亮度。Waike 监听 Linux 的 `/sys/class/leds/*:kbd_backlight/brightness` 和可选的 `brightness_hw_changed`。硬件快捷键需要驱动上报变化。关闭键盘背光提示或屏显总开关会停止这项监听。
 
@@ -218,6 +220,8 @@ terminal = ["foot"]
 
 ### 通知能保留多久
 
+打开通知中心时，Waike 会收起所有屏幕上已显示和排队的应用通知弹窗，新通知直接在通知中心显示为已读。关闭后不会补弹。其他面板不会暂停弹窗或推迟后续通知，鼠标悬停仍会暂停对应弹窗的倒计时。
+
 普通通知有可用操作时，弹窗消失后仍可在通知中心打开或回复，没有固定的操作时限。没有操作的普通通知在弹窗结束后转入历史，无需弹窗时直接转入历史。归档保留未读状态。`history_limit` 只限制历史条数，`archive = false` 的通知过期后直接移除。
 
 普通活跃通知每个应用最多 64 条，总共最多 256 条。超出上限时，优先让最早的已读通知过期，再考虑最早的未读通知。应用更新通知会刷新时间。淘汰时会跳过鼠标悬停的弹窗、已展开的通知和打开了菜单的通知。应用明确指定时限（包括 0）的通知，以及紧急、驻留和临时通知，沿用各自的过期规则。
@@ -242,6 +246,8 @@ Waike 只读 TOML。TOML 配置和本地偏好 JSON 都须使用 UTF-8 编码，
 
 ## 桌面服务
 
+每块屏幕按需创建一个 `waike-overlay` 浮层。从下往上依次是面板、工作区地图、悬停提示、通知弹窗和 OSD。打开或切换面板会保留已显示的通知和 OSD。合成器按 namespace 设置的规则（包括录屏遮蔽）会作用于整个浮层，无法单独指定某一项。侧栏和壁纸仍分别使用 `waike-bar` 和 `waike-wallpaper`。
+
 实时桌面需要 Wayland layer-shell、EGL 1.5、OpenGL ES 3 和可用字体。工作区没有显示时，先检查 `NIRI_SOCKET`。进程控制、通知、托盘和 MPRIS 使用会话总线。已有通知服务时，Waike 不抢占服务名。已有托盘监听器时，Waike 会作为宿主加入。
 
 会话总线启动较晚或中途重启时，侧栏仍可用，Waike 会自动重连。断开连接后，允许归档的通知转入历史并保留未读状态，旧通知的操作失效，临时通知消失。
@@ -265,7 +271,7 @@ mill test/integration/smoke.scala
 
 [Mill 单文件脚本](https://mill-build.org/mill/scalalib/script.html) 在 JVM 上运行，默认测试 Scala Native 生成的 `out/nativeLink.dest/waike`。用 `WAIKE_BIN` 指定其他构建产物，用 `WAIKE_EXAMPLES` 指定包含 `config.example.toml` 和 `examples/` 的目录。
 
-冒烟测试在临时主目录下启动无头 Sway、嵌套 niri、私有 D-Bus、PipeWire 和虚拟输入设备。命令前加 `WAIKE_ONLY_SETTINGS=1` 或 `WAIKE_ONLY_HARDWARE=1` 可单独验证设置或硬件。用 `WAIKE_ONLY_LOCK=1` 可单独验证多屏锁定、崩溃恢复、PAM 和 logind。测试会编译临时 PAM 模块，并在私有总线上模拟 login1。用 `WAIKE_CAPTURES=/tmp/waike-frames` 保留截图。`WAIKE_STRESS_CYCLES=100` 会单独测试两种缩放下反复开关面板的行为，记录文件描述符数量、内存和空闲 CPU 时间。
+冒烟测试在临时主目录下启动无头 Sway、嵌套 niri、私有 D-Bus、PipeWire 和虚拟输入设备。命令前加 `WAIKE_ONLY_SETTINGS=1` 或 `WAIKE_ONLY_HARDWARE=1` 可单独验证设置或硬件。用 `WAIKE_ONLY_OVERLAY=1` 可验证浮层生命周期、输入路由和输入法焦点。用 `WAIKE_ONLY_LOCK=1` 可单独验证多屏锁定、崩溃恢复、PAM 和 logind。测试会编译临时 PAM 模块，并在私有总线上模拟 login1。用 `WAIKE_CAPTURES=/tmp/waike-frames` 保留截图。`WAIKE_STRESS_CYCLES=100` 会单独测试两种缩放下反复开关面板的行为，记录文件描述符数量、内存和空闲 CPU 时间。
 
 修改界面时可参考[组件测试](test/src/ExampleSuite.scala)。`Scene` 通过同级节点的稳定键保留焦点和动画状态。[Session](src/shell/Session.scala) 在显示循环中处理输入和后台事件，Wayland 和 EGL 操作也应留在该循环。添加设置时，可从 `src/config/Fields.scala` 的编解码器查到 `src/shell/preferences` 中的编辑界面，再用 `test/src/SettingsSuite.scala` 验证导出和重新读取。
 
