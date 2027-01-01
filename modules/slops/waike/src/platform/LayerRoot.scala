@@ -8,13 +8,29 @@ import waike.shell.Chrome
 import wayland4s.cats.client.protocol.*
 import wayland4s.protocols.cats.client.wp.viewporter.*
 
-/** In stacking order, independent of creation order. Coordinates are logical output pixels. */
-private enum Plane {
-  case Sheet, WorkspaceMap, Hint, Toast, Indicator
+/** Within each root the order is independent of creation order. Use logical output pixels. */
+private enum Plane(val role: Role) {
+  case WorkspaceMap extends Plane(Role.WorkspaceMap)
+  case Hint extends Plane(Role.Hint)
+  case Sheet extends Plane(Role.Overlay)
+  case Toast extends Plane(Role.Overlay)
+  case Indicator extends Plane(Role.Overlay)
 }
 
 private final case class Placement(plane: Plane, bounds: Rect, input: Vector[Rect] = Vector.empty)
 private final case class Part(at: Placement, dirty: Boolean, paint: Canvas => Unit)
+
+private object Part {
+  def attached(at: Placement, dirty: Boolean)(paint: Canvas => Unit): Part =
+    Part(
+      at,
+      dirty,
+      c => {
+        c.translate(-at.bounds.x, -at.bounds.y)
+        paint(c)
+      },
+    )
+}
 
 private object Placement {
 
@@ -80,10 +96,10 @@ private final case class OverlayInput(modal: Boolean, parts: Vector[Placement]) 
   def origin(role: Plane): Point = parts.find(_.plane == role).fold(Point(0, 0))(_.bounds.origin)
 }
 
-/** One layer-shell surface per output. All synchronized children latch together at root.commit.
+/** One layer-shell surface per group. All synchronized children latch together at root.commit.
  *  Child frame callbacks are independent, so a delayed callback only stalls its own content.
  */
-private final class OverlayRoot private (val layer: Layer, tree: Option[OverlayRoot.Tree]) {
+private final class LayerRoot private (val layer: Layer, tree: Option[LayerRoot.Tree]) {
   private var input = OverlayInput(false, Vector.empty)
   private var initialized = false
   def routing: OverlayInput = input
@@ -101,6 +117,9 @@ private final class OverlayRoot private (val layer: Layer, tree: Option[OverlayR
   }
 
   def draw(parts: Vector[Part], modal: Boolean): IO[Unit] = {
+    // Preserve the map's namespace even when painting into a single fallback buffer.
+    require(parts.forall(_.at.plane.role == layer.role))
+    require(!modal || layer.role == Role.Overlay)
     val ordered = parts.sortBy(_.at.plane.ordinal)
     tree match {
       case Some(t) => t.draw(ordered, placements => publish(OverlayInput(modal, placements)))
@@ -129,7 +148,7 @@ private final class OverlayRoot private (val layer: Layer, tree: Option[OverlayR
   }
 }
 
-private object OverlayRoot {
+private object LayerRoot {
   final case class Support(
       sub: W[WlSubcompositor],
       pixel: Resource[IO, W[WlBuffer]],
@@ -209,14 +228,17 @@ private object OverlayRoot {
     }
   }
 
-  def open(platform: Platform, output: Output, bar: Bar): Resource[IO, OverlayRoot] = for {
-    layer <- Layer.open(platform, output, bar, Role.Overlay)
-    tree <- platform.overlay.traverse { support =>
-      for {
-        viewport <- support.viewporter.getViewport(layer.surface).managed
-        pixel <- support.pixel
-        slots <- Plane.values.toList.traverse(role => Slot.empty[Child].map(role -> _))
-      } yield new Tree(platform, layer, support, viewport, pixel, slots.toMap)
-    }
-  } yield new OverlayRoot(layer, tree)
+  def open(platform: Platform, output: Output, bar: Bar, role: Role): Resource[IO, LayerRoot] =
+    for {
+      layer <- Layer.open(platform, output, bar, role)
+      tree <- platform.tree.traverse { support =>
+        for {
+          viewport <- support.viewporter.getViewport(layer.surface).managed
+          pixel <- support.pixel
+          slots <- Plane.values.toList
+            .filter(_.role == role)
+            .traverse(p => Slot.empty[Child].map(p -> _))
+        } yield new Tree(platform, layer, support, viewport, pixel, slots.toMap)
+      }
+    } yield new LayerRoot(layer, tree)
 }

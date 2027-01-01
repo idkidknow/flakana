@@ -31,23 +31,25 @@ class OverlaySuite extends FunSuite {
     assertEquals(r.size, Size(settings.width.toFloat, Chrome.osdHeight.toFloat))
   }
 
-  test("hit testing follows the stacked clickable regions and skips the OSD and toast gaps") {
+  test("the overlay leaves toast gaps and the OSD transparent to the independent map root") {
     val map = Rect(0, 40, 180, 80)
     val stack = Rect(100, 40, 376, 180)
     val cards = Vector(Rect(110.6f, 50, 350, 50), Rect(111, 130, 350, 70))
+    val top = OverlayInput(false, Vector(Placement(Plane.WorkspaceMap, map, Vector(map))))
     val routing = OverlayInput(
       false,
       Vector(
-        Placement(Plane.WorkspaceMap, map, Vector(map)),
         Placement(Plane.Toast, stack, cards),
         Placement(Plane.Indicator, area.bounds),
       ),
     )
     assertEquals(routing.origin(Plane.Toast), stack.origin)
-    assertEquals(routing.regions, Vector(Rect(111, 50, 350, 50), cards.last, map))
-    assertEquals(routing.hit(Point(110.9f, 60)), Some(Plane.WorkspaceMap))
+    assertEquals(routing.regions, Vector(Rect(111, 50, 350, 50), cards.last))
+    assertEquals(top.regions, Vector(map))
+    assertEquals(routing.hit(Point(110.9f, 60)), None)
     assertEquals(routing.hit(Point(111, 60)), Some(Plane.Toast))
-    assertEquals(routing.hit(Point(111, 100)), Some(Plane.WorkspaceMap))
+    assertEquals(routing.hit(Point(111, 100)), None)
+    assertEquals(top.hit(Point(111, 100)), Some(Plane.WorkspaceMap))
     assertEquals(routing.hit(Point(200, 110)), None)
     assertEquals(routing.hit(Point(200, 130)), Some(Plane.Toast))
     assertEquals(routing.hit(Point(720, 450)), None)

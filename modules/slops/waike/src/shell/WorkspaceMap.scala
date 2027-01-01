@@ -36,9 +36,12 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
   private var jump = false
   private var reserved = Option.empty[Rect]
   private var pointer = Option.empty[Point]
+  private var onStrip = false
   private var pressed = Option.empty[Hit]
   private var middle = Option.empty[Long]
   private var painted = Option.empty[Frame]
+  private var paintedRail = Option.empty[Frame]
+  private var railDirty = false
   private var slide = 0f
   private var previous = Option.empty[Model]
   private var dirty = false
@@ -55,9 +58,14 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     frame.panel.w * (1 - motion.amount) * (if (frame.rail.x < frame.panel.x) -1 else 1)
   private def hit(frame: Frame, dx: Float) = pointer.flatMap { p =>
     // Chrome.attached translates the content while the panel is sliding into view.
-    frame.hit(if (frame.panel.contains(p)) Point(p.x - dx, p.y) else p)
+    if (onStrip && !frame.strip.contains(p)) None
+    else frame.hit(if (frame.panel.contains(p)) Point(p.x - dx, p.y) else p)
   }
-  private def target = painted.flatMap(hit(_, slide)).filter {
+  // The rail and map can receive their frame callbacks at different times.
+  def stripPoint(local: Point, railBounds: Rect): Option[Point] =
+    paintedRail.filter(_ => visible && !motion.closing).flatMap(_.stripPoint(local, railBounds))
+
+  private def target = (if (onStrip) paintedRail else painted).flatMap(hit(_, slide)).filter {
     // A frame callback can still be pending when the desktop reports a closed window.
     case Hit.Tile(id) => motion.geometry.live(id)
     case _ => true
@@ -76,6 +84,7 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     pressed = None
     middle = None
     dirty = true
+    railDirty = true
     if (visible && !motion.closing) schedule(Delay.Dismiss, now, if (following) 700 else 265)
     else timer = None
   }
@@ -88,10 +97,14 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     case None => leave(now)
   }
 
-  def move(p: Point, now: Long): Unit = {
+  def move(p: Point, now: Long, strip: Boolean = false): Unit = {
     val old = target
+    onStrip = strip
     pointer = Some(p)
-    if (old != target) dirty = true
+    if (old != target) {
+      dirty = true
+      railDirty = true
+    }
     if (!full && painted.exists(_.rows.exists(r => r.emphasis > .5f && r.rect.contains(p))))
       armed = true
     target match {
@@ -258,10 +271,10 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     // Reserve both endpoints once. The input region continues to follow the visible panel.
     if (!motion.resizing) reserved = None
     else {
-      val start = reserved.getOrElse(painted.getOrElse(placed).bounds)
+      val start = reserved.getOrElse(painted.getOrElse(placed).panel)
       val end =
-        if (motion.changingMode && reserved.isEmpty) layout(if (full) 1 else 0, 0).bounds
-        else frame.bounds
+        if (motion.changingMode && reserved.isEmpty) layout(if (full) 1 else 0, 0).panel
+        else frame.panel
       reserved = Some(WorkspaceMap.enclose(start, end))
     }
     val eligible = if (bar.workspacePreviews) WorkspacePreview.demand(placed) else Vector.empty
@@ -284,8 +297,22 @@ private[waike] final class WorkspaceMap(name: String, rail: Scene[Message], metr
     placed
   }
 
-  def input(frame: Frame): Vector[Rect] = if (motion.closing) Vector.empty else frame.input
-  def bufferBounds(frame: Frame): Rect = reserved.getOrElse(frame.bounds)
+  def input(frame: Frame): Vector[Rect] = Option.unless(motion.closing)(frame.panel).toVector
+  def bufferBounds(frame: Frame): Rect = reserved.getOrElse(frame.panel)
+
+  def railChanged(frame: Option[Frame]): Boolean =
+    frame != paintedRail || (frame.isDefined && (motion.moving || railDirty))
+
+  def paintRail(c: Canvas, state: Model, frame: Option[Frame], railBounds: Rect): Unit = {
+    paintedRail = frame
+    railDirty = motion.moving
+    frame.foreach { f =>
+      c.saved {
+        c.translate(railBounds.x - f.rail.x, 0)
+        WorkspaceMapView.paintRail(c, f, state.theme.colors, motion)
+      }
+    }
+  }
 
   def changed(state: Model, frame: Frame): Boolean =
     dirty || motion.moving || !painted.contains(frame) || previous.forall(m =>

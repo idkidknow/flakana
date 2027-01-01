@@ -476,7 +476,22 @@ class WorkspaceMapSuite extends FunSuite {
     )
     assert(f.body.bottom > button.y && f.body.bottom < button.bottom)
     assertEquals(f.strip.bottom, button.bottom)
+    assert(f.stripPoint(Point(button.cx, button.bottom - 2), f.rail).isDefined)
     assertEquals(f.hit(Point(button.cx, button.bottom - 2)), None)
+  }
+
+  test("numbered strips use rail-local coordinates and release the rail when collapsed") {
+    for (side <- Side.values) {
+      val bar = Bar(side = side, margin = 6)
+      val local = Chrome.rail(Size(Chrome.railSize(bar).toFloat, screen.h), bar)
+      val f = layout(screen, bar, spaces, windows, 2, anchor, group, 1, None, Map.empty, 110)
+      f.rows.foreach { row =>
+        val p = Point(local.cx, row.label.cy)
+        assertEquals(f.stripPoint(p, local).flatMap(f.hit), Some(Hit.Space(row.space.id)))
+        assertEquals(f.copy(spread = 0).stripPoint(p, local), None)
+      }
+      assertEquals(f.stripPoint(Point(local.cx, f.strip.bottom), local), None)
+    }
   }
 
   test("a narrow output can reach the last column and scroll through long lists of workspaces") {
@@ -633,19 +648,19 @@ class WorkspaceMapSuite extends FunSuite {
     val small = step(5, 0)
     val first = step(6, 500000000L)
     val reserved = m.bufferBounds(first)
-    assert(reserved.w > small.bounds.w)
+    assert(reserved.w > small.panel.w)
     for (ms <- Seq(20, 45, 90)) {
       val frame = step(6, 500000000L + ms * 1000000L)
       assertEquals(m.bufferBounds(frame), reserved)
-      assertEquals(m.input(frame).head, frame.panel)
-      assert(frame.bounds.w > small.bounds.w && frame.bounds.w < reserved.w)
+      assertEquals(m.input(frame), Vector(frame.panel))
+      assert(frame.panel.w > small.panel.w && frame.panel.w < reserved.w)
     }
     val large = step(6, 1100000000L)
-    assertEquals(large.bounds, reserved)
+    assertEquals(large.panel, reserved)
     step(5, 1200000000L)
     assertEquals(m.bufferBounds(step(5, 1250000000L)), reserved)
     val done = step(5, 1750000000L)
-    assertEquals(m.bufferBounds(done), small.bounds)
+    assertEquals(m.bufferBounds(done), small.panel)
   }
 
   test("an empty row and its first card crossfade and can reverse before settling") {

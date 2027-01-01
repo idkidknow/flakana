@@ -7,7 +7,7 @@ import waike.config.{Background, Bar, Side, Transitions}
 import waike.graphics.*
 import waike.shell.preferences.{Edit, SettingsPanel}
 import waike.shell.*
-import waike.ui.{Key, PointerButton}
+import waike.ui.{Key, PointerButton, Tooltip}
 
 /** Long-lived layer slots are owned by the output. A hidden panel has no wl_surface, input region,
  *  keyboard focus, callback or EGL buffers.
@@ -35,7 +35,8 @@ private final class Monitor(
     backdrop: WallpaperTransition,
     rail: Layer,
     wallpaper: Slot[Layer],
-    root: Slot[OverlayRoot],
+    top: Slot[LayerRoot],
+    overlay: Slot[LayerRoot],
 ) {
   val name = output.name
   private def bar = session.model.bar(name)
@@ -43,14 +44,16 @@ private final class Monitor(
   val workspaceMap = new WorkspaceMap(name, screen.rail, platform.graphics)
   private val osdOverlay = new OsdOverlay(platform.graphics)
 
-  def previews: Iterator[WindowCapture.Request] = root.current.iterator.flatMap { overlay =>
-    val height = WorkspaceMap.previewHeight(overlay.layer.bufferScale)
+  private def mapRoot = top.current.filter(_.layer.role == Role.WorkspaceMap)
+  def previews: Iterator[WindowCapture.Request] = mapRoot.iterator.flatMap { root =>
+    val height = WorkspaceMap.previewHeight(root.layer.bufferScale)
     workspaceMap.demand.iterator.map(w => WindowCapture.Request(w, height))
   }
 
-  def layers: List[Layer] = rail :: (wallpaper.current.toList ++ root.current.map(_.layer))
+  private def roots = top.current.iterator ++ overlay.current.iterator
+  def layers: List[Layer] = rail :: (wallpaper.current.toList ++ roots.map(_.layer))
   def buffers: Iterator[SurfaceCanvas] =
-    layers.iterator.flatMap(_.canvas) ++ root.current.iterator.flatMap(_.children)
+    layers.iterator.flatMap(_.canvas) ++ roots.flatMap(_.children)
 
   def active = session.model.popup.filter(_.output == name)
   def deadline: Long = {
@@ -59,7 +62,7 @@ private final class Monitor(
   }
 
   private def layout(): Unit = if (rail.size.h > 0) {
-    val area = root.current.map(_.layer.size).filter(_.h > 0).getOrElse(Size(900, rail.size.h))
+    val area = overlay.current.map(_.layer.size).filter(_.h > 0).getOrElse(Size(900, rail.size.h))
     screen.update(session.model, rail.size, area, Size(area.w.min(376), 100), System.nanoTime())
   }
 
@@ -70,7 +73,10 @@ private final class Monitor(
   ): IO[Unit] =
     action.traverse_(message => session.dispatch(name, message, select, activate) *> IO(layout()))
 
-  private enum Hit { case Rail, Sheet, Map, Toast, Outside, Empty }
+  private enum Hit {
+    case Rail, Sheet, Map, Strip, Toast, Outside, Empty
+    def inMap: Boolean = this == Map || this == Strip
+  }
   private case class Pointer(hit: Hit, local: Point, notice: Option[Int])
   private var position = Option.empty[Point]
   private var pointer = Option.empty[Pointer]
@@ -85,13 +91,16 @@ private final class Monitor(
   }
 
   private def locate(layer: Layer, point: Point): Pointer = {
-    val routing = root.current.map(_.routing)
+    val routing = roots.find(_.layer == layer).map(_.routing)
+    val strip =
+      if (layer == rail) workspaceMap.stripPoint(point, screen.railBounds) else None
     val railOrigin =
       if (bar.side == Side.Right && layer.role == Role.Overlay)
         Point(layer.size.w - rail.size.w, 0)
       else Point(0, 0)
     val hit = grab.map(_._2).getOrElse {
-      if (layer.role == Role.Rail) Hit.Rail
+      if (strip.isDefined) Hit.Strip
+      else if (layer.role == Role.Rail) Hit.Rail
       else
         routing.flatMap(_.hit(point)) match {
           case Some(Plane.Toast) => Hit.Toast
@@ -104,6 +113,7 @@ private final class Monitor(
         }
     }
     val local = hit match {
+      case Hit.Strip => strip.getOrElse(point)
       case Hit.Rail => point - railOrigin
       case Hit.Sheet => point - screen.contentOrigin
       case Hit.Toast => point - routing.get.origin(Plane.Toast)
@@ -113,11 +123,12 @@ private final class Monitor(
   }
 
   private def route(at: Pointer, now: Long): IO[Unit] = IO.defer {
-    if (pointer.exists(p => p.hit == Hit.Map && at.hit != Hit.Map)) workspaceMap.leave(now)
+    if (pointer.exists(_.hit.inMap) && !at.hit.inMap) workspaceMap.leave(now)
     if (pointer.flatMap(_.notice) != at.notice) session.hover(at.notice)
     pointer = Some(at)
     at.hit match {
-      case Hit.Map => IO { screen.leave(); workspaceMap.move(at.local, now) }
+      case Hit.Map | Hit.Strip =>
+        IO { screen.leave(); workspaceMap.move(at.local, now, strip = at.hit == Hit.Strip) }
       case Hit.Toast => emit(screen.pointer(screen.toast, at.local, now))
       case Hit.Sheet => emit(screen.pointer(screen.sheet, at.local, now))
       case Hit.Rail =>
@@ -155,7 +166,7 @@ private final class Monitor(
       if (down && grab.isEmpty) grab = Some(button -> hit)
       else if (!down && grab.exists(_._1 == button)) grab = None
       hit match {
-        case Hit.Map => emit(workspaceMap.button(button, down), select, activate)
+        case Hit.Map | Hit.Strip => emit(workspaceMap.button(button, down), select, activate)
         case Hit.Rail
             if layer.role == Role.Rail && workspaceMap.railButton(
               button,
@@ -174,7 +185,7 @@ private final class Monitor(
   }
 
   def wheel(delta: Float): IO[Unit] = IO.defer {
-    if (pointer.exists(_.hit == Hit.Map)) IO(workspaceMap.wheel(delta))
+    if (pointer.exists(_.hit.inMap)) IO(workspaceMap.wheel(delta))
     else emit(screen.wheel(delta))
   }
 
@@ -231,57 +242,72 @@ private final class Monitor(
     }
   }
 
-  private def parts(
-      root: OverlayRoot,
+  private def hintPart(area: Size, model: Model, tip: Tooltip, y: Int): Part = {
+    val r = Placement.hint(area, bar.side, bar.width + bar.margin - 1, y)
+    Part(
+      Placement(Plane.Hint, r),
+      screen.hintDirty,
+      c => {
+        val amount = screen.hintAmount
+        c.saved {
+          c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
+          c.opacity(r.size.bounds, amount)(
+            Chrome.hint(c, r.size, bar.side, model.theme, tip, screen.hintDetail)
+          )
+        }
+      },
+    )
+  }
+
+  /** One Top slot beside the rail. Replacing its role creates a new namespace. Both surfaces draw
+   *  from the same layout, each on its own frame clock.
+   */
+  private def drawBar(model: Model, now: Long, images: Map[Long, WindowImage]): IO[Unit] =
+    IO.defer {
+      workspaceMap.tick(now, model, model.popup.nonEmpty || screen.showing)
+      screen.showHint(now)
+      val hint = screen.railHint.filterNot(_ => workspaceMap.visible)
+      val role = if (workspaceMap.visible) Role.WorkspaceMap else Role.Hint
+      val replace = top.current.exists(_.layer.role != role)
+      for {
+        _ <- top.show(workspaceMap.visible || hint.isDefined, replace)(
+          LayerRoot.open(platform, output, bar, role)
+        )
+        ready = top.current.filter(_.layer.size.w > 0)
+        frame = ready.filter(_.layer.role == Role.WorkspaceMap).map { r =>
+          workspaceMap.frame(now, model, r.layer.size, images.keySet)
+        }
+        _ <- rail.draw(screen.rail.needsFrame || workspaceMap.railChanged(frame)) { c =>
+          screen.paintRail(c, now)
+          workspaceMap.paintRail(c, model, frame, screen.railBounds)
+        }
+        _ <- ready.traverse_ { r =>
+          val area = r.layer.size
+          val part = frame
+            .map { f =>
+              val bounds = Placement.attached(area, workspaceMap.bufferBounds(f), bar.side)
+              val at = Placement(Plane.WorkspaceMap, bounds, workspaceMap.input(f))
+              Part.attached(at, workspaceMap.changed(model, f))(
+                workspaceMap.paint(_, model, f, images)
+              )
+            }
+            .orElse(hint.map((tip, y) => hintPart(area, model, tip, y)))
+          r.draw(part.toVector, modal = false)
+        }
+      } yield ()
+    }
+
+  private def overlayParts(
+      area: Size,
       model: Model,
       now: Long,
-      images: Map[Long, WindowImage],
       toastDirty: Boolean,
   ): Vector[Part] = {
-    val area = root.layer.size
     val parts = Vector.newBuilder[Part]
-    def attached(plane: Plane, r: Rect, dirty: Boolean, input: Vector[Rect] = Vector.empty)(
-        paint: Canvas => Unit
-    ): Unit = {
-      parts += Part(
-        Placement(plane, r, input),
-        dirty,
-        c => {
-          c.translate(-r.x, -r.y)
-          paint(c)
-        },
-      )
-    }
     if (screen.showing) {
       val dirty = screen.sheet.needsFrame || screen.animating
       val bounds = Placement.attached(area, screen.paintedFrame(now), bar.side, screen.bufferSize)
-      attached(Plane.Sheet, bounds, dirty)(screen.paintSheet(_, now))
-    }
-    if (workspaceMap.visible) {
-      val frame = workspaceMap.frame(now, model, area, images.keySet)
-      val bounds = Placement.attached(area, workspaceMap.bufferBounds(frame), bar.side)
-      attached(
-        Plane.WorkspaceMap,
-        bounds,
-        workspaceMap.changed(model, frame),
-        workspaceMap.input(frame),
-      )(workspaceMap.paint(_, model, frame, images))
-    }
-    screen.railHint.foreach { (tip, y) =>
-      val r = Placement.hint(area, bar.side, bar.width + bar.margin - 1, y)
-      parts += Part(
-        Placement(Plane.Hint, r),
-        screen.hintDirty,
-        c => {
-          val amount = screen.hintAmount
-          c.saved {
-            c.translate((if (bar.side == Side.Left) -5 else 5) * (1 - amount), 0)
-            c.opacity(r.size.bounds, amount)(
-              Chrome.hint(c, r.size, bar.side, model.theme, tip, screen.hintDetail)
-            )
-          }
-        },
-      )
+      parts += Part.attached(Placement(Plane.Sheet, bounds), dirty)(screen.paintSheet(_, now))
     }
     if (screen.toastVisible) {
       val r = Placement.toast(area, bar, model.settings.services.toastPosition, screen.bannerHeight)
@@ -328,20 +354,16 @@ private final class Monitor(
           backdrop.paint(c, w.size, bar.side, now)
         )
       )
-      _ <- IO(screen.showHint(now))
-      _ <- rail.draw(screen.rail.needsFrame)(screen.paintRail(_, now))
-      _ <- IO(workspaceMap.tick(now, model, model.popup.nonEmpty || screen.showing))
+      _ <- drawBar(model, now, images)
       toastDirty = screen.advanceToast(now)
-      needed =
-        active.isDefined || screen.showing || workspaceMap.visible || screen.railHint.isDefined ||
-          screen.toastVisible || reading
+      needed = active.isDefined || screen.showing || screen.toastVisible || reading
       _ <-
-        if (!needed) root.current.traverse_ { current =>
-          current.draw(Vector.empty, modal = false).whenA(current.layer.size.w > 0) *> root.clear
+        if (!needed) overlay.current.traverse_ { current =>
+          current.draw(Vector.empty, modal = false).whenA(current.layer.size.w > 0) *> overlay.clear
         }
-        else root.show(true)(OverlayRoot.open(platform, output, bar))
-      _ <- root.current.filter(_.layer.size.w > 0).traverse_ { current =>
-        current.draw(parts(current, model, now, images, toastDirty), active.isDefined)
+        else overlay.show(true)(LayerRoot.open(platform, output, bar, Role.Overlay))
+      _ <- overlay.current.filter(_.layer.size.w > 0).traverse_ { current =>
+        current.draw(overlayParts(current.layer.size, model, now, toastDirty), active.isDefined)
       }
     } yield ()
   }
@@ -352,7 +374,8 @@ private object Monitor {
     for {
       rail <- Layer.open(platform, output, bar, Role.Rail)
       wallpaper <- Slot.empty[Layer]
-      overlay <- Slot.empty[OverlayRoot]
+      top <- Slot.empty[LayerRoot]
+      overlay <- Slot.empty[LayerRoot]
       backdrop <- Resource.make(IO(new WallpaperTransition))(t => IO(t.stop()))
-    } yield new Monitor(output, session, platform, backdrop, rail, wallpaper, overlay)
+    } yield new Monitor(output, session, platform, backdrop, rail, wallpaper, top, overlay)
 }

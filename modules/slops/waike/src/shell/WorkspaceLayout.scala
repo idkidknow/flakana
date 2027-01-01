@@ -52,7 +52,12 @@ private[shell] object WorkspaceLayout {
       marker: Float,
       transfers: Set[Long] = Set.empty,
   ) {
-    def input: Vector[Rect] = if (spread == 0) Vector(panel) else Vector(panel, strip)
+
+    /** The rail surface is narrower than the output, especially relevant on the right edge. */
+    def stripPoint(local: Point, railBounds: Rect): Option[Point] = {
+      val p = Point(local.x + rail.x - railBounds.x, local.y)
+      Option.when(spread > 0 && strip.contains(p))(p)
+    }
     def workspaceOf(window: Long): Option[Long] =
       rows.find(_.tiles.exists(_._1.id == window)).map(_.space.id)
     // A window moving between rows is drawn above both. Hit it in the same stacking order.
@@ -64,10 +69,6 @@ private[shell] object WorkspaceLayout {
             case (w, rect) if transfers(w.id) => (row, w, rect)
           }
         )
-    def bounds: Rect = {
-      val y = strip.y.min(panel.y)
-      Rect(rail.x.min(panel.x), y, panel.w + rail.w, panel.bottom.max(strip.bottom) - y)
-    }
     def hit(point: Point): Option[Hit] = {
       if (toggle.contains(point)) Some(Hit.Toggle)
       else if (spread > .65f && strip.contains(point))

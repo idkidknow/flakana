@@ -14,6 +14,8 @@ import wayland4s.protocols.cats.client.wlr.layer_shell.v1.*
 
 private enum Role(val namespace: String) {
   case Rail extends Role("waike-bar")
+  case WorkspaceMap extends Role("waike-workspace-map")
+  case Hint extends Role("waike-hint")
   case Overlay extends Role("waike-overlay")
   case Wallpaper extends Role("waike-wallpaper")
 }
@@ -35,7 +37,7 @@ private final case class Platform(
     compositor: W[WlCompositor],
     layers: W[ZwlrLayerShellV1],
     scales: Option[(W[WpViewporter], W[WpFractionalScaleManagerV1])],
-    overlay: Option[OverlayRoot.Support],
+    tree: Option[LayerRoot.Support],
     device: Device,
     graphics: Graphics,
 ) {
@@ -185,7 +187,7 @@ private final class Layer(
         role match {
           case Role.Rail => railInput
           case Role.Wallpaper => regions(Vector.empty)
-          case Role.Overlay => IO.unit
+          case Role.Overlay | Role.WorkspaceMap | Role.Hint => IO.unit
         }
       }
     }
@@ -197,7 +199,7 @@ private final class Layer(
 private object Layer {
   def open(platform: Platform, output: Output, bar: Bar, role: Role): Resource[IO, Layer] = {
     val z = role match {
-      case Role.Rail => ZwlrLayerShellV1.Layer.Top
+      case Role.Rail | Role.WorkspaceMap | Role.Hint => ZwlrLayerShellV1.Layer.Top
       case Role.Wallpaper => ZwlrLayerShellV1.Layer.Background
       case Role.Overlay => ZwlrLayerShellV1.Layer.Overlay
     }
@@ -208,7 +210,7 @@ private object Layer {
         .managed
       fractional <- platform.scales.traverse(_._2.getFractionalScale(surface).managed)
       canvas <- Option
-        .when(role != Role.Overlay || platform.overlay.isEmpty)(surface)
+        .when(role == Role.Rail || role == Role.Wallpaper || platform.tree.isEmpty)(surface)
         .traverse(SurfaceCanvas.open(platform, _, role != Role.Rail))
       result = new Layer(platform, role, surface, layer, fractional, canvas, bar, output.scale)
       _ <- Resource.eval(result.init)

@@ -16,20 +16,10 @@ private[shell] object WorkspaceMapView {
   def toggle(words: Labels, full: Boolean): String =
     if (full) words("Collapse", "收起") else words("All workspaces", "全部工作区")
 
-  def paint(
-      c: Canvas,
-      f: Frame,
-      state: Model,
-      bar: Bar,
-      motion: WorkspaceMotion,
-      images: Map[Long, WindowImage],
-  ): Unit = {
-    val theme = state.theme
-    val p = theme.colors
-    val words = state.labels
+  /** Only the bar draws the marker and numbered strip. Never copy window pixels or titles here. */
+  def paintRail(c: Canvas, f: Frame, p: Palette, motion: WorkspaceMotion): Unit = {
     val r = f.panel
     val geometry = motion.geometry
-
     if (f.spread > 0) c.saved {
       c.clip(f.strip)
       c.opacity(f.strip, f.spread * motion.amount) {
@@ -72,6 +62,21 @@ private[shell] object WorkspaceMapView {
     val marker = Rect(edge, f.marker - 8, 3, 16)
     val visible = if (f.spread == 0) marker else marker.intersection(f.strip)
     c.rect(visible, p.accent.opacity(motion.amount * (1 - f.spread)), 2)
+  }
+
+  def paint(
+      c: Canvas,
+      f: Frame,
+      state: Model,
+      bar: Bar,
+      motion: WorkspaceMotion,
+      images: Map[Long, WindowImage],
+  ): Unit = {
+    val theme = state.theme
+    val p = theme.colors
+    val words = state.labels
+    val r = f.panel
+    val geometry = motion.geometry
 
     Chrome.attached(c, r, bar.side, theme, motion.amount) {
       val button = f.toggle

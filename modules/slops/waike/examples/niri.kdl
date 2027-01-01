@@ -6,6 +6,13 @@ layer-rule {
     place-within-backdrop true
 }
 
+// niri 26.12+. Keep window snapshots and map titles out of portal screencasts.
+// Use hide because the transparent layer surface spans the output.
+layer-rule {
+    match namespace="^waike-workspace-map$"
+    block-out-from "screencast" kind="hide"
+}
+
 binds {
     // Also starts a replacement if the locker exits while niri is locked.
     Super+Alt+L allow-when-locked=true allow-inhibiting=false repeat=false { spawn "waike" "--lock"; }

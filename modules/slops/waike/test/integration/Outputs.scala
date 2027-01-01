@@ -541,6 +541,10 @@ Exec=${run("which", "touch")} $marker
       feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 902))))
       click(1440 + 840, 175)
       feed.expect(Obj("FocusWindow" -> Obj("id" -> 22)))
+      click(1440 + 1128, 103, 2)
+      eventually("right-hand strip at fractional scale")(frame(secondary).near(1121, 164, lavender))
+      click(1440 + 1128, 164)
+      feed.expect(Obj("FocusWorkspace" -> Obj("reference" -> Obj("Id" -> 902))))
       toggle("home")
       run("wtype", "-s", "100", "termi", "-M", "alt", "-k", "Down", "-m", "alt")
       snapshot("home-expanded")
@@ -592,6 +596,14 @@ input {
 }
 workspace "Studio"
 workspace "Code"
+window-rule {
+    match app-id="^waike[.]test$"
+    block-out-from "screencast"
+}
+layer-rule {
+    match namespace="^waike-workspace-map$"
+    block-out-from "screencast" kind="hide"
+}
 """,
     )
     Using.Manager { use =>
@@ -601,15 +613,28 @@ workspace "Code"
       val nested = env ++ Map("NIRI_SOCKET" -> ipc.toString, "WAYLAND_DISPLAY" -> "wayland-2")
       def msg(command: String) = ujson.read(call(nested, "niri", "msg", "-j", command)).arr
       val overlay = "waike-overlay"
+      val map = "waike-workspace-map"
+      val hint = "waike-hint"
       def layers = {
-        val all =
-          msg("layers").map(row => row("namespace").str -> row("keyboard_interactivity").str)
+        val all = msg("layers").map { row =>
+          val ns = row("namespace").str
+          if (ns == map || ns == hint || ns == "waike-bar") {
+            assert(row("layer").str == "Top" && row("keyboard_interactivity").str == "None", row)
+          }
+          if (ns == overlay) assert(row("layer").str == "Overlay", row)
+          ns -> row("keyboard_interactivity").str
+        }
         assert(all.count(_._1 == overlay) <= 1, "multiple overlay roots for one output")
+        assert(all.count(p => p._1 == map || p._1 == hint) <= 1, "overlapping map and hint")
         all.toMap
       }
       def grabbed = layers.get(overlay).contains("Exclusive")
       def released = !grabbed
-      def idle = !layers.contains(overlay)
+      def idle = !layers.keys.exists(ns => ns == overlay || ns == map || ns == hint)
+      def mapOnly = {
+        val current = layers
+        current.contains(map) && !current.contains(overlay)
+      }
       def osd = frame().near(720, 805, background)
       def passive = layers.get(overlay).contains("None")
       def open(panel: String): Unit = {
@@ -684,6 +709,8 @@ workspace "Code"
       val sample = 0x15b875
       VirtualInput.window(session, sample, "Studio notes") { notes =>
         eventually("test window")(msg("windows").exists(_("app_id").str == "waike.test"))
+        move(34, 34)
+        eventually("rail hint on Top")(layers.contains(hint))
         move(34, 80)
         def previewShows(color: Int) = {
           val image = frame()
@@ -691,9 +718,46 @@ workspace "Code"
           image.near(75, 140, accent) && image.near(160, 140, color)
         }
         eventually("window snapshot inside the map without a keyboard grab")(
-          passive && previewShows(sample)
+          mapOnly && previewShows(sample)
         )
         snapshot("workspace-snapshot")
+        // The outer Sway captures niri's display. Preview a portal cast without changing
+        // the image-copy-capture target Waike uses for thumbnails.
+        val desktop = frame().rgb(900, 450)
+        val preview = root / "screencast.kdl"
+        os.write(preview, os.read(kdl) + """debug { preview-render "screencast"; }""")
+        def load(path: os.Path): Unit =
+          call(nested, "niri", "msg", "action", "load-config-file", "--path", path.toString)
+        call(
+          nested,
+          bin,
+          "--osd",
+          "gauge",
+          "--label",
+          "Cast",
+          "--value",
+          "62",
+          "--duration-ms",
+          "3000",
+        )
+        eventually("map and OSD have separate roots")(layers.contains(map) && passive && osd)
+        load(preview)
+        eventually("cast hides the map but preserves its rail marker and OSD") {
+          val image = frame()
+          layers.contains(map) && image.near(57, 80, accent) && image.near(720, 805, background) &&
+          image.near(900, 450, desktop) && !image.near(75, 140, accent) && !image.near(
+            160,
+            140,
+            sample,
+          )
+        }
+        snapshot("workspace-screencast")
+        val shot = root / "map.png"
+        call(nested, "grim", "-s", "1", shot.toString)
+        assert(png(os.read.bytes(shot)).near(160, 140, sample), "screenshot lost the snapshot")
+        load(kdl)
+        eventually("local display still has the original snapshot")(previewShows(sample))
+        println("PASS  niri screencast hides only the map while the bar and OSD stay visible")
         val revised = 0xdc7631
         notes.paint(revised, 360, 220)
         pause(350)
@@ -737,7 +801,7 @@ workspace "Code"
             assert(msg("casts").isEmpty, "one-shot previews should not start a screencast")
             click(220, 108)
             eventually("window focus updates in the expanded map") {
-              passive && frame().near(27, 108, accent)
+              mapOnly && frame().near(27, 108, accent)
             }
             click(180, 208)
             eventually("pan left without reopening the map or moving the snapshots") {
@@ -762,7 +826,7 @@ workspace "Code"
         // The focused tile's border fades out with its image. Check the persistent map
         // marker and the cleared tile in the same frame.
         val image = frame()
-        passive && msg("windows").isEmpty && image.near(57, 80, accent) &&
+        mapOnly && msg("windows").isEmpty && image.near(57, 80, accent) &&
         image.near(160, 140, background) && !image.near(75, 140, accent)
       }
       move(900, 450)

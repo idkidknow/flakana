@@ -21,7 +21,7 @@ waike --preview /tmp/sidebar.png -c "$examples/dawn.toml" --output eDP-1 \
 
 在 niri 终端中运行 `waike` 即可用默认设置启动。也可以用 `waike -c "$examples/fjord.toml"` 试用[双屏布局](examples/fjord.toml)，或换成[浅色贴边布局](examples/dawn.toml)。两份示例都指定中文界面。若要跟随系统语言，将 `general.language` 设为 `"auto"`，设为 `"en"` 可切换到英文。
 
-如需自启动，请确保 niri 能在 `PATH` 中找到 `waike`，再将 [niri.kdl](examples/niri.kdl) 中需要的自启动项、壁纸层规则和快捷键合并到现有配置。若同一侧已有其他栏，两者可能同时预留空间。
+如需自启动，请确保 niri 能在 `PATH` 中找到 `waike`，再将 [niri.kdl](examples/niri.kdl) 中需要的自启动项、壁纸和工作区地图的图层规则、快捷键合并到现有配置。若同一侧已有其他栏，两者可能同时预留空间。
 
 ### Home Manager
 
@@ -165,7 +165,18 @@ busctl --user call org.waike.Shell.dwayland_0 /org/waike/Shell org.waike.Shell S
 
 在支持窗口捕获的 niri 上，Waike 为地图中可见且足够大的窗口各取一帧快照。窗口标题或尺寸变化后，Waike 会等变化停止再补抓一帧。播放视频、切换焦点或移动视口本身不会触发刷新。快照只保存在内存中，窗口移出地图或地图关闭后即释放。空间不足或无法捕获时显示应用图标。
 
-窗口快照默认开启。可以在「工作区」模块里按屏幕关闭「窗口快照」，也可以在 `[modules]` 下设置 `workspace_previews = false`。关闭后地图改用应用图标，仍可查看窗口标题。共享屏幕时，Waike 保持地图的显示方式不变。
+窗口快照默认开启。可以在「工作区」模块里按屏幕关闭「窗口快照」，也可以在 `[modules]` 下设置 `workspace_previews = false`。关闭后地图改用应用图标，仍可查看窗口标题。
+
+**共享屏幕时**，只对录屏遮蔽的窗口仍可能出现在快照里。在 niri 26.12 及以上版本中，加入 [niri.kdl](examples/niri.kdl) 中的以下规则，即可在通过 Portal 录屏时隐藏地图主体及窗口标题。本地预览和截图不受影响，录屏中仍能看到侧栏、工作区编号和 OSD。
+
+```kdl
+layer-rule {
+    match namespace="^waike-workspace-map$"
+    block-out-from "screencast" kind="hide"
+}
+```
+
+请保留 `kind="hide"`，否则整块屏幕可能变黑。隐藏后，观众能看到地图下方的桌面。如需同时对直接使用 Wayland 捕获协议的工具和自动截图隐藏地图，可将 `"screencast"` 改成 `"screen-capture"`。
 
 ### 在概览中搜索
 
@@ -252,7 +263,7 @@ Waike 只读 TOML。TOML 配置和本地偏好 JSON 都须使用 UTF-8 编码，
 
 ## 桌面服务
 
-每块屏幕按需创建一个 `waike-overlay` 浮层。从下往上依次是面板、工作区地图、悬停提示、通知弹窗和 OSD。打开或切换面板会保留已显示的通知和 OSD。合成器按 namespace 设置的规则（包括录屏遮蔽）会作用于整个浮层，无法单独指定某一项。侧栏和壁纸仍分别使用 `waike-bar` 和 `waike-wallpaper`。
+每块屏幕的侧栏（`waike-bar`）绘制工作区标记和展开后的编号条。工作区地图（`waike-workspace-map`）和侧栏悬停提示（`waike-hint`）与侧栏同在 Top 层，两者互斥。Overlay 层的 `waike-overlay` 从下往上依次绘制面板、通知弹窗和 OSD。打开或切换面板会保留已显示的通知和 OSD。壁纸使用 `waike-wallpaper`。
 
 实时桌面需要 Wayland layer-shell、EGL 1.5、OpenGL ES 3 和可用字体。工作区没有显示时，先检查 `NIRI_SOCKET`。进程控制、通知、托盘和 MPRIS 使用会话总线。已有通知服务时，Waike 不抢占服务名。已有托盘监听器时，Waike 会作为宿主加入。
 

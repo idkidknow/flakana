@@ -21,7 +21,7 @@ waike --preview /tmp/sidebar.png -c "$examples/dawn.toml" --output eDP-1 \
 
 Run `waike` in a niri terminal to start with defaults, or `waike -c "$examples/fjord.toml"` to try the [two-monitor layout](examples/fjord.toml). The [light layout](examples/dawn.toml) places the bar flush against the edge. Both examples select Chinese. Set `general.language` to `"en"` or `"auto"` for English or the session locale.
 
-For autostart, install Waike on niri's `PATH` and merge the entries you want from [niri.kdl](examples/niri.kdl). It includes a wallpaper layer rule and key bindings. Another bar can reserve space on the same edge.
+For autostart, install Waike on niri's `PATH` and merge the entries you want from [niri.kdl](examples/niri.kdl). It includes layer rules for the wallpaper and workspace map, and key bindings. Another bar can reserve space on the same edge.
 
 ### Home Manager
 
@@ -165,7 +165,18 @@ When tiled windows extend past the screen, a line under the row marks the visibl
 
 On supported versions of niri, Waike takes a snapshot when a window becomes visible in the map at preview size. It refreshes the snapshot once the window title or size stops changing. Video playback, focus changes and panning leave the snapshot unchanged. Snapshots stay in memory until the window leaves the map or the map closes. Small tiles and unavailable previews show app icons.
 
-Window snapshots are on by default. To use app icons instead, turn off **Window snapshots** for a display in the Workspaces module or set `workspace_previews = false` under `[modules]`. Window titles remain available. Sharing a screen does not change what Waike shows in the map.
+Window snapshots are on by default. To use app icons instead, turn off **Window snapshots** for a display in the Workspaces module or set `workspace_previews = false` under `[modules]`. Window titles remain available.
+
+**Screen sharing.** A window blocked only from screencasts can still appear in a snapshot. On niri 26.12 or later, add the following rule from [niri.kdl](examples/niri.kdl) to hide the map, including its titles, in portal screencasts. Local previews, screenshots, the bar, workspace numbers and the OSD stay visible.
+
+```kdl
+layer-rule {
+    match namespace="^waike-workspace-map$"
+    block-out-from "screencast" kind="hide"
+}
+```
+
+Keep `kind="hide"` to avoid blacking out the entire output. Viewers see the desktop behind the map. Use `"screen-capture"` instead of `"screencast"` to also cover direct Wayland capture tools and automatic screenshots.
 
 ### Searching in Home
 
@@ -252,7 +263,7 @@ Local edits are saved under `$XDG_STATE_HOME/waike/` (normally `~/.local/state/w
 
 ## Desktop services
 
-Each output creates one `waike-overlay` layer on demand. It stacks panels, the workspace map, tooltips, notification banners and the OSD in that order, from bottom to top. Opening or switching panels preserves existing banners and OSDs. Compositor rules that match this namespace, including screencast exclusions, apply to the entire overlay. The bar and wallpaper keep their own namespaces, `waike-bar` and `waike-wallpaper`.
+On each output the bar (`waike-bar`) draws the workspace marker and expanded number strip. The workspace map (`waike-workspace-map`) and bar tooltip (`waike-hint`) take turns beside it on the Top layer. On the Overlay layer, `waike-overlay` stacks panels, notification banners and the OSD in that order, from bottom to top. Switching panels preserves existing banners and OSDs. The wallpaper uses `waike-wallpaper`.
 
 The live shell needs Wayland layer-shell, EGL 1.5, OpenGL ES 3 and installed fonts. Check `NIRI_SOCKET` if workspaces are missing. Commands, notifications, the tray and MPRIS use the session bus. Waike leaves an existing notification server in charge and joins an existing tray watcher.
 

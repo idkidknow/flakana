@@ -272,15 +272,15 @@ private[waike] object Wayland {
       pixel = pixels
         .map(_.createU32RgbaBuffer(0, 0, 0, 0).managed)
         .orElse(shm.map(SharedBuffer.transparent))
-      overlay <- (g.optional(WlSubcompositor), pixel, viewporter).tupled.traverse {
-        (sub, buffer, vp) => sub.managed.map(OverlayRoot.Support(_, buffer, vp))
+      tree <- (g.optional(WlSubcompositor), pixel, viewporter).tupled.traverse {
+        (sub, buffer, vp) => sub.managed.map(LayerRoot.Support(_, buffer, vp))
       }
       address <- Resource.eval(c.display.unsafeAddress)
       device <- Device.open(address)
       theme = session.model.settings.theme
       pictures <- WallpaperImages.open(session.wake, worker)
       graphics <- Graphics.create(theme.font, theme.mono, Some(pictures))
-      platform = Platform(comp, layers, scales, overlay, device, graphics)
+      platform = Platform(comp, layers, scales, tree, device, graphics)
       outputs <- Outputs.open(g, platform, session)
       input <- g.optional(WlSeat, 7).traverse(factory => Input.open(factory, g, outputs, session))
       idle <- Idle.open(g, input.map(_.seat), session)
