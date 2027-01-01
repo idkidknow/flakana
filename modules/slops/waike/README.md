@@ -75,7 +75,8 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Preview a workspace | Hover over it in the bar. Click a window or workspace to switch focus. The map stays open until you move away. |
 | Expand the map | Middle-click a workspace, click All workspaces or click a neighboring row in the preview. Once expanded, click an empty workspace to switch to it. |
 | Focus timer | Right-click the clock or click the Focus card in Home to start or pause. Right-click the card to open the calendar, where you can reset the timer. |
-| Manage notifications | Right-click the bell for Do Not Disturb. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
+| Manage notifications | Right-click the bell for Do Not Disturb. Open **Notification settings** at the bottom of the notification center for global options. Right-click a notification to mute its app or edit a rule. Hover to pause dismissal. |
+| Browse the notification center | Click the count beside an app to expand its group. **×** dismisses one notification. **Clear group** appears below the expanded list. While reading older messages, click the new notification count in the header to jump to the top. |
 | Control playback | In Quick settings, playback controls take the place of the input device when a player is available. Click the cover to open Media. On the bar, right-click the media icon to play or pause and scroll to change tracks. |
 | Adjust volume | Scroll over the speaker on the bar to adjust volume. Middle-click to mute or unmute. |
 | Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Quick settings. In Media, **Audio settings** opens Audio devices directly. Scanning for Wi-Fi requires an explicit refresh. |

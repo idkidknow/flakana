@@ -3,6 +3,9 @@ package waike.shell
 import munit.FunSuite
 import waike.config.*
 import waike.desktop.bus.*
+import waike.graphics.*
+import waike.shell.preferences.Page
+import waike.ui.{Key, PointerButton}
 
 class NotificationSuite extends FunSuite {
   private val output = "DP-1"
@@ -16,6 +19,219 @@ class NotificationSuite extends FunSuite {
     Controller.receive(state, Some(name), BusEvent.Post(n), time).model
   private def tick(state: Model, time: Long) = Controller.tick(state, Some(output), time)
   private def close(id: Int, reason: CloseReason) = Effect.Send(BusAction.Close(id, reason))
+
+  private class Center(size: Size = Size(736, 768)) {
+    private val metrics = new Metrics {
+      def width(text: String, font: Font): Float = text.length * font.size * .6f
+    }
+    var state = start()
+    val screen = new Screen(output, state.bar(output), state.theme, metrics)
+    val sheet = screen.sheet
+    def layout(): Unit = screen.update(state, size, size, Size(376, 100), sec)
+    def receive(n: Notice): Unit = {
+      state = post(state, n)
+      layout()
+    }
+    def emit(action: Message): Unit = {
+      state = Controller.update(state, output, action, sec).model
+      layout()
+    }
+    def open(): Unit = emit(Message.Show(Panel.Notifications))
+    def rect(id: String): Rect = sheet.bounds(id).getOrElse(fail("missing " + id))
+    def click(id: String): Unit = {
+      val r = rect(id)
+      sheet.move(Point(r.cx, r.cy))
+      sheet.press(PointerButton.Primary).foreach(emit)
+      sheet.release(PointerButton.Primary).foreach(emit)
+    }
+  }
+
+  test("opening measures visible cards and repeated clicks only dismiss individual notices") {
+    val c = new Center()
+    (1 to 3).foreach(i => c.receive(info(i)))
+    c.receive(note(4).copy(app = "Calendar"))
+    c.open()
+    val frame = c.screen.panelBounds
+    assertEquals(frame.h, 444f)
+    assertEquals(c.sheet.bounds("calendar"), None)
+    val target = c.rect("dismiss")
+    for (id <- 4 to 1 by -1) {
+      assertEquals(c.state.inbox.entries.head.notice.id, id)
+      assertEquals(c.rect("dismiss"), target)
+      assertEquals(c.sheet.bounds("clear-group-chat"), None)
+      c.click("dismiss")
+      assertEquals(c.state.inbox.entries.size, id - 1)
+      assertEquals(c.screen.panelBounds, frame)
+    }
+    c.emit(Message.Close)
+    c.open()
+    assertEquals(c.screen.panelBounds.h, 304f)
+  }
+
+  test("the fixed footer opens global notification settings without editing an app rule") {
+    for (size <- List(Size(736, 768), Size(320, 360))) {
+      val c = new Center(size)
+      (1 to 10).foreach(i => c.receive(info(i).copy(app = s"App $i")))
+      c.open()
+      val view = c.rect("inbox")
+      val card = c.rect("notice-10")
+      val footer = c.rect("notification-settings")
+      assertEquals(footer.x, card.x)
+      assertEquals(footer.right, card.right)
+      assertEquals(footer.y, view.bottom + 14)
+      assertEquals(footer.h, 42f)
+      c.sheet.move(Point(view.cx, view.cy))
+      c.sheet.wheel(70)
+      assert(c.rect("notice-10").y < card.y)
+      c.receive(info(11))
+      assertEquals(c.rect("notification-settings"), footer)
+      val inbox = c.state.inbox
+      c.click("notification-settings")
+      val editor = c.state.editor.getOrElse(fail("settings did not open"))
+      assert(editor.isPage(Page.Notifications))
+      assertEquals(editor.output, output)
+      assertEquals(editor.selectedRule, None)
+      assertEquals(editor.draftRule, None)
+      assertEquals(c.state.inbox, inbox)
+    }
+  }
+
+  test("notification settings remain accessible with an empty inbox or no notification server") {
+    for (enabled <- List(true, false)) {
+      val c = new Center()
+      c.state = start(Services(notifications = enabled))
+      c.open()
+      c.click("notification-settings")
+      assert(c.state.editor.exists(_.isPage(Page.Notifications)))
+    }
+  }
+
+  test("inbox actions fit their labels, wrap in order and keep the default action explicit") {
+    val long = "Open the containing folder in the file manager"
+    val actions = Vector(
+      "default" -> "Open",
+      "archive" -> "Archive",
+      "read" -> "Mark read",
+      "folder" -> long,
+      "archive" -> "Duplicate",
+    )
+    for (width <- List(736f, 320f)) {
+      val c = new Center(Size(width, 636))
+      c.receive(note(1).copy(actions = actions))
+      c.open()
+      val card = c.rect("notice-1")
+      val open = c.rect("action-default")
+      val archive = c.rect("action-archive")
+      val read = c.rect("action-read")
+      val folder = c.rect("action-folder")
+      assertEquals(open.x, card.x + 13)
+      assert(open.w < archive.w && archive.w < read.w)
+      assertEquals(archive.x, open.right + 6)
+      assertEquals(archive.y, open.y)
+      if (width == 320) {
+        assertEquals(read.x, open.x)
+        assertEquals(read.y, open.bottom + 6)
+      } else assertEquals(read.x, archive.right + 6)
+      assertEquals(folder.x, open.x)
+      assertEquals(folder.y, read.bottom + 6)
+      assertEquals(folder.right, card.right - 13)
+      assertEquals(folder.bottom, card.bottom - 10)
+      for (key <- List("default", "archive", "read", "folder")) {
+        val target = c.rect("action-" + key)
+        c.sheet.move(Point(target.cx, target.cy))
+        if (key == "folder") assertEquals(c.sheet.tooltip.map(_._1.title), Some(long))
+        c.sheet.press(PointerButton.Primary)
+        assertEquals(c.sheet.release(PointerButton.Primary), Some(Message.Invoke(1, key)))
+      }
+    }
+  }
+
+  test("a single action keeps its full width in banners and stays compact in the inbox") {
+    val c = new Center()
+    c.receive(note(1))
+    val banner = c.screen.toast.bounds("action-reply").get
+    assertEquals(banner.w, c.screen.toast.bounds("toast-details").get.w)
+    c.open()
+    val reply = c.rect("action-reply")
+    assertEquals(reply.x, c.rect("notice-1").x + 13)
+    assert(reply.w < c.rect("notice-1").w / 2)
+  }
+
+  test("expansion may grow the sheet, collapse and arrivals keep it still until reopening") {
+    val c = new Center()
+    (1 to 3).foreach(i => c.receive(info(i)))
+    c.open()
+    val initial = c.screen.panelBounds
+    assertEquals(initial.h, 304f)
+    assertEquals(c.sheet.bounds("notice-2"), None)
+    c.click("toggle-group-chat")
+    val expanded = c.screen.panelBounds
+    assert(expanded.h > initial.h && expanded.h < 620)
+    assert(c.rect("clear-group-chat").y >= c.rect("notice-1").bottom)
+    c.click("toggle-group-chat")
+    assertEquals(c.screen.panelBounds, expanded)
+    assertEquals(c.sheet.bounds("clear-group-chat"), None)
+    val target = c.rect("dismiss")
+    (4 to 8).foreach(i => c.receive(info(i).copy(app = s"App $i")))
+    assertEquals(c.screen.panelBounds, expanded)
+    assertEquals(c.rect("dismiss"), target)
+    assertEquals(c.sheet.bounds("inbox-latest"), None)
+    c.emit(Message.Close)
+    c.open()
+    assertEquals(c.screen.panelBounds.h, 620f)
+    c.click("clear-all")
+    assertEquals(c.screen.panelBounds.h, 620f)
+    assert(c.state.inbox.entries.isEmpty)
+  }
+
+  test("long notifications may expand to the cap and stay there after collapsing") {
+    val c = new Center()
+    c.receive(info(1).copy(body = "Many lines of text. " * 100))
+    c.open()
+    assert(c.screen.panelBounds.h < 620)
+    c.click("expand")
+    assertEquals(c.screen.panelBounds.h, 620f)
+    c.click("expand")
+    assertEquals(c.screen.panelBounds.h, 620f)
+  }
+
+  test("incoming notices keep the reading position through regrouping, updates and jumps") {
+    for (size <- List(Size(736, 636), Size(320, 360))) {
+      val c = new Center(size)
+      (1 to 12).foreach(i => c.receive(info(i).copy(app = s"App $i")))
+      c.open()
+      val frame = c.screen.panelBounds
+      val view = c.rect("inbox")
+      c.sheet.move(Point(view.cx, view.cy))
+      c.sheet.wheel(70)
+      val reading = c.rect("notice-10")
+      assert(reading.y < view.y && reading.bottom > view.y)
+      c.receive(info(13))
+      assertEquals(c.rect("notice-10"), reading)
+      assertEquals(c.screen.panelBounds, frame)
+      c.receive(info(14).copy(app = "App 3"))
+      assertEquals(c.rect("notice-10"), reading)
+      c.receive(info(14).copy(app = "App 3", body = "Longer message " * 14))
+      assertEquals(c.rect("notice-10"), reading)
+      c.click("inbox-latest")
+      assertEquals(c.rect("notice-14").y, view.y)
+      assertEquals(c.sheet.bounds("inbox-latest"), None)
+      c.sheet.key(Key.PageDown)
+      c.receive(info(15).copy(app = "Mail"))
+      assert(c.sheet.bounds("inbox-latest").isDefined)
+      c.sheet.move(Point(view.cx, view.cy))
+      c.sheet.wheel(-1000)
+      c.layout()
+      assertEquals(c.sheet.bounds("inbox-latest"), None)
+      assertEquals(c.rect("notice-15").y, view.y)
+      c.sheet.key(Key.PageDown)
+      c.receive(info(16).copy(app = "Notes"))
+      c.emit(Message.Close)
+      c.open()
+      assertEquals(c.rect("notice-16").y, view.y)
+      assertEquals(c.sheet.bounds("inbox-latest"), None)
+    }
+  }
 
   test("unrelated panels leave incoming, hovered and queued notifications alone") {
     val first = post(start(Services(toastLimit = 1)), note(1))

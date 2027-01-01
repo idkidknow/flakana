@@ -92,6 +92,30 @@ final class Scene[A](
     root.all.find(_.id == id).map(_.shown)
   def bounds(id: String): Option[Rect] = root.all.find(_.id == id).map(_.bounds)
 
+  def scrollOffset(id: String): Float = root.all.find(_.id == id).fold(0f)(_.scrollOffset)
+
+  def scrollTo(id: String, offset: Float): Unit = root.all.find(_.id == id).foreach { n =>
+    if (n.scrollBy(offset - n.scrollOffset)) refreshTree()
+  }
+
+  /** Visible keyed items, including the partially clipped one at the top of a viewport. */
+  def visibleItems(id: String)(matches: String => Boolean): Vector[(String, Rect)] =
+    root.all
+      .find(_.id == id)
+      .iterator
+      .flatMap { viewport =>
+        viewport.all.collect {
+          case n if matches(n.id) && n.bounds.intersects(viewport.bounds) => n.id -> n.bounds
+        }
+      }
+      .toVector
+
+  def restoreAnchor(id: String, items: Vector[(String, Rect)]): Unit = {
+    val movement =
+      items.iterator.flatMap { (key, old) => bounds(key).map(_.y - old.y) }.nextOption()
+    movement.foreach(dy => scrollTo(id, scrollOffset(id) + dy))
+  }
+
   /** Keep only control IDs and offsets when a page is unmounted. */
   def position(page: String): ViewPosition = {
     val nodes = root.all.find(_.id == page).iterator.flatMap(_.all)

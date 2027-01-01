@@ -161,17 +161,19 @@ private[waike] object Controller {
       .getOrElse(next)
   }
 
+  private def openSettings(state: Model, editor: Editor): Update = {
+    val popup = Popup(editor.output, Panel.Settings, editor = Some(editor))
+    Update(state.withPopup(popup), List(RefreshApps))
+  }
+
   private def open(state: Model, output: String, panel: Panel): Update = {
+    if (panel == Panel.Settings) return openSettings(state, Editor.start(state.preferences, output))
     val popup = Popup(
       output,
       panel,
       focus = Option.when(panel.inHub)(WindowFocus.capture(state.desktop)),
-      editor = Option.when(panel == Panel.Settings)(Editor.start(state.preferences, output)),
     )
-    Update(
-      state.withPopup(popup),
-      Option.when(panel.inHub || panel == Panel.Settings)(RefreshApps).toList,
-    )
+    Update(state.withPopup(popup), Option.when(panel.inHub)(RefreshApps).toList)
   }
 
   def update(state: Model, output: String, message: Message, now: Long): Update = {
@@ -187,19 +189,21 @@ private[waike] object Controller {
     def act(action: Action): Update = Update(closed, List(Niri(action)))
     def clear(ids: Set[Int]): Update = {
       val (removed, kept) = state.inbox.entries.partition(e => ids(e.notice.id))
+      val inbox = state.inbox.copy(entries = kept)
+      lazy val groups = inbox.groups.collect { case (id, entries) if entries.size > 1 => id }.toSet
       val signals =
         removed.filter(_.active).map(e => Send(BusAction.Close(e.notice.id, CloseReason.Dismissed)))
       val popup = state.popup.map(p =>
         p.copy(
           noticeMenu = p.noticeMenu.filterNot(ids),
           expanded = p.expanded.filterNot(ids),
-          expandedGroups = p.expandedGroups.intersect(kept.iterator.map(_.notice.groupId).toSet),
+          expandedGroups = p.expandedGroups.filter(id => groups(id)),
         )
       )
       Update(
         state.copy(
           popup = popup,
-          inbox = state.inbox.copy(entries = kept),
+          inbox = inbox,
           toasts = state.toasts.filter(t => !ids(t.id)),
         ),
         signals.toList,
@@ -323,7 +327,6 @@ private[waike] object Controller {
         }
       case Launch(id) => Update(closed, List(Activate(id)))
       case SetupTerminal =>
-        val opened = open(state, output, Panel.Settings)
         val editor = Editor.start(state.preferences, output, Page.Actions)
         val field = Fields.terminal
         val next =
@@ -334,7 +337,7 @@ private[waike] object Controller {
               state.connected,
               now,
             )
-        opened.copy(model = opened.model.withEditor(next))
+        openSettings(state, next)
       case Run(Nil) => Update(state)
       case Run(args) => act(Action.Spawn(PowerManager.expanded(args)))
       case Perform(power) =>
@@ -408,6 +411,10 @@ private[waike] object Controller {
         val source = ToggleSource.DoNotDisturb
         Update(next.showBuiltin(Some(output), source, source.reading(state.labels, quiet), now))
       case Clear => clear(state.inbox.entries.map(_.notice.id).toSet)
+      case LatestNotifications =>
+        change(p => p.copy(inboxJump = p.inboxJump + 1, noticeMenu = None))
+      case NotificationSettings =>
+        openSettings(state, Editor.start(state.preferences, output, Page.Notifications))
       case ClearGroup(group) =>
         clear(state.inbox.entries.iterator.filter(_.notice.groupId == group).map(_.notice.id).toSet)
       case Dismiss(id) => clear(Set(id))
@@ -446,8 +453,6 @@ private[waike] object Controller {
         }
       case NoticeRule(id) =>
         forNotice(id) { n =>
-          val opened = open(state, output, Panel.Settings)
-          val model = opened.model.copy(toasts = state.toasts.remove(id).menu(None))
           val editor = Editor.start(state.preferences, output, Page.Notifications)
           val rules = state.settings.services.notificationRules
           val i = rules.indexWhere(r =>
@@ -459,7 +464,7 @@ private[waike] object Controller {
               val draft = Notifications.rule(n, state.settings.services).copy(app = n.source)
               editor.copy(draftRule = Some(draft), reveal = Some("rule-0"))
             } else editor.copy(reveal = Some(Fields.notificationRules.key))
-          opened.copy(model = model.withEditor(next))
+          openSettings(state.copy(toasts = state.toasts.remove(id).menu(None)), next)
         }
       case ExpandToast(id) =>
         Update(

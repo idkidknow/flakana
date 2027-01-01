@@ -107,22 +107,24 @@ private[shell] object Banner {
     row(7)(mute, rules).height(34).keyed("notice-menu-" + n.id)
   }
 
-  def actions(
+  def actionLabels(n: Notice, words: Labels): Vector[(String, String)] =
+    n.actions.distinctBy(_._1).map { (key, caption) =>
+      val title =
+        if (caption.nonEmpty) caption else if (key == "default") words("Open", "打开") else key
+      key -> title
+    }
+
+  private def toastActions(
       n: Notice,
       state: Model,
       metrics: Metrics,
       width: Float,
-      background: Color,
   ): Option[View[Message]] = {
     val p = state.theme.colors
     val widgets = new Widgets(p)
     val tint = if (n.critical) p.warm else p.accent
     val font = Font(13, 600)
-    val choices = n.actions.distinctBy(_._1).map { (key, caption) =>
-      val title =
-        if (caption.nonEmpty) caption else if (key == "default") state.labels("Open", "打开") else key
-      (key, title)
-    }
+    val choices = actionLabels(n, state.labels)
     val rows = choices.foldLeft(Vector.empty[Vector[(String, String)]]) { (acc, item) =>
       val last = acc.lastOption.getOrElse(Vector.empty)
       if (
@@ -140,7 +142,7 @@ private[shell] object Banner {
             .button(
               "action-" + key,
               Message.Invoke(n.id, key),
-              if (primary) tint.opacity(.17f) else background,
+              if (primary) tint.opacity(.17f) else p.surface,
               11,
             )(
               label(name, font, tint, Align.Center).pad(8, 0)
@@ -254,7 +256,7 @@ private[shell] object Banner {
       val lines = metrics.wrap(description, bodyFont, width - 57, 1280)
       column(2)(lines.map(s => label(s, bodyFont, p.text).height(18))*)
     }
-    val buttons = notice.flatMap(n => actions(n, state, metrics, width - 50, p.surface))
+    val buttons = notice.flatMap(n => toastActions(n, state, metrics, width - 50))
     val extra = details.toVector ++ photo
       .filter(_ => data.expanded)
       .map(n => picture(n, false).height(164)) ++ buttons

@@ -571,6 +571,8 @@ class SettingsUISuite extends FunSuite {
     h.click("unmute-Chat")
     assert(!h.state.settings.services.muted("Chat"))
     h.emit(Message.Show(Panel.Notifications))
+    assertEquals(h.sheet.bounds("clear-group-chat"), None)
+    h.click("toggle-group-chat")
     h.click("clear-group-chat")
     assert(h.state.inbox.entries.isEmpty)
     assertEquals(h.effects.size, 2)

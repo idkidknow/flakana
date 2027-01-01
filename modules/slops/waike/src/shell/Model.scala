@@ -45,7 +45,7 @@ enum Message {
   case Adjust(control: Control)
   case Wifi(edit: WifiEdit)
   case Playback(transport: Transport)
-  case DoNotDisturb, Clear
+  case DoNotDisturb, Clear, LatestNotifications, NotificationSettings
   case ToggleGroup(group: String)
   case ClearGroup(group: String)
   case NoticeMenu(id: Int)
@@ -100,6 +100,7 @@ final case class Popup(
     parent: Int = 0,
     expanded: Option[Int] = None,
     expandedGroups: Set[String] = Set.empty,
+    inboxJump: Int = 0,
     noticeMenu: Option[Int] = None,
     editor: Option[Editor] = None,
     wifi: WifiPicker = WifiPicker(),

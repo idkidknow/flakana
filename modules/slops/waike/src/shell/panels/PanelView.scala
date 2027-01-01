@@ -21,6 +21,8 @@ private[waike] final class PanelView(
     screen: Size,
     val metrics: Metrics,
     previous: Option[Rect] = None,
+    arrivals: Int = 0,
+    expandInbox: Boolean = false,
 ) {
   private val theme = state.theme
   private[panels] val words = state.labels
@@ -85,7 +87,9 @@ private[waike] final class PanelView(
       case Panel.Audio => preferred.h.max(255).min(578)
       case Panel.Media if info.track.isEmpty => 280f
       case Panel.Notifications =>
-        if (state.inbox.entries.size > 1) 564f else 564f.min(preferred.h.max(348))
+        // Reserve one ordinary card at minimum. Only an explicit expansion can move an open sheet.
+        val fit = preferred.h.max(304).min(620)
+        previous.fold(fit)(r => if (expandInbox) r.h.max(fit) else r.h)
       case Panel.Session if popup.confirm.isDefined => 222f
       case Panel.Tray => preferred.h.max(192).min(552)
       case _ => preferred.h
@@ -184,7 +188,7 @@ private[waike] final class PanelView(
       case Panel.Settings => new SettingsPanel(state, width, settingsHeight, metrics).view
       case Panel.Media => new MediaPanel(this).media
       case Panel.Performance => new PerformancePanel(this).view
-      case Panel.Notifications => new NotificationPanel(this).notifications
+      case Panel.Notifications => new NotificationPanel(this).notifications(arrivals)
       case Panel.Session => new MenuPanel(this).session
       case Panel.Tray => new MenuPanel(this).tray
     }
@@ -204,7 +208,13 @@ private[waike] final class PanelView(
       }
       stack(natural.scroll("viewport"))
     } else contents
-    val padded = if (popup.panel == Panel.Settings) content else content.pad(pad, verticalPad)
+    val padded = popup.panel match {
+      case Panel.Settings => content
+      case Panel.Notifications =>
+        // Mount the permanent scrollbar gutter inside the panel's right margin.
+        content.pad(Insets(pad, verticalPad, pad - scrollbarWidth, verticalPad))
+      case _ => content.pad(pad, verticalPad)
+    }
     padded.keyed(if (popup.panel.inHub) "hub" else popup.panel.toString)
   }
 }

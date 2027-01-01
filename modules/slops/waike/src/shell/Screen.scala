@@ -15,6 +15,7 @@ private[waike] final class Screen(
   val rail = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private val settingsPositions = new preferences.SettingsPanel.Positions
+  private var inboxArrivals = Set.empty[Int]
   val toast = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private var last = Option.empty[Popup]
   private var previous = Option.empty[Model]
@@ -168,11 +169,33 @@ private[waike] final class Screen(
       left.machine.memory.percent != right.machine.memory.percent))
   }
 
+  /** Track arrivals separately from unread status. An open inbox already marks new entries read. */
+  private def inboxAnchors(state: Model, popup: Popup): Vector[(String, Rect)] = {
+    if (last.exists(_.inboxJump != popup.inboxJump)) sheet.scrollTo("inbox", 0)
+    if (sheet.scrollOffset("inbox") == 0) {
+      inboxArrivals = Set.empty
+      Vector.empty
+    } else
+      previous match {
+        case Some(old) if old.inbox.entries != state.inbox.entries =>
+          val before = old.inbox.entries.iterator.map(_.notice.id).toSet
+          val current = state.inbox.entries.iterator.map(_.notice.id).toSet
+          inboxArrivals = current.filter(id => inboxArrivals(id) || !before(id))
+          // A new group head can hide the previous one. Keep the next visible item as a fallback.
+          sheet.visibleItems("inbox")(id =>
+            id.startsWith("notice-") && !id.startsWith("notice-menu-")
+          )
+        case _ => Vector.empty
+      }
+  }
+
   def update(state: Model, railArea: Size, area: Size, toastArea: Size, now: Long): Unit = {
     val resized = railArea != railSize || area != sheetSize
     val before = previous
+    // Wheel, scrollbar and keyboard scrolling all change the scene without changing the model.
+    val caughtUp = inboxArrivals.nonEmpty && sheet.scrollOffset("inbox") == 0
     if (
-      !resized && before.exists(
+      !resized && !caughtUp && before.exists(
         _ eq state
       ) && (state.toasts.visible.isEmpty || toastSize == toastArea)
     )
@@ -181,6 +204,7 @@ private[waike] final class Screen(
     val recolor = state.theme != theme
     if (recolor) theme = state.theme
     val current = state.popup.filter(_.output == name)
+    if (!current.exists(_.panel == Panel.Notifications)) inboxArrivals = Set.empty
     val position =
       settingsPositions.leaving(sheet, last.flatMap(_.editor), current.flatMap(_.editor))
     if (over.contains(rail) && state.popup.nonEmpty) hideHint()
@@ -203,17 +227,23 @@ private[waike] final class Screen(
     }
     current.foreach { popup =>
       val settings = popup.panel == Panel.Settings
-      if (settings && last.isEmpty) sheet.reset()
+      val inbox = popup.panel == Panel.Notifications
+      if ((settings || inbox) && last.isEmpty) sheet.reset()
       val dirty =
         if (settings)
           changed || recolor || before.forall(preferences.SettingsPanel.dataChanged(_, state))
         else before.forall(_ != state)
-      if (resized || dirty) {
+      if (resized || dirty || caughtUp) {
         val previousFrame = paintedFrame(now)
         val oldSize = frame.size
         val sameHub = popup.panel.inHub && last.exists(_.panel.inHub)
         val prior = Option.when(!resized && (sameHub || last.exists(_.panel == popup.panel)))(frame)
-        val panel = new PanelView(state, popup, area, metrics, prior)
+        val anchors = if (inbox) inboxAnchors(state, popup) else Vector.empty
+        val expanding = inbox && last.exists { p =>
+          popup.expanded.exists(id => !p.expanded.contains(id)) ||
+          !popup.expandedGroups.subsetOf(p.expandedGroups)
+        }
+        val panel = new PanelView(state, popup, area, metrics, prior, inboxArrivals.size, expanding)
         val switchingTab = sameHub && last.exists(_.panel != popup.panel)
         if ((!sameHub && last.forall(_.panel != popup.panel)) || resized || anchorY.isEmpty)
           anchorY = Some(anchor(popup, area))
@@ -221,6 +251,7 @@ private[waike] final class Screen(
           frame = panel.frame(preferred, anchorY.getOrElse(area.h / 2))
           frame.size
         }
+        if (anchors.nonEmpty) sheet.restoreAnchor("inbox", anchors)
         val switching = last.exists(p => p.panel != popup.panel || p.confirm != popup.confirm)
         if (switching || (settings && state.editor.exists(_.fieldMenu.nonEmpty))) hideHint()
         if (!theme.motion || resized || progress != 1) settleFrame()
