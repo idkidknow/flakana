@@ -36,18 +36,9 @@ private[preferences] final class ReviewRow(form: Form, field: Field[?]) {
   private val name =
     singleMove.fold(title(field))(m => title(field) + " · " + Catalog.name(m)(words))
 
-  private def summary(source: Preferences): String = {
-    def count(n: Int, unit: String, zh: String): String =
-      words(if (n == 1) s"1 $unit" else s"$n ${unit}s", s"$n $zh")
-    field.get(source) match {
-      case g: Groups => singleMove.fold(count(g.all.size, "module", "个模块"))(position(g, _))
-      case list: Playlist => count(list.items.size, "image", "张壁纸")
-      case pool: Transitions => Catalog.transitions(pool, words)
-      case xs: Vector[?] if field == Fields.palettes => count(xs.size, "palette", "套配色")
-      case xs: Vector[?] if field == Fields.favorites || field == Fields.mutedApps =>
-        count(xs.size, "app", "个应用")
-      case _ => Catalog.format(field, source, words)
-    }
+  private def summary(source: Preferences): String = (field.get(source), singleMove) match {
+    case (g: Groups, Some(m)) => position(g, m)
+    case _ => Catalog.summary(field, source, words)
   }
 
   private def modules(a: Groups, b: Groups): Vector[String] = {

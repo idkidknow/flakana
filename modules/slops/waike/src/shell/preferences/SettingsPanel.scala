@@ -261,8 +261,6 @@ private[waike] object SettingsPanel {
     } else if (editor.searching) {
       if (previous.forall(p => !p.searching || p.filter != editor.filter))
         sheet.requestFocus("settings-filter")
-      if (previous.forall(_.filter != editor.filter))
-        Catalog.search(editor).headOption.foreach(m => sheet.reveal(m.id))
       if (previous.flatMap(_.highlighted) != editor.highlighted)
         editor.highlighted.foreach(sheet.reveal)
     } else if (editor.browsing) {
@@ -600,7 +598,7 @@ private[waike] final class SettingsPanel(
     }
 
   private def pageBody: View[Edit] =
-    if (editor.searching) new SystemPages(form).search
+    if (editor.searching) new SearchPage(form).view
     else if (editor.browsing) new PlaylistPage(form).wallpapers
     else if (editor.pane == Pane.Folders) new PlaylistPage(form).files
     else if (editor.pane == Pane.Scenes) new PlaylistPage(form).scenes

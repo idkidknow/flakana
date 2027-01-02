@@ -239,6 +239,71 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.bar(left).trayLimit, 5)
   }
 
+  test("empty search follows the settings outline and keyboard navigation skips section headings") {
+    for (size <- Vector(full, Size(340, 460))) {
+      val h = new Harness(size)
+      h.key(Key.Find)
+      val pages = Page.values.toVector.filter(_.fields(left).nonEmpty)
+      val groups = pages.map(page => h.bounds("search-group-" + page.id))
+      assertEquals(groups.map(_.y), groups.map(_.y).sorted)
+      assert(h.sheet.bounds("search-group-review").isEmpty)
+      val start = groups.head
+      for (_ <- Page.Appearance.fields(left)) h.key(Key.Down)
+      val row = "match-wallpaper.source"
+      assertEquals(h.editor.highlighted, Some(row))
+      val before = h.bounds(row)
+      assert(before.bottom <= h.screen.panelBounds.h)
+      h.key(Key.Enter)
+      assertEquals(h.sheet.focused, Some("browse-wallpapers"))
+      h.key(Key.AltLeft)
+      assertEquals(h.sheet.focused, Some("settings-filter"))
+      assertEquals(h.bounds(row), before)
+      h.key(Key.Text("tray"))
+      assert(h.sheet.bounds("search-group-appearance").isEmpty)
+      h.click("clear-settings-filter")
+      assertEquals(h.bounds("search-group-appearance"), start)
+    }
+  }
+
+  test("search shows the live value, exact scope, key and lock without changing the setting") {
+    val h = new Harness(cfg =
+      base.copy(
+        language = Language.Chinese,
+        gui = GuiSettings(fixed = Set("modules.tray_size")),
+      )
+    )
+    def tip(key: String) = {
+      val id = "match-" + key
+      h.sheet.reveal(id)
+      val r = h.bounds(id)
+      for (x <- List(r.x + 1, r.right - 1)) {
+        h.sheet.move(Point(x, r.cy))
+        assertEquals(h.sheet.hovered, Some(id))
+      }
+      val tooltip = h.sheet.tooltip.get._1
+      assertEquals(tooltip.title, key)
+      tooltip.gestures
+    }
+    h.key(Key.Find)
+    h.key(Key.Text("托盘"))
+    assert(tip("modules.tray_apps").contains("模块 / 系统托盘 · 全局"))
+    assert(tip("modules.tray_size").contains("锁定规则 gui.fixed · modules.tray_size"))
+    assert(tip("modules.tray_limit").contains(s"模块 / 系统托盘 · $left · 跟随默认值"))
+    h.click("match-modules.tray_limit")
+    assertEquals(h.sheet.focused, Some("edit-modules.tray_limit"))
+    assert(h.editor.overrides.isEmpty)
+    h.key(Key.Right)
+    h.key(Key.AltLeft)
+    val changed = tip("modules.tray_limit")
+    assert(changed.contains(s"$left · 独立设置"))
+    assert(changed.contains(s"常驻图标上限 · ${h.state.bar(left).trayLimit}"))
+    h.key(Key.Escape)
+    h.edit(Edit.Screen(""))
+    h.key(Key.Find)
+    h.key(Key.Text("bar.width"))
+    assert(tip("bar.width").contains("侧栏 · 默认值"))
+  }
+
   test("a clicked search match remains selected and a compact sheet keeps its section menu") {
     val h = new Harness(Size(420, 560))
     h.key(Key.Find)

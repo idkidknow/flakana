@@ -58,12 +58,12 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
       tab(
         OsdTab.Display,
         Icons.sliders,
-        if (width < 514) words("Style", "外观") else words("Appearance", "外观与位置"),
+        if (width < 514) words("Style", "外观") else Catalog.osdDisplay(words),
       ),
       tab(
         OsdTab.Sources,
         Icons.list,
-        if (tiny) words("Sources", "来源") else words("Sources", "提示来源"),
+        if (tiny) words("Sources", "来源") else Catalog.osdSources(words),
       ),
       tab(OsdTab.Custom, Icons.terminal, words("Custom", "自定义")),
     ).pad(4).height(42).surface(p.surface, 13)

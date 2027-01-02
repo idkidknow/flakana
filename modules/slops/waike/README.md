@@ -288,7 +288,9 @@ Waike keeps up to 64 active ordinary notifications per app and 256 overall. When
 
 Waike treats TOML as read-only. The TOML configuration and saved JSON preferences must use UTF-8, with size limits of 4 MiB and 512 KiB respectively. Most edits apply immediately. **Ctrl+Z** and **Ctrl+Y** undo and redo changes.
 
-In Settings, **Ctrl+F** finds labels or TOML keys. Press **Alt+←** or click the back arrow to retrace your steps. Returning to search restores your query and selection. Choosing a section clears this history. **Esc** closes Settings, dismissing an open menu, search or unfinished form first. The **×** button closes Settings directly.
+In Settings, press **Ctrl+F** to browse by section. Type an English or Chinese label, a module name or a TOML key to rank results by relevance. Combine terms with spaces, as in `tray size`. Rows show current values. Per-display settings also show the display name and whether they follow defaults. Hover to see the TOML key, or search by key to see it inline.
+
+Use **↑** and **↓** to select a result. Press **Enter** or click the row to open the setting. Press **Alt+←** or click the back arrow to retrace your steps. Returning to search restores your query and selection. Choosing a section clears this history. **Esc** closes Settings, dismissing an open menu, search or unfinished form first. The **×** button closes Settings directly.
 
 Choose **Defaults** or a display on the **Sidebar**, **Modules** and **Wallpaper** pages. When space is tight, the display list moves into a dropdown. After you edit a default, the page title shows how many connected displays follow the changed settings. Hover over the count to see their names. Offline displays pick up the defaults they follow when they reconnect.
 

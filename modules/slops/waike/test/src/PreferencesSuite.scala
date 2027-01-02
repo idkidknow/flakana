@@ -52,6 +52,33 @@ class PreferencesSuite extends FunSuite {
     assertEquals(find("屏显 胶囊").head, "osd.gauge_style")
   }
 
+  test("search indexes the destination, distinguishes key queries and keeps each field unique") {
+    def search(query: String) = Catalog.search(opening.copy(filter = query))
+    def keys(query: String) = search(query).map(_.field.key)
+    val tray = search("托盘")
+    assertEquals(tray.map(_.id).distinct, tray.map(_.id))
+    assertEquals(tray.head.field.key, "modules.tray_apps")
+    assert(tray.forall(!_.showKey))
+    for (f <- Page.moduleFields(left, Module.Tray)) {
+      val row = tray.find(_.field.matches(f)).get
+      assertEquals(row.subpage.map(_.chinese), Some("系统托盘"))
+      assertEquals(
+        send(opening, row.open).pane,
+        waike.shell.preferences.Pane.Customize(Module.Tray),
+      )
+    }
+    assertEquals(keys("托盘 数量"), Vector("modules.tray_limit"))
+    assertEquals(keys("systray size"), Vector("modules.tray_size"))
+    assertEquals(keys("提示来源 麦克风").toSet, Set("osd.microphone", "osd.audio_input"))
+    assertEquals(keys("快捷设置 IPv4"), Vector("modules.network_address"))
+    assertEquals(keys("转场效果 时长"), Vector("wallpaper.duration_ms"))
+    assertEquals(keys("  "), keys(""))
+    assertEquals(keys("USER_NOT_A_SETTING"), Vector.empty)
+    assertEquals(keys("MODULES.TRAY_SIZE"), Vector("modules.tray_size"))
+    assert(search("modules.tray").forall(_.showKey))
+    assert(search("托盘 tray_limit").head.showKey)
+  }
+
   test("only selected images enter the playlist, and one undo restores the previous wallpaper") {
     val root = java.nio.file.Files.createTempDirectory("waike-wallpapers")
     val names = Vector("B.jpg", "a.PNG", ".secret.png", "notes.txt")

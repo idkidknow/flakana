@@ -52,6 +52,11 @@ object Page {
     if (module == Module.Tray) options :+ Fields.trayApps else options
   }
 
+  private lazy val modules = Module.values.iterator.flatMap { module =>
+    moduleFields(Fields.defaults, module).map(_.key -> module)
+  }.toMap
+  def moduleFor(key: String): Option[Module] = modules.get(key)
+
   private lazy val index = values.iterator.flatMap(page => page.fields("").map(_.key -> page)).toMap
   def containing(field: Field[?]): Page = index(field.key)
   def parse(value: String): Option[Page] = values.find(_.id.equalsIgnoreCase(value))
@@ -650,10 +655,7 @@ final case class Editor(
           if isPage(Page.Review) && reviewGroups.size > 1 && reviewGroups.exists(_._1 == scope) =>
         enter(Pane.Changes(scope))
       case Navigate(to, focus, display) =>
-        val module =
-          if (to != Page.Modules) None
-          else
-            Module.values.find(m => Page.moduleFields(fields, m).exists(f => focus.contains(f.key)))
+        val module = if (to == Page.Modules) focus.flatMap(Page.moduleFor) else None
         val destination =
           if (focus.contains(Fields.fixed.key)) Pane.Locks(None)
           else if (focus.contains(Fields.fixedOutputs.key))

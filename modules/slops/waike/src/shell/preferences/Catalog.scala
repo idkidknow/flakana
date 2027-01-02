@@ -53,8 +53,8 @@ private[waike] object Catalog {
     "modules.clock_12h" -> Title("12-hour clock", "12 小时制", Icons.clock),
     "modules.media_cover" -> Title("Album art", "专辑封面", Icons.music),
     "modules.stats_numbers" -> Title("CPU and RAM percentages", "显示 CPU 和内存百分比", Icons.pulse),
-    "modules.tray_limit" -> Title("Visible icons", "常驻图标上限", Icons.apps),
-    "modules.tray_size" -> Title("Icon size", "图标大小", Icons.apps),
+    "modules.tray_limit" -> Title("Visible icons", "常驻图标上限", Icons.apps, "数量 可见图标 limit count"),
+    "modules.tray_size" -> Title("Icon size", "图标大小", Icons.apps, "尺寸 图标尺寸"),
     "modules.tray_apps" -> Title(
       "Tray apps",
       "托盘应用",
@@ -229,19 +229,43 @@ private[waike] object Catalog {
   )
 
   def title(field: Field[?]): Title = titles(field.key)
+
+  val typography = Title("Fonts & icons", "字体与图标", Icons.edit)
+  val integrations = Title("Integrations", "系统集成", Icons.sliders)
+  val idle = Title("Idle and sleep", "空闲与睡眠", Icons.moon)
+  val osdDisplay = Title("Appearance", "外观与位置", Icons.sliders, "style 样式")
+  val osdSources = Title("Sources", "提示来源", Icons.list, "来源 source")
+
+  private def subsection(section: Page, field: Field[?]): Option[Title] = section match {
+    case Page.Modules => Page.moduleFor(field.key).map(name)
+    case Page.Osd if Fields.osdSources.contains(field) => Some(osdSources)
+    case Page.Osd if field != Fields.osd => Some(osdDisplay)
+    case Page.Wallpaper if field.key == Fields.defaults.wallpaperDuration.key =>
+      Some(title(Fields.defaults.wallpaperTransitions))
+    case Page.Appearance if Fields.typography.contains(field) => Some(typography)
+    case Page.Appearance if field == Fields.palettes => Some(title(Fields.scheme))
+    case Page.Services => Some(if (field.key.startsWith("idle.")) idle else integrations)
+    case Page.General if field == Fields.fixedOutputs => Some(title(Fields.fixed))
+    case _ => None
+  }
+
   def matchId(key: String): String = "match-" + key
-  final case class Match(section: Page, field: Field[?]) {
+  final case class Match(section: Page, field: Field[?], showKey: Boolean) {
+    val subpage = subsection(section, field)
     def id: String = matchId(field.key)
     def open: Edit = Edit.Navigate(section, Some(field.key), field.output)
   }
   def search(editor: Editor): Vector[Match] = {
     val tokens = editor.filter.toLowerCase(Locale.ROOT).split("\\s+").filter(_.nonEmpty)
+    val keyParts = tokens.filter(t => t.contains('.') || t.contains('_'))
     val matches = for {
       section <- Page.values.toVector
       field <- section.fields(editor.output)
-      keywords = s"${page(section).keywords} ${field.key} ${title(field).keywords}"
+      entry = Match(section, field, keyParts.exists(field.key.contains))
+      keywords =
+        s"${page(section).keywords} ${entry.subpage.fold("")(_.keywords)} ${field.key} ${title(field).keywords}"
       if tokens.forall(keywords.contains)
-    } yield Match(section, field)
+    } yield entry
     if (tokens.isEmpty) matches
     else
       matches.sortBy { entry =>
@@ -250,20 +274,21 @@ private[waike] object Catalog {
         if (names.contains(tokens.mkString(" "))) 0
         else if (tokens.forall(t => names.exists(_.startsWith(t)))) 1
         else if (tokens.forall(t => names.exists(_.contains(t)))) 2
-        else 3
+        else if (entry.subpage.exists(s => tokens.forall(s.keywords.contains))) 3
+        else 4
       }
   }
 
   def name(m: Module): Title = m match {
-    case Module.Launcher => Title("Main menu", "主菜单", Icons.overview)
+    case Module.Launcher => Title("Main menu", "主菜单", Icons.overview, "启动器 应用菜单 launcher")
     case Module.Workspaces => Title("Workspaces", "工作区", Icons.overview)
     case Module.Windows => Title("Windows", "窗口", Icons.windows)
     case Module.Clock => Title("Clock", "时钟", Icons.clock)
     case Module.Media => Title("Media", "媒体", Icons.music)
-    case Module.Stats => Title("Performance", "系统性能", Icons.pulse)
-    case Module.Tray => Title("System tray", "系统托盘", Icons.list)
+    case Module.Stats => Title("Performance", "系统性能", Icons.pulse, "资源占用 stats")
+    case Module.Tray => Title("System tray", "系统托盘", Icons.list, "托盘图标 通知区域 systray tray icons")
     case Module.Notifications => Title("Notifications", "通知", Icons.bell)
-    case Module.Status => Title("Quick settings", "快捷设置", Icons.sliders)
+    case Module.Status => Title("Quick settings", "快捷设置", Icons.sliders, "快设 控制中心 quick controls")
     case Module.Session => Title("Session", "会话", Icons.power)
   }
 
@@ -385,6 +410,24 @@ private[waike] object Catalog {
     case 0 => words("Off", "关闭")
     case 1 => valueName(pool.selected.head, words)
     case n => words(s"Random · $n", s"随机 · $n")
+  }
+
+  def summary(field: Field[?], p: Preferences, words: Labels): String = {
+    def count(n: Int, unit: String, zh: String): String =
+      words(if (n == 1) s"1 $unit" else s"$n ${unit}s", s"$n $zh")
+    field.get(p) match {
+      case g: Groups => count(g.all.size, "module", "个模块")
+      case list: Playlist => count(list.items.size, "image", "张壁纸")
+      case pool: Transitions => transitions(pool, words)
+      case apps: TrayApps =>
+        val priority = apps.priority.size
+        val hidden = apps.hidden.size
+        words(s"$priority priority · $hidden hidden", s"优先 $priority · 收起 $hidden")
+      case xs: Vector[?] if field == Fields.palettes => count(xs.size, "palette", "套配色")
+      case xs: Vector[?] if field == Fields.favorites || field == Fields.mutedApps =>
+        count(xs.size, "app", "个应用")
+      case _ => format(field, p, words)
+    }
   }
 
   def format(field: Field[?], p: Preferences, words: Labels): String = field.get(p) match {

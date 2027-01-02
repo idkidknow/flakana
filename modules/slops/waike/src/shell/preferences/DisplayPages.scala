@@ -50,7 +50,7 @@ private[preferences] final class DisplayPages(form: Form) {
         number(Fields.opacity, Limits.opacity),
         toggle(Fields.motion),
       ),
-      column(8)(section(words("Fonts & icons", "字体与图标")), group(Fields.typography.map(editText)*)),
+      column(8)(section(Catalog.typography(words)), group(Fields.typography.map(editText)*)),
     )
   )
 

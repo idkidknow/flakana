@@ -95,7 +95,7 @@ private[preferences] final class SystemPages(form: Form) {
           link("diagnostics", Icons.pulse, words("System diagnostics", "系统诊断"), Diagnose),
         ),
         column(8)(
-          section(words("Integrations", "系统集成")),
+          section(Catalog.integrations(words)),
           group(
             toggle(Fields.tray),
             toggle(Fields.audio),
@@ -105,7 +105,7 @@ private[preferences] final class SystemPages(form: Form) {
           ),
         ),
         column(8)(
-          section(words("Idle and sleep", "空闲与睡眠")),
+          section(Catalog.idle(words)),
           group(
             toggle(Fields.lockBeforeSleep),
             number(Fields.idleLock, Limits.idleSeconds, step = 30),
@@ -237,44 +237,5 @@ private[preferences] final class SystemPages(form: Form) {
       }
       scroll(column(gap)(sections*))
     }
-  }
-
-  def search: View[Edit] = {
-    val matches = Catalog.search(editor)
-    val selected = editor.highlightedIndex(matches)(_.id)
-    val results =
-      if (matches.isEmpty)
-        empty(Icons.search, words("No matching settings", "未找到设置"))
-      else
-        scroll(column(4)(matches.zipWithIndex.map { (entry, index) =>
-          val field = entry.field
-          val meta = Catalog.title(field)
-          val labelText = Catalog.page(entry.section)(words) + "   ·   " + field.key
-          val tail =
-            if (field.locked(prefs)) Icons.lock
-            else if (index == selected) Icons.enter
-            else Icons.right
-          widgets
-            .button(
-              entry.id,
-              entry.open,
-              if (index == selected) p.accent.opacity(.11f) else Color.Transparent,
-            )(
-              row(13)(
-                icon(meta.icon, 18, p.accent),
-                column(2)(label(meta(words), body, p.text), label(labelText, small, p.muted))
-                  .grow()
-                  .wrapHeight,
-                icon(tail, 16, p.muted),
-              ).pad(12, 0)
-            )
-            .height(54)
-        }*).keyed("results-" + editor.filter))
-    column(12)(
-      searchBox("settings-filter", editor.filter, words("Name or TOML key", "名称或 TOML 键名"))(
-        Filter.apply
-      ),
-      results,
-    ).grow()
   }
 }
