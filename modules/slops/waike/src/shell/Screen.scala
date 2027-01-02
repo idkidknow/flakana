@@ -573,7 +573,7 @@ private[waike] final class Screen(
       else {
         val action = scene.release(button, now)
         action match {
-          case Some(Message.Confirm(Some(_))) =>
+          case Some(Message.Confirm(Some(_)) | Message.Configure(preferences.Edit.RequestReset)) =>
             confirmGuard = scene.pointerPosition.map(_ -> (now + 400000000L))
           case _ => ()
         }

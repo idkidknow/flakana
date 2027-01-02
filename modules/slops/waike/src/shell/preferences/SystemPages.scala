@@ -1,8 +1,8 @@
 package waike.shell.preferences
 
-import waike.config.{Limits, Field, Fields, Group, Groups, Language, Preferences, TrayApps}
+import waike.config.{Limits, Field, Fields, Language}
 import waike.graphics.*
-import waike.shell.{Icons, TrayIcon}
+import waike.shell.Icons
 import waike.ui.View
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
@@ -208,72 +208,6 @@ private[preferences] final class SystemPages(form: Form) {
     )
   }
 
-  private def difference(field: Field[?], from: Preferences): String = {
-    lazy val before = Catalog.format(field, from, words)
-    lazy val after = Catalog.format(field, prefs, words)
-    (field.get(from), field.get(prefs)) match {
-      case _ if field.inherited(prefs) => words("Follow defaults", "跟随默认值")
-      case (a, b) if field.inherited(from) && a == b => words("Independent · ", "单屏独立 · ") + after
-      case (a: Groups, b: Groups) =>
-        val modules = (a.all ++ b.all).distinct
-        def where(g: Groups, m: waike.config.Module): String =
-          g.section(m).fold(words("Hidden", "隐藏")) { region =>
-            val caption = region match {
-              case Group.Start => words("Top", "顶部")
-              case Group.Center => words("Center", "中部")
-              case Group.End => words("Bottom", "底部")
-            }
-            caption + " " + (g(region).indexOf(m) + 1)
-          }
-        val moved = modules.filter(m => a.section(m) != b.section(m))
-        val changes = if (moved.nonEmpty) moved else modules.filter(m => where(a, m) != where(b, m))
-        changes
-          .map(m => s"${Catalog.name(m)(words)}   ${where(a, m)} → ${where(b, m)}")
-          .mkString("   ·   ")
-      case _ if field == Fields.favorites =>
-        val names = state.apps.iterator.map(app => app.id -> app.name).toMap
-        Catalog.pinChanges(from.settings.favorites, prefs.settings.favorites)(id =>
-          names.getOrElse(id, id.stripSuffix(".desktop"))
-        )
-      case (a: TrayApps, b: TrayApps) =>
-        val names =
-          state.items.flatMap(i => i.appId.map(_ -> TrayIcon.title(i, state))).toMap
-        def changes(title: String, before: Vector[String], after: Vector[String]) =
-          Option.when(before != after)(
-            title + "  " + Catalog.pinChanges(before, after)(id => names.getOrElse(id, id))
-          )
-        Vector(
-          changes(words("Priority", "优先显示"), a.priority, b.priority),
-          changes(words("Always hidden", "始终收起"), a.hidden, b.hidden),
-        ).flatten.mkString("   ·   ")
-      case _ if before == after => words("Updated · ", "已更新 · ") + after
-      case _ => s"$before  →  $after"
-    }
-  }
-
-  private def record(field: Field[?]): View[Edit] = {
-    val meta = Catalog.title(field)
-    val name = meta(words)
-    val id = SystemPages.reviewId(field)
-    val page = Page.containing(field)
-    val jump = Navigate(page, Some(field.key), field.output)
-    val action = mark(field)
-    val details = difference(field, prefs.configured)
-    val text = column(4)(
-      label(name, body, p.text),
-      label(details, small, p.muted),
-    ).wrapHeight.grow()
-    row(10)(
-      widgets
-        .button(id, jump)(
-          row(12)(icon(meta.icon, 17, p.accent), text).pad(6, 0)
-        )
-        .grow()
-        .tip(details),
-      action,
-    ).pad(10, 0).height(63).keyed("item-" + id)
-  }
-
   private def scopeHeader(scope: String, count: Int): View[Edit] = {
     val open = editor.reviewGroups.size > 1
     val name = reviewName(scope)
@@ -298,7 +232,7 @@ private[preferences] final class SystemPages(form: Form) {
       val sections = editor.reviewGroups.map { (scope, fields) =>
         val header = Option.when(editor.reviewScope.isEmpty)(scopeHeader(scope, fields.size))
         val warning = if (scope.isEmpty) lockWarning else None
-        val rows = group(fields.map(record)*)
+        val rows = buttonGroup(fields.map(field => new ReviewRow(form, field).view)*)
         column(5)((header.toVector ++ warning :+ rows)*).keyed("changes-" + scope)
       }
       scroll(column(gap)(sections*))

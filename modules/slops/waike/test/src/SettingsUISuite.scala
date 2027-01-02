@@ -1603,6 +1603,137 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
+  test(
+    "review previews the live reset result even when the display was pinned at the file default"
+  ) {
+    val h = new Harness(cfg = base.copy(language = Language.Chinese))
+    val width = Fields.output(left).width
+    h.edit(Edit.Inherit(width, false))
+    h.edit(Edit.Change(Fields.defaults.width, 61))
+    h.click("page-review")
+    def tip(id: String) = {
+      val r = h.bounds("review-bar.width/" + id)
+      h.sheet.move(Point(r.x + 20, r.cy))
+      h.sheet.tooltip.get._1
+    }
+    assertEquals(tip(left).title, "宽度 · 52 px")
+    assertEquals(tip(left).gestures, "还原后跟随默认值 · 61 px")
+    h.click("reset-bar.width/" + left)
+    assertEquals(h.state.bar(left).width, 61)
+    assert(width.inherited(h.editor.values))
+    h.key(Key.Undo)
+    h.edit(Edit.Inherit(Fields.output(right).width, true))
+    assertEquals(tip(right).title, "宽度 · 跟随 · 61 px")
+    assertEquals(tip(right).gestures, "还原为 47 px")
+    h.click("reset-page")
+    assert(h.editor.confirmReset)
+    h.click("confirm")
+    assertEquals(h.state.bar(left).width, 52)
+    assertEquals(h.state.bar(right).width, 47)
+    assert(h.editor.overrides.isEmpty)
+    h.key(Key.Undo)
+    assertEquals(h.editor.overrides.size, 3)
+  }
+
+  test("bulk reset can be cancelled and never follows a scope or contents change") {
+    for (size <- Vector(Size(320, 360), full)) {
+      val h = new Harness(size)
+      h.edit(Edit.Change(Fields.opacity, 70))
+      h.edit(Edit.Change(Fields.output(left).width, 60))
+      h.edit(Edit.Section(Page.Review))
+      val original = h.editor.values
+      h.click("reset-page")
+      assertEquals(h.sheet.focused, Some("cancel-reset"))
+      h.key(Key.Enter)
+      assert(!h.editor.confirmReset)
+      assertEquals(h.editor.values, original)
+      h.click("reset-page")
+      h.key(Key.Escape)
+      assert(!h.editor.confirmReset && h.editor.isPage(Page.Review))
+      h.click("reset-page")
+      h.click("review-scope-")
+      assertEquals(h.editor.reviewScope, Some(""))
+      assert(!h.editor.confirmReset)
+      h.edit(Edit.ResetAll)
+      assertEquals(h.editor.values, original)
+      h.click("reset-page")
+      h.key(Key.Undo)
+      assert(!h.editor.confirmReset)
+      h.edit(Edit.ResetAll)
+      assertEquals(h.state.theme.opacity, .7f)
+    }
+  }
+
+  test("review hover spans the card while restore and expand keep their own targets") {
+    for (size <- List(full, Size(340, 460))) {
+      val h = new Harness(size, base.copy(language = Language.Chinese))
+      h.edit(Edit.Change(Fields.opacity, 80))
+      h.edit(Edit.Change(Fields.favorites, Vector("probe.desktop")))
+      h.edit(Edit.Section(Page.Review))
+      val id = "review-theme.opacity/"
+      val reset = "reset-theme.opacity"
+      val r = h.bounds(id)
+      assertEquals(r, h.bounds("item-" + id))
+      for (x <- List(r.x + 1, h.bounds(reset).x - 4, r.right - 1)) {
+        h.sheet.move(Point(x, r.cy))
+        assertEquals(h.sheet.hovered, Some(id), s"$size $id at $x")
+      }
+      h.click(reset)
+      assert(h.editor.isPage(Page.Review))
+      assert(h.sheet.bounds(id).isEmpty)
+      val list = "review-launcher.favorites/"
+      h.click("expand-" + list)
+      assert(h.bounds("details-" + list).y >= h.bounds(list).bottom)
+    }
+  }
+
+  test("review summarizes a single moved module without counting shifted neighbours") {
+    val h = new Harness(cfg = base.copy(language = Language.Chinese))
+    h.click("page-modules")
+    h.edit(Edit.MoveModule(Module.Launcher, Some(Group.Center)))
+    h.click("page-review")
+    val row = "review-bar.modules/" + left
+    val r = h.bounds(row)
+    h.sheet.move(Point(r.x + 30, r.cy))
+    val summary = h.sheet.tooltip.get._1
+    assert(summary.title.contains("主菜单") && summary.title.contains("中部 2"))
+    assert(summary.gestures.contains("顶部 1"))
+    h.sheet.requestFocus("expand-" + row)
+    h.key(Key.Enter)
+    h.bounds("details-" + row)
+    h.key(Key.Enter)
+    assertEquals(h.sheet.bounds("details-" + row), None)
+  }
+
+  test("review expands structured changes independently, including equal-sized lists") {
+    val field = Fields.notificationRules
+    val initialRule = NotificationRule("Files")
+    val h = new Harness(cfg =
+      base.copy(services = base.services.copy(notificationRules = Vector(initialRule)))
+    )
+    h.edit(Edit.Change(field, Vector(initialRule.copy(sound = false))))
+    h.edit(Edit.Change(Fields.output(left).wallpaperPlaylist, Playlist(Vector(Background.Dunes))))
+    h.edit(Edit.Change(Fields.output(right).wallpaperPlaylist, Playlist(Vector(Background.Aurora))))
+    h.click("page-review")
+    val before = h.editor.values
+    val rule = "review-notifications.rules/"
+    val list = "review-wallpaper.playlist/"
+    h.click("expand-" + rule)
+    h.bounds("details-" + rule)
+    h.click("expand-" + list + left)
+    h.bounds("details-" + list + left)
+    assertEquals(h.sheet.bounds("details-" + list + right), None)
+    h.click("expand-" + rule)
+    assertEquals(h.sheet.bounds("details-" + rule), None)
+    h.click(list + left)
+    assert(h.editor.isPage(Page.Wallpaper))
+    h.key(Key.AltLeft)
+    h.bounds("details-" + list + left)
+    assertEquals(h.editor.values, before)
+    h.click("expand-" + list + left)
+    assertEquals(h.sheet.bounds("details-" + list + left), None)
+  }
+
   test("review groups defaults with global edits and keeps disabled or offline outputs distinct") {
     val h = new Harness()
     val offline = "HDMI-A-3"
@@ -1626,6 +1757,9 @@ class SettingsUISuite extends FunSuite {
     assertEquals(Settings.parse(text).bar.width, 64)
     assertEquals(Settings.parse(text).theme.opacity, .83f)
     h.click("reset-page")
+    assert(h.editor.confirmReset)
+    assertEquals(h.editor.reviewed.size, 2)
+    h.click("confirm")
     assert(h.editor.reviewed.isEmpty)
     assertEquals(h.state.bar(left).width, base.bar.width)
     assertEquals(h.state.bar(offline).width, 64)
@@ -1672,6 +1806,10 @@ class SettingsUISuite extends FunSuite {
       assertEquals(h.effects, copy)
       val previous = h.editor.values
       h.click("reset-page")
+      assertEquals(h.editor.values, previous)
+      assertEquals(h.sheet.focused, Some("cancel-reset"))
+      assert(h.bounds("cancel-reset").right <= h.bounds("confirm").x)
+      h.click("confirm")
       assertEquals(h.state.bar(right), base.display(right))
       assertEquals(h.state.bar(left).width, 62)
       assertEquals(h.editor.reviewScope, Some(right))
@@ -1701,17 +1839,21 @@ class SettingsUISuite extends FunSuite {
     assert(h.editor.blocksRestore(Fields.fixed))
     assert(!h.editor.blocksRestore(Fields.fixedOutputs))
     h.click("reset-gui.fixed")
+    assert(h.editor.isPage(Page.Review))
     assertEquals(h.state.bar(left).width, 66)
     h.edit(Edit.Change(Fields.output(right).margin, 13))
     val changed = h.editor.values
     h.click("review-scope-")
     assertEquals(h.editor.affectedDisplays, Vector(left, right))
     h.click("reset-page")
+    assert(!h.editor.confirmReset)
     h.edit(Edit.Restore(Fields.fixedOutputs))
     h.edit(Edit.ResetAll)
     assertEquals(h.editor.values, changed)
     h.key(Key.AltLeft)
     h.click("reset-page")
+    assertEquals(h.editor.values, changed)
+    h.click("confirm")
     assert(h.editor.overrides.isEmpty)
     assertEquals(h.state.settings.gui, gui)
     h.key(Key.Undo)

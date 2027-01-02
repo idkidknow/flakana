@@ -171,7 +171,8 @@ class PreferencesSuite extends FunSuite {
     assertEquals(load(switched).settings.theme.palettes, Vector(second, first))
     assertEquals(Fields.scheme.set(switched, first.id), p)
     assertEquals(Fields.scheme.set(p, "missing"), p)
-    assertEquals(send(Editor.start(p, left.name), ResetAll).values, initial)
+    val review = Editor.start(p, left.name, Page.Review)
+    assertEquals(send(send(review, RequestReset), ResetAll).values, initial)
     val changed = base.copy(theme = Theme(preset = "dawn"))
     assertEquals(load(p, changed).settings.theme.preset, "dawn")
     val data = ujson.read(PreferenceStore.encode(file, p))
@@ -363,7 +364,9 @@ class PreferencesSuite extends FunSuite {
     val e = send(send(opening, Change(Fields.radius, 10)), Change(right.margin, 12))
     val ready = send(e, PageReset)
     assertEquals(ready.values, right.margin.set(initial, 12))
-    val clear = send(ready, ResetAll)
+    val review = send(ready, Section(Page.Review))
+    assertEquals(send(review, ResetAll).values, ready.values)
+    val clear = send(send(review, RequestReset), ResetAll)
     assertEquals(clear.values, initial)
     assertEquals(send(clear, Undo).values, ready.values)
   }
@@ -748,11 +751,20 @@ fixed = ["modules.session_overview", "modules.show_volume"]
   test("review names an app moved within the pinned list without unrelated index shifts") {
     val old = Vector("a", "b", "c", "d")
     def summary(next: String*) =
-      Catalog.pinChanges(old, next.toVector)(_.toUpperCase(java.util.Locale.ROOT))
+      Catalog
+        .listChanges(old, next.toVector)(_.toUpperCase(java.util.Locale.ROOT))
+        .mkString("   ·   ")
     assertEquals(summary("b", "c", "a", "d"), "A  1 → 3")
     assertEquals(summary("d", "a", "b", "c"), "D  4 → 1")
     assertEquals(summary("a", "b", "c", "d"), "")
     assertEquals(summary("e", "a", "b", "d"), "+ E   ·   − C")
+  }
+
+  test("duplicate rules are counted separately when expanding changes") {
+    val rule = NotificationRule("Messages", delivery = Delivery.Quiet)
+    val both = Vector(rule, rule)
+    assertEquals(Catalog.listChanges(both, Vector(rule))(_.app), Vector("− Messages"))
+    assertEquals(Catalog.listChanges(Vector(rule), both)(_.app), Vector("+ Messages"))
   }
 
   test("TOML snippets are minimal, stable, escaped and independent of read-only baselines") {

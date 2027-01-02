@@ -35,6 +35,7 @@ private[waike] object SettingsPanel {
   }
 
   def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
+    case Key.Escape | Key.AltLeft if editor.confirmReset => Some(CancelReset)
     case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.popupMenu.nonEmpty =>
       Some(DismissMenu)
     case _ if editor.popupMenu.nonEmpty && key != Key.Undo && key != Key.Redo => None
@@ -141,6 +142,12 @@ private[waike] object SettingsPanel {
       position: Option[ViewPosition],
   ): Unit = {
     val prefs = editor.values
+    if (editor.confirmReset) {
+      if (!previous.exists(_.confirmReset)) sheet.requestFocus("cancel-reset", showRing = true)
+      return
+    }
+    if (previous.exists(e => e.confirmReset && e.visit == editor.visit) && sheet.focused.isEmpty)
+      sheet.requestFocus(if (editor.reviewed.isEmpty) "undo" else "reset-page", showRing = true)
     editor.popupMenu match {
       case Some(menu) =>
         if (previous.flatMap(_.popupMenu).isEmpty) {
@@ -178,6 +185,16 @@ private[waike] object SettingsPanel {
           }
         }
     }
+    previous
+      .filter(e =>
+        editor.reviewing && e.visit == editor.visit &&
+          e.expandedChanges != editor.expandedChanges
+      )
+      .foreach { old =>
+        editor.reviewed
+          .find(f => editor.changeExpanded(f) && !old.changeExpanded(f))
+          .foreach(f => sheet.reveal("details-" + SystemPages.reviewId(f)))
+      }
     if (editor.isPage(Page.Modules) && editor.moved != previous.flatMap(_.moved))
       editor.moved.foreach { moved =>
         val row = ListPages.rowKey(moved.module)
@@ -437,16 +454,35 @@ private[waike] final class SettingsPanel(
       .enabled(editor.redo.nonEmpty),
   ).height(titleButton).surface(p.surface, 12)
 
+  private def resetConfirmation: Vector[View[Edit]] = {
+    val count = editor.reviewed.size
+    val caption = editor.reviewScope match {
+      case Some("") => words(s"Reset $count in group", s"还原此组 $count 项")
+      case Some(_) => words(s"Reset $count on display", s"还原此屏 $count 项")
+      case None => words(s"Reset all $count", s"还原全部 $count 项")
+    }
+    val cancel = action("cancel-reset", words.cancel, CancelReset).height(34)
+    val confirm = widgets
+      .button("confirm", ResetAll, p.danger, 11)(
+        label(caption, Font(13, 650), p.danger.foreground, Align.Center).pad(if (tiny) 7 else 12, 0)
+      )
+      .height(34)
+      .tip(caption)
+    Option.when(wrapActions)(space).toVector ++ Vector(cancel, confirm)
+  }
+
   private def actions: Vector[View[Edit]] = {
+    if (editor.confirmReset) return resetConfirmation
     val exportChanges = Option.when(review && editor.reviewed.nonEmpty) {
       val caption =
         if (form.width >= (if (editor.reviewScope.isDefined) 640 else 536))
           words("Copy TOML", "复制 TOML")
         else ""
+      val target = editor.reviewScope.fold(words("All changes", "全部更改"))(reviewName)
       copyControl(
         "copy-toml",
         CopyTarget.Overrides,
-        words("Copy TOML  ·  Ctrl+C", "复制 TOML  ·  Ctrl+C"),
+        words(s"Copy TOML · $target · Ctrl+C", s"复制 TOML · $target · Ctrl+C"),
         caption,
       )
     }
@@ -460,12 +496,12 @@ private[waike] final class SettingsPanel(
       case _ => words("Reset page", "还原本页")
     }
     val reset =
-      if (review && !narrow) action("reset-page", name, ResetAll).height(34)
+      if (review && !narrow) action("reset-page", name, RequestReset).height(34)
       else
         symbol(
           "reset-page",
           Icons.reset,
-          if (review) ResetAll else PageReset,
+          if (review) RequestReset else PageReset,
           name,
           titleButton,
           p.muted,

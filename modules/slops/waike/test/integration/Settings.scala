@@ -182,6 +182,14 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       snap("favorites")
       click(140, 757)
       snap("review")
+      move(852, 242)
+      eventually("review hover covers the gaps on both sides of restore and stops at the divider") {
+        val image = frame()
+        val fill = image.rgb(600, 242)
+        image.near(300, 242, fill, 2) && image.near(809, 242, fill, 2) &&
+        image.near(852, 242, fill, 2) && !image.near(600, 302, fill, 10)
+      }
+      snap("review-hover")
       ctrl("c")
       val changes = toml(copied("copy local changes", "[theme]"))
       assert(changes.obj.keySet == Set("theme", "launcher", "outputs"))
@@ -198,6 +206,11 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
         text.contains("[outputs.") && !text.contains("[theme]") &&
         toml(text) == Obj("outputs" -> changes("outputs"))
       }
+      click(771, 132)
+      click(771, 132) // A double click on reset must not confirm it.
+      pause(450)
+      assert(outputs.obj.contains(secondary))
+      snap("review-confirm-display")
       click(771, 132)
       eventually("reset only the secondary display") {
         outputs == Obj() && value(local, "theme.opacity").contains(ujson.Num(96))
@@ -304,6 +317,11 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     eventually("restored changes page")((frame().rgb(98, 747) >> 8 & 255) >= 64)
     snap("restored")
     click(805, 132)
+    key("Escape")
+    assert(visible() && read(saved)("outputs").obj.nonEmpty)
+    click(805, 132)
+    snap("review-confirm-all")
+    click(743, 132)
     eventually("reset clears overrides")(read(saved)("outputs") == Obj())
     assert(read(saved)("settings") == Obj())
     eventually("reset applied on both outputs")(ready && visible())

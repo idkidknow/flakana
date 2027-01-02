@@ -16,12 +16,7 @@ private[preferences] final class RuleList(form: Form) {
   private val query = editor.ruleQuery.trim
   private val locked = field.locked(prefs)
 
-  private def mode(value: Delivery): String = value match {
-    case Delivery.Standard => words("Default", "常规")
-    case Delivery.Priority => words("Priority", "优先提醒")
-    case Delivery.Quiet => words("Inbox only", "仅通知中心")
-    case Delivery.Block => words("Block", "屏蔽")
-  }
+  private def mode(value: Delivery): String = Catalog.delivery(value, words)
 
   private def suggestion(app: String, name: String): View[Edit] = {
     val add = AddRule(app)
@@ -59,12 +54,7 @@ private[preferences] final class RuleList(form: Form) {
     val opened = draft || editor.selectedRule.contains(i)
     def change(value: NotificationRule): Edit =
       if (draft) CreateRule(value) else Change(field, rules.updated(i, value))
-    val level = r.urgency match {
-      case None => words("Any", "全部")
-      case Some(Urgency.Normal) => words("Normal", "普通")
-      case Some(Urgency.Low) => words("Low", "低")
-      case Some(Urgency.Critical) => words("Critical", "紧急")
-    }
+    val level = r.urgency.fold(words("Any", "全部"))(Catalog.urgency(_, words))
     val caption = (Vector(r.app) ++ Option.when(r.category.nonEmpty)(r.category) ++
       r.urgency.map(_ => level)).mkString(" · ")
     val muted = prefs.settings.services.muted(r.app)

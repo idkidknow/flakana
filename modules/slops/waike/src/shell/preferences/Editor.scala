@@ -125,7 +125,8 @@ enum Edit {
   case Change[A](field: Field[A], value: A)
   case Adjust(field: Field[Int], value: Int, gesture: Option[SliderGesture] = None)
   case Restore(field: Field[?])
-  case PageReset, ResetAll, Undo, Redo
+  case PageReset, RequestReset, CancelReset, ResetAll, Undo, Redo
+  case ToggleChange(field: Field[?])
   case Section(page: Page)
   case ReviewScope(scope: String)
   case Navigate(page: Page, reveal: Option[String] = None, display: Option[String] = None)
@@ -191,6 +192,8 @@ final case class Editor(
     trail: Vector[Location] = Vector.empty,
     popupMenu: Option[SettingsMenu] = None,
     defaultChanges: Vector[String] = Vector.empty,
+    expandedChanges: Set[(String, String)] = Set.empty,
+    confirmReset: Boolean = false,
     moved: Option[ModuleMove] = None,
     highlighted: Option[String] = None,
     filter: String = "",
@@ -235,6 +238,7 @@ final case class Editor(
   def reviewing: Boolean = page == Page.Review && (pane == Pane.Details || reviewScope.nonEmpty)
   // Global fields and display defaults share the top-level TOML tables.
   private def scopeOf(field: Field[?]): String = field.output.getOrElse("")
+  def changeExpanded(field: Field[?]): Boolean = expandedChanges(field.key -> scopeOf(field))
   lazy val reviewed: Vector[Field[?]] =
     reviewScope.fold(overrides)(scope => overrides.filter(f => scopeOf(f) == scope))
   lazy val reviewGroups = reviewed.groupBy(scopeOf).toVector.sortBy(_._1)
@@ -570,9 +574,16 @@ final case class Editor(
       case Restore(field) => commit(field.reset(values))
       case PageReset if blocksPageReset => this
       case PageReset => commit(values.restore(resetFields))
-      case ResetAll if reviewScope.nonEmpty =>
-        if (blocksPageReset) this else commit(values.restore(reviewed))
-      case ResetAll => remember(values.configured, None, now)
+      case ToggleChange(field) if reviewing && reviewed.exists(_.matches(field)) =>
+        val id = field.key -> scopeOf(field)
+        copy(expandedChanges =
+          if (changeExpanded(field)) expandedChanges - id else expandedChanges + id
+        )
+      case RequestReset if reviewing && reviewed.nonEmpty && !blocksPageReset =>
+        copy(confirmReset = true, merging = None)
+      case ResetAll if reviewing && confirmReset && !blocksPageReset =>
+        if (reviewScope.nonEmpty) commit(values.restore(reviewed))
+        else remember(values.configured, None, now)
       case CopyToOthers if page == Page.Bar || page == Page.Modules =>
         remember(copied(connected), None, now)
       case Undo if undo.nonEmpty =>
@@ -709,8 +720,11 @@ final case class Editor(
       case Back => back
       case _ => this
     }
+    // A confirmation is valid only for the next action on this visit and scope.
     val settled =
-      if (moved.nonEmpty && moved == updated.moved) updated.copy(moved = None) else updated
+      if (confirmReset) updated.copy(confirmReset = false)
+      else if (moved.nonEmpty && moved == updated.moved) updated.copy(moved = None)
+      else updated
     // A round trip through a related setting keeps the report until a value changes.
     val valid =
       if (settled.diagnosis != Diagnosis.Idle && settled.values != values)

@@ -337,8 +337,33 @@ private[waike] object Catalog {
       case Language.Chinese => "中文"
     }
 
+  def delivery(value: Delivery, words: Labels): String = value match {
+    case Delivery.Standard => words("Default", "常规")
+    case Delivery.Priority => words("Priority", "优先提醒")
+    case Delivery.Quiet => words("Inbox only", "仅通知中心")
+    case Delivery.Block => words("Block", "屏蔽")
+  }
+
+  def urgency(value: Urgency, words: Labels): String = value match {
+    case Urgency.Normal => words("Normal", "普通")
+    case Urgency.Low => words("Low", "低")
+    case Urgency.Critical => words("Critical", "紧急")
+  }
+
   // A single drag also shifts every intervening index.
-  def pinChanges(before: Vector[String], after: Vector[String])(name: String => String): String = {
+  def listChanges[A](old: Vector[A], current: Vector[A])(describe: A => String): Vector[String] = {
+    // Rules and shortcuts can contain identical entries.
+    def numbered(items: Vector[A]) = {
+      val seen = scala.collection.mutable.Map.empty[A, Int]
+      items.map { item =>
+        val n = seen.getOrElse(item, 0)
+        seen.update(item, n + 1)
+        (item, n)
+      }
+    }
+    def name(id: (A, Int)) = describe(id._1)
+    val before = numbered(old)
+    val after = numbered(current)
     val from = before.zipWithIndex.toMap
     val to = after.zipWithIndex.toMap
     val added = after.filterNot(from.contains).map(id => "+ " + name(id))
@@ -353,7 +378,7 @@ private[waike] object Catalog {
       single.fold(shifted)(Vector(_))
     }
     val order = moved.map(id => s"${name(id)}  ${from(id) + 1} → ${to(id) + 1}")
-    (added ++ removed ++ order).mkString("   ·   ")
+    added ++ removed ++ order
   }
 
   def transitions(pool: Transitions, words: Labels): String = pool.selected.size match {
