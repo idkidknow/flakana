@@ -320,7 +320,7 @@ private[waike] final class Screen(
         if (anchors.nonEmpty) sheet.restoreAnchor(if (network) "networks" else "inbox", anchors)
         val switching = last.exists(_.panel != popup.panel)
         val confirming = popup.panel == Panel.Session && popup.confirm != last.flatMap(_.confirm)
-        if (switching || confirming || (settings && state.editor.exists(_.fieldMenu.nonEmpty)))
+        if (switching || confirming || (settings && state.editor.exists(_.popupMenu.nonEmpty)))
           hideHint()
         if (!theme.motion || resized || progress != 1) settleFrame()
         else if (switching) {

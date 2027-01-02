@@ -109,6 +109,8 @@ final case class Preferences(
       },
     )
 
+  def follows(name: String, key: String): Boolean = name.nonEmpty && !keys(name)(key)
+
   private[config] def setBar(
       name: String,
       key: String,
@@ -118,8 +120,7 @@ final case class Preferences(
     val next = update(bar(name))
     if (name.isEmpty) {
       val outputs = settings.outputs.map { (n, current) =>
-        val keep = keys(n)(key)
-        n -> (if (keep) current else update(current))
+        n -> (if (follows(n, key)) update(current) else current)
       }
       copy(settings = settings.copy(bar = next, outputs = outputs))
     } else {
@@ -164,7 +165,7 @@ final class Field[A] private[config] (
   private[config] def distinctFromDefault(p: Preferences): Boolean =
     default.exists(_(p.settings.bar) != get(p))
   def inherited(p: Preferences): Boolean =
-    output.exists(n => n.nonEmpty && !p.keys(n)(key))
+    output.exists(p.follows(_, key))
   def inherit(p: Preferences): Preferences =
     if (locked(p)) p else follow.fold(p)(_(p))
   def pin(p: Preferences): Preferences =

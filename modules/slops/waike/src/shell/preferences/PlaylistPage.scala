@@ -41,7 +41,6 @@ private[preferences] final class PlaylistPage(form: Form) {
     val h = (cell * .55f).min(165).max(88)
     val rows = preview.wallpaperRows(output, choices, current, columns, h)(PickWallpaper.apply)
     scopedPage(
-      words("Display", "屏幕"),
       column(12)(
         (rows :+ link(
           "custom-source",
@@ -49,8 +48,7 @@ private[preferences] final class PlaylistPage(form: Form) {
           words("Enter a path or color", "输入路径或颜色"),
           Input(InputTarget.Source),
         ).enabled(!display.wallpaper.locked(prefs)))*
-      ),
-      wallpaper = true,
+      )
     )
   }
 
@@ -79,7 +77,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       }
     }.keyed("browse-wallpapers")
       .onClick(BrowseWallpapers)
-      .tip(words("Browse wallpapers", "浏览壁纸"))
+      .tip(words("Browse wallpapers", "浏览壁纸"), impactTip(display.wallpaper))
       .readOnly(fixedImage)
     def step(previous: Boolean) = symbol(
       if (previous) "wallpaper-prev" else "wallpaper-next",
@@ -110,18 +108,26 @@ private[preferences] final class PlaylistPage(form: Form) {
       label(detail, small, Color.White.opacity(.8f)),
       label(name(current), Font(16, 650), Color.White, keepEnd = true),
     ).wrapHeight.grow()
+    val pin = pinMark(display.wallpaperPlaying).map(_.surface(plate, 10))
+    val buttons = Vector(step(true), play, step(false))
+    val balance = Option.when(tiny && pin.nonEmpty)(box(28, 28))
     val controls = context(
       display.wallpaperPlaying,
-      row(6)(step(true), play, step(false))
-        .size(120, 40)
+      row(6)((pin.toVector ++ buttons ++ balance)*).wrapWidth
+        .height(40)
         .keyed(display.wallpaperPlaying.key)
-        .tip(words("Playback controls", "播放控制")),
+        .tip(words("Playback controls", "播放控制"), impactTip(display.wallpaperPlaying)),
     )
-    val footer =
-      if (tiny) column(7)(caption, controls).height(86)
-      else row(12)(caption, controls).height(43)
     val image = context(display.wallpaper, backdrop)
-    stack(image, column()(space, footer).pad(14, 12)).height(h).keyed(display.wallpaper.key)
+    val source = row(3)(
+      (pinMark(display.wallpaper).toVector :+ mark(display.wallpaper, false))*
+    ).wrapWidth.height(28).surface(p.base.opacity(.85f), 10)
+    val overlay =
+      if (tiny)
+        column()(space, row(6)(source, caption, box(32, 0)).height(43), space, controls)
+      else
+        column()(row()(source, space).height(28), space, row(12)(caption, controls).height(43))
+    stack(image, overlay.pad(14, 12)).height(h).keyed(display.wallpaper.key)
   }
 
   private def options: View[Edit] = {
@@ -159,14 +165,16 @@ private[preferences] final class PlaylistPage(form: Form) {
         .tip(text)
         .enabled(!locked)
     }
-    val titleRow = row(6)(
-      label(words("Playlist", "播放列表"), strong, p.text),
-      if (width > 498) label(items.size.toString, small, p.muted) else box(0, 0),
-      mark(display.wallpaperPlaylist, false),
-      space,
-    ).grow()
-    val controls = row(6)(
-      titleRow,
+    val field = display.wallpaperPlaylist
+    val titleRow = row(5)(
+      (pinMark(field).toVector ++ Vector(
+        label(words("Playlist", "播放列表"), strong, p.text),
+        if (width > 498) label(items.size.toString, small, p.muted) else box(0, 0),
+        mark(field, false),
+        space,
+      ))*
+    ).tip(title(field), impactTip(field))
+    val buttons = row(6)(
       symbol(
         "add-path",
         Icons.edit,
@@ -184,8 +192,11 @@ private[preferences] final class PlaylistPage(form: Form) {
         words("Images", "图片"),
         BrowseFolder(editor.folderText match { case "" => "~"; case path => path }),
       ),
-    ).height(36).keyed(display.wallpaperPlaylist.key)
-    context(display.wallpaperPlaylist, controls)
+    ).wrapWidth.height(36)
+    val controls =
+      if (tiny) column(4)(titleRow.height(30), buttons)
+      else row(6)(titleRow.grow(), buttons).height(36)
+    context(field, controls.keyed(field.key))
   }
 
   private def track(image: Background, i: Int): View[Edit] = {
@@ -234,7 +245,7 @@ private[preferences] final class PlaylistPage(form: Form) {
   }
 
   def view: View[Edit] = {
-    val tabs = displays(words("Display", "屏幕"), wallpaper = true)
+    val tabs = displays
     val heading = column(sectionGap)(player, options, addRow)
     val entries = items.zipWithIndex
     val emptyRow = label(words("Empty playlist", "播放列表为空"), body, p.muted, Align.Center).height(58)
@@ -471,7 +482,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       .tip(words("Replay", "重播"))
       .enabled(pool.selected.nonEmpty && state.theme.motion)
     val bulk = row(7)(
-      label(Catalog.transitions(pool, words), strong, p.text).grow(),
+      fieldLabel(field, caption = Catalog.transitions(pool, words)),
       mark(field, false),
       action("transitions-all", words("All", "全选"), Change(field, Transitions.all))
         .width(if (tiny) 48 else 68)
@@ -524,11 +535,11 @@ private[preferences] final class PlaylistPage(form: Form) {
         row(7)(line.map(choice)*).height(if (narrow && columns == 2) 41 else 50)
       }
       .toVector
-    scroll(
+    scopedPage(
       column(gap)(
         animation,
-        bulk,
-        column(6)(buttons*),
+        context(field, bulk),
+        context(field, column(6)(buttons*)),
         group(number(display.wallpaperDuration, Limits.wallpaperDuration, step = 100)),
       )
     )

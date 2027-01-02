@@ -265,14 +265,14 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     find("wallpaper.transitions")
     key("Return")
     pause(200)
-    click(822, 360)
+    click(822, 404)
     for (i <- 0 until 10) {
-      click(424 + i % 2 * 285, 420 + i / 2 * 56)
+      click(424 + i % 2 * 285, 464 + i / 2 * 56)
       pause(140)
     }
     snap("effects")
-    click(822, 360)
-    click(424, 420)
+    click(822, 404)
+    click(424, 464)
     back()
   }
 

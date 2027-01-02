@@ -290,7 +290,9 @@ Waike treats TOML as read-only. The TOML configuration and saved JSON preference
 
 In Settings, **Ctrl+F** finds labels or TOML keys. Press **Alt+←** or click the back arrow to retrace your steps. Returning to search restores your query and selection. Choosing a section clears this history. **Esc** closes Settings, dismissing an open menu, search or unfinished form first. The **×** button closes Settings directly.
 
-Hover over a setting name to see its TOML key and source. With a specific display selected, click the chain icon that appears on hover, right-click the setting or press **Shift+F10** to choose **Follow defaults** or **Independent**. Narrow layouts hide the leading icons and keep both right-click and keyboard access. **Display profiles** lists all overrides together.
+Choose **Defaults** or a display on the **Sidebar**, **Modules** and **Wallpaper** pages. When space is tight, the display list moves into a dropdown. After you edit a default, the page title shows how many connected displays follow the changed settings. Hover over the count to see their names. Offline displays pick up the defaults they follow when they reconnect.
+
+Hover over a setting name to see its TOML key and source. A broken chain marks an independent setting. With a display selected, click the chain icon, right-click the setting or press **Shift+F10** to choose **Follow defaults** or **Independent**. Open **… → Display profiles** to see independent settings grouped by display, jump to a setting or restore inheritance. The **…** menu also lets you set up an offline display. On the sidebar and module pages you can copy the layout or module settings to other connected displays.
 
 Editing a display value makes it independent. Even if you set it back to the same value as the default, later edits to the default in Settings leave it alone. **Follow defaults** applies the current default immediately. **Restore** reinstates the display value or inheritance specified by the TOML file. Click a lock to locate its rule.
 

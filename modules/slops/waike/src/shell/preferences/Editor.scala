@@ -106,7 +106,13 @@ enum Diagnosis {
 }
 
 final case class CopyFeedback(target: CopyTarget, ok: Boolean, until: Long)
-final case class FieldMenu(field: Field[?], anchor: MenuAnchor, module: Option[Module] = None)
+enum SettingsMenu(val anchor: MenuAnchor) {
+  case Inheritance(field: Field[?], at: MenuAnchor) extends SettingsMenu(at)
+  case Placement(module: Module, at: MenuAnchor) extends SettingsMenu(at)
+  case Displays(at: MenuAnchor) extends SettingsMenu(at)
+  case More(at: MenuAnchor) extends SettingsMenu(at)
+}
+
 final case class ModuleMove(module: Module, until: Long) {
   def strength(now: Long, motion: Boolean): Float =
     if (now >= until) 0f else if (!motion) 1f else ((until - now) / 380000000f).min(1f)
@@ -127,8 +133,8 @@ enum Edit {
   case Profiles, Submit
   case Locks(display: Option[String])
   case LocateLock(rule: LockRule)
-  case OpenField(menu: FieldMenu)
-  case DismissField
+  case OpenMenu(menu: SettingsMenu)
+  case DismissMenu
   case Inherit(field: Field[?], follow: Boolean)
   case Input(target: InputTarget)
   case Type(text: String)
@@ -183,7 +189,8 @@ final case class Editor(
     pane: Pane = Pane.Details,
     visit: Visit = new Visit,
     trail: Vector[Location] = Vector.empty,
-    fieldMenu: Option[FieldMenu] = None,
+    popupMenu: Option[SettingsMenu] = None,
+    defaultChanges: Vector[String] = Vector.empty,
     moved: Option[ModuleMove] = None,
     highlighted: Option[String] = None,
     filter: String = "",
@@ -519,16 +526,15 @@ final case class Editor(
             copy(diagnosis = Diagnosis.Complete(result, next))
           case _ => this
         }
-      case OpenField(menu) if menu.module.isDefined =>
-        if (
-          isPage(Page.Modules) && menu.field.matches(fields.groups) && !fields.groups.locked(values)
-        )
-          copy(fieldMenu = Some(menu), merging = None)
-        else this
-      case OpenField(menu)
-          if menu.field.output.contains(output) && output.nonEmpty &&
-            !menu.field.locked(values) =>
-        copy(fieldMenu = Some(menu), merging = None)
+      case OpenMenu(menu) =>
+        val allowed = menu match {
+          case SettingsMenu.Placement(_, _) =>
+            isPage(Page.Modules) && !fields.groups.locked(values)
+          case SettingsMenu.Inheritance(field, _) =>
+            field.output.contains(output) && output.nonEmpty && !field.locked(values)
+          case _ => page.scoped
+        }
+        if (allowed) copy(popupMenu = Some(menu), merging = None) else this
       case LocateLock(rule) =>
         enter(Pane.Locks(rule.output), focus = Some("lock-" + rule.key))
       case Profiles => enter(Pane.Profiles)
@@ -714,12 +720,22 @@ final case class Editor(
       if (valid.pane == Pane.Diagnostics && valid.diagnosis == Diagnosis.Idle)
         valid.copy(diagnosis = Diagnosis.Running(now))
       else valid
-    if (fieldMenu.nonEmpty) nextEditor.copy(fieldMenu = None)
-    else if (
-      nextEditor.pane == Pane.Effects &&
-      (pane != Pane.Effects || nextEditor.values != values || event == ReplayTransition)
-    ) preview(nextEditor)
-    else nextEditor
+    val dismissed = if (popupMenu.nonEmpty) nextEditor.copy(popupMenu = None) else nextEditor
+    val ready =
+      if (
+        dismissed.pane == Pane.Effects &&
+        (pane != Pane.Effects || dismissed.output != output || dismissed.values != values || event == ReplayTransition)
+      ) preview(dismissed)
+      else dismissed
+
+    // One action can change several defaults (e.g. pausing also freezes the current image).
+    val changed =
+      if (ready.output.nonEmpty || !ready.page.scoped) Vector.empty
+      else if (ready.values != values)
+        Fields.defaults.all.filter(_.differs(values, ready.values)).map(_.key)
+      else if (ready.visit != visit) Vector.empty
+      else defaultChanges
+    if (changed == defaultChanges) ready else ready.copy(defaultChanges = changed)
   }
 }
 

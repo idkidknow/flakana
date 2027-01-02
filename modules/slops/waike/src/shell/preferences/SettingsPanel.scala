@@ -11,8 +11,9 @@ private[waike] object SettingsPanel {
   def modulePreview(sheet: Scene[Message], editor: Editor, now: Long): Option[Module] =
     if (!editor.isPage(Page.Modules) || sheet.reordering) None
     else
-      editor.fieldMenu match {
-        case Some(menu) => menu.module
+      editor.popupMenu match {
+        case Some(SettingsMenu.Placement(module, _)) => Some(module)
+        case Some(_) => None
         case None =>
           editor.moved
             .filter(_.until > now)
@@ -34,9 +35,9 @@ private[waike] object SettingsPanel {
   }
 
   def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
-    case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.fieldMenu.nonEmpty =>
-      Some(DismissField)
-    case _ if editor.fieldMenu.nonEmpty && key != Key.Undo && key != Key.Redo => None
+    case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.popupMenu.nonEmpty =>
+      Some(DismissMenu)
+    case _ if editor.popupMenu.nonEmpty && key != Key.Undo && key != Key.Redo => None
     case Key.Enter if editing && editor.pane.isInstanceOf[Pane.Input] => Some(Submit)
     case Key.Undo | Key.Redo
         if editor.pane.isInstanceOf[Pane.Input] || editor.pane.isInstanceOf[Pane.Command] =>
@@ -140,31 +141,39 @@ private[waike] object SettingsPanel {
       position: Option[ViewPosition],
   ): Unit = {
     val prefs = editor.values
-    editor.fieldMenu match {
+    editor.popupMenu match {
       case Some(menu) =>
-        if (previous.flatMap(_.fieldMenu).isEmpty) {
-          val active = menu.module match {
-            case Some(module) =>
+        if (previous.flatMap(_.popupMenu).isEmpty) {
+          val active = menu match {
+            case SettingsMenu.Placement(module, _) =>
               val zone = Fields.output(editor.output).groups.get(prefs).section(module)
               ListPages.rowKey(module) + "-" + zone.fold("off")(_.toString)
-            case None => if (menu.field.inherited(prefs)) "field-follow" else "field-pin"
+            case SettingsMenu.Inheritance(field, _) =>
+              if (field.inherited(prefs)) "field-follow" else "field-pin"
+            case SettingsMenu.More(_) => "display-profiles"
+            case SettingsMenu.Displays(_) =>
+              "pick-display-" + editor.output
           }
           sheet.requestFocus(active, showRing = menu.anchor.keyboardFocus.nonEmpty)
+          if (sheet.focused.isEmpty) sheet.key(Key.Tab(false))
         }
         return
       case None =>
-        for (menu <- previous.flatMap(_.fieldMenu)) {
-          menu.module match {
-            case Some(module) =>
+        for (menu <- previous.flatMap(_.popupMenu) if previous.exists(_.visit == editor.visit)) {
+          menu match {
+            case SettingsMenu.Placement(module, _) =>
               sheet.requestFocus(
                 "move-" + ListPages.rowKey(module),
                 menu.anchor.keyboardFocus.nonEmpty,
               )
-            case None =>
+            case _ =>
               menu.anchor.keyboardFocus.foreach { id =>
                 sheet.requestFocus(id, showRing = true)
-                if (sheet.focused.isEmpty)
-                  sheet.requestFocus("edit-" + menu.field.key, showRing = true)
+                menu match {
+                  case SettingsMenu.Inheritance(field, _) if sheet.focused.isEmpty =>
+                    sheet.requestFocus("edit-" + field.key, showRing = true)
+                  case _ => ()
+                }
               }
           }
         }
@@ -305,13 +314,14 @@ private[waike] final class SettingsPanel(
   private val wrapActions =
     if (editor.reviewing) contentWidth < (if (editor.reviewScope.nonEmpty) 405 else 349)
     else
-      (editor.pane == Pane.Details || editor.pane
+      (editor.pane == Pane.Details || editor.pane == Pane.Profiles || editor.pane
         .isInstanceOf[Pane.Customize]) && contentWidth < 302
   private val headerHeight = titleHeight + (if (wrapActions) 39 else 0)
   private val errorHeight = if (state.saves.error.isDefined) 34 + gapY else 0f
   private val form = new Form(
     state,
     editor,
+    metrics,
     contentWidth - 9,
     height - 2 * vertical - headerHeight - gapY - errorHeight,
   )
@@ -510,14 +520,20 @@ private[waike] final class SettingsPanel(
     val size = if (compactTitle) 16 else if (narrow) 19 else 22
     val pageName = label(name, Font(size.toFloat, 680), p.text)
       .tip(if (editor.reviewScope.isDefined) name else "")
-    val title =
+    val headingText =
       if (!prefs.settings.gui.remember && !narrow && !review)
-        row(10)(pageName, label(words("Session only", "仅本次会话"), small, p.muted).grow()).grow()
-      else pageName.grow()
+        row(10)(pageName, label(words("Session only", "仅本次会话"), small, p.muted).grow())
+      else pageName
+    val title = defaultHint match {
+      case Some(hint) =>
+        column()(headingText, hint).wrapHeight.grow()
+      case None => headingText.grow()
+    }
     val close =
       symbol("settings-close", Icons.close, Close, words.close, titleButton, p.text, p.surface)
     val controls = editor.pane match {
       case Pane.Details | Pane.Customize(_) | Pane.Changes(_) => actions
+      case Pane.Profiles => Vector(history)
       case _ => Vector.empty
     }
     val inline = if (wrapActions) Vector.empty else controls
@@ -585,15 +601,15 @@ private[waike] final class SettingsPanel(
       )
       .grow()
     val panes = if (split) row(separation)(outline, page) else row()(page)
-    val body = panes.pad(edge, vertical).readOnly(editor.fieldMenu.nonEmpty)
-    val overlay = editor.fieldMenu.map { menu =>
+    val body = panes.pad(edge, vertical).readOnly(editor.popupMenu.nonEmpty)
+    val overlay = editor.popupMenu.map { menu =>
       val close = Rect(
         width - edge - titleButton,
         vertical + (titleHeight - titleButton) / 2,
         titleButton,
         titleButton,
       )
-      new FieldPopup(form, menu).view(Size(width, height), close)
+      new SettingsPopup(form, menu).view(Size(width, height), close)
     }
     stack((Vector(body) ++ overlay)*).map(Message.Configure.apply)
   }

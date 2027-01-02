@@ -118,7 +118,6 @@ private[preferences] final class DisplayPages(form: Form) {
       if (width < 525) column(gap)(diagram, controls)
       else row(12)(diagram.width(197), controls.grow()).height(131)
     scopedPage(
-      words("Display", "屏幕"),
       column(gap)(
         placement,
         group(
@@ -132,7 +131,7 @@ private[preferences] final class DisplayPages(form: Form) {
           words("Arrange modules", "排列与配置模块"),
           Navigate(Page.Modules),
         ),
-      ),
+      )
     )
   }
 }

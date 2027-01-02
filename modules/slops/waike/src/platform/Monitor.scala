@@ -175,8 +175,8 @@ private final class Monitor(
             ) =>
           IO.unit
         case Hit.Outside if down =>
-          if (session.model.editor.exists(_.fieldMenu.nonEmpty))
-            emit(Some(Message.Configure(Edit.DismissField)))
+          if (session.model.editor.exists(_.popupMenu.nonEmpty))
+            emit(Some(Message.Configure(Edit.DismissMenu)))
           else emit(Some(Message.Close))
         case Hit.Outside | Hit.Empty => IO.unit
         case _ => emit(screen.button(button, down), select, activate)

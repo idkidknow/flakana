@@ -94,7 +94,7 @@ private[preferences] final class ListPages(form: Form) {
         .height(50)
     }
     val apps = Option.when(m == Module.Tray)(trayApps)
-    scopedPage(words("Display", "屏幕"), column(gap)((Vector(options) ++ apps ++ link)*))
+    scopedPage(column(gap)((Vector(options) ++ apps ++ link)*))
   }
 
   private def trayApps: View[Edit] = {
@@ -256,7 +256,7 @@ private[preferences] final class ListPages(form: Form) {
       val move = widgets
         .menuButton(
           "move-" + key,
-          anchor => OpenField(FieldMenu(field, anchor, Some(module))),
+          anchor => OpenMenu(SettingsMenu.Placement(module, anchor)),
           curve = 9,
         )(
           if (dense) icon(Icons.swap, 16, p.muted)
@@ -316,11 +316,11 @@ private[preferences] final class ListPages(form: Form) {
       if (locked) block
       else block.dropTarget(key, whole = true)
     }
-    val heading = row(6)(label(title(field), body, p.text).grow(), mark(field))
+    val heading = row(6)(fieldLabel(field), mark(field))
       .height(28)
       .pad(Insets(0, 0, 9, 0))
     column(7)(
-      displays(words("Display", "屏幕")),
+      displays,
       context(field, heading),
       scroll(context(field, column(8)(cards*).keyed(field.key))),
     ).grow()

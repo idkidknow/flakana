@@ -10,6 +10,7 @@ import waike.shell.preferences.Edit.*
 private[preferences] final class Form(
     val state: Model,
     val editor: Editor,
+    val metrics: Metrics,
     val width: Float,
     val height: Float,
 ) {
@@ -130,8 +131,8 @@ private[preferences] final class Form(
       space,
     ).pad(8, 0).grow()
 
-  def scopedPage(caption: String, content: View[Edit], wallpaper: Boolean = false): View[Edit] =
-    column(10)(displays(caption, wallpaper), scroll(content)).grow()
+  def scopedPage(content: View[Edit]): View[Edit] =
+    column(10)(displays, scroll(content)).grow()
 
   def group(controls: View[Edit]*): View[Edit] = widgets.group(inset)(controls*)
 
@@ -192,8 +193,26 @@ private[preferences] final class Form(
 
   def context(field: Field[?], item: View[Edit]): View[Edit] =
     if (field.output.exists(_.nonEmpty) && !field.locked(prefs))
-      item.onContext(anchor => OpenField(FieldMenu(field, anchor)))
+      item.onContext(anchor => OpenMenu(SettingsMenu.Inheritance(field, anchor)))
     else item
+
+  // Custom controls (e.g. the wallpaper player) have no leading field icon.
+  def pinMark(field: Field[?]): Option[View[Edit]] = {
+    val info = new FieldInfo(field, prefs, words)
+    Option.when(info.editable && !info.inherited) {
+      val tip = info.tooltip(title(field))
+      widgets
+        .menuButton(
+          "pin-" + field.key,
+          at => OpenMenu(SettingsMenu.Inheritance(field, at)),
+          curve = 9,
+        )(
+          icon(Icons.unchain, 17, p.accent)
+        )
+        .size(28, 28)
+        .tip(tip.title, tip.gestures)
+    }
+  }
 
   def fieldLabel(
       field: Field[?],
@@ -211,31 +230,42 @@ private[preferences] final class Form(
         val help = if (tiny) paragraph(detail, small, p.muted) else label(detail, small, p.muted)
         column(2)(label(name, body, p.text), help).wrapHeight
       }
-    val hasIcon = !narrow && info.editable
+    val pinned = info.output.nonEmpty && !info.inherited
+    val hasIcon = info.editable && (!narrow || pinned)
     val content =
-      if (narrow) text.grow()
+      if (pinned && info.lock.nonEmpty)
+        row(11)(icon(Icons.unchain, 17, p.muted), text.grow()).grow()
+      else if (narrow && !hasIcon) text.grow()
       else if (!hasIcon) row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow()).grow()
       else {
         val glyph = Catalog.title(field).icon
         val chain = if (info.inherited) Icons.chain else Icons.unchain
-        val open = editor.fieldMenu.exists(_.field.matches(field))
+        val open = editor.popupMenu.exists {
+          case SettingsMenu.Inheritance(f, _) => f.matches(field)
+          case _ => false
+        }
         row()(box(28, 28), text.grow()).grow().value(if (open) 1 else 0).behind { (c, r, s) =>
           val t = s.hover.max(s.value)
           val x = r.x + 8.5f
           def square(size: Float) = Rect(x - size / 2, r.cy - size / 2, size, size)
           c.rect(square(27), p.accent.opacity(.11f * t), 9)
-          if (t < 1) c.icon(glyph, square(17 - 5 * t), p.muted.fade(1 - t))
-          if (t > 0) c.icon(chain, square(12 + 6 * t), p.accent.fade(t))
+          if (pinned) c.icon(chain, square(17 + t), p.accent)
+          else if (t < 1) c.icon(glyph, square(17 - 5 * t), p.muted.fade(1 - t))
+          if (!pinned && t > 0) c.icon(chain, square(12 + 6 * t), p.accent.fade(t))
         }
       }
     val hint = saveHint(state.saves.status(field, prefs))
     val labelView = content
       .keyed("label-" + field.key)
-      .tip(tip.title, Vector(tip.gestures, hint).filter(_.nonEmpty).mkString("\n"))
+      .tip(
+        tip.title,
+        Vector(tip.gestures, impactTip(field), hint).filter(_.nonEmpty).mkString("\n"),
+      )
     if (!hasIcon && toggle.isEmpty) labelView
     else
       labelView.pointerAction { (r, point) =>
-        if (hasIcon && point.x < r.x + 23) Some(OpenField(FieldMenu(field, MenuAnchor(point))))
+        if (hasIcon && point.x < r.x + 23)
+          Some(OpenMenu(SettingsMenu.Inheritance(field, MenuAnchor(point))))
         else toggle
       }
   }
@@ -424,66 +454,96 @@ private[preferences] final class Form(
   def reviewName(scope: String): String =
     if (scope.isEmpty) words("Global & defaults", "全局与默认值") else displayName(scope)
 
-  def displays(labelText: String, wallpaper: Boolean = false): View[Edit] = {
-    def name(n: String) = displayName(n)
-    val screens = if (output.isEmpty) "" +: this.screens else this.screens
-    val room = (width - (if (tiny) 90 else 179) - (screens.size - 1) * 5) / screens.size
-    val tabWidth =
-      (screens.iterator.map(n => name(n).length * 8f + 57).max.max(112)).min(188).min(room)
-    val selector =
-      if (tabWidth < (if (tiny) 85 else 105))
-        carousel("output", screens, output, name(output))(Screen.apply)
-          .surface(p.surface, 12)
-          .grow()
+  private def affected(keys: Vector[String]): Vector[String] =
+    state.connected.distinct.filter(name => keys.exists(prefs.follows(name, _)))
+
+  private def impact(n: Int): String =
+    words(if (n == 1) "Affects 1 display" else s"Affects $n displays", s"影响 $n 块屏幕")
+
+  def impactTip(field: Field[?]): String =
+    if (!field.output.contains("")) ""
+    else {
+      val names = affected(Vector(field.key))
+      (impact(names.size) +: names).mkString(" · ")
+    }
+
+  def defaultHint: Option[View[Edit]] = Option.when(
+    output.isEmpty && editor.page.scoped && (editor.pane == Pane.Details ||
+      editor.pane.isInstanceOf[Pane.Customize] || editor.pane == Pane.Effects || editor.browsing)
+  ) {
+    val keys = editor.defaultChanges
+    val changed = keys.nonEmpty
+    val names = if (changed) affected(keys) else state.connected.distinct
+    val count = names.size
+    val summary =
+      if (changed) impact(count)
       else
-        row(5)(screens.map { n =>
-          val active = output == n
-          val color = if (active) p.accent else p.muted
-          val changed = editor.overrides.exists(_.output.contains(n))
-          widgets
-            .button(
-              "output-" + n,
-              Screen(n),
-              if (active) p.accent.opacity(.15f) else p.surface,
-              11,
-            )(
-              row(6)(
-                icon(Icons.monitor, 15, color),
-                label(name(n), Font(13, 550), color, keepEnd = true).grow(),
-                if (changed) paint(6, 6)((c, r, _) => c.circle(r.cx, r.cy, 3, p.warm))
-                else box(0, 0),
-              ).pad(11, 0)
-            )
-            .width(tabWidth)
-            .tip(name(n))
-        }*).height(34)
-    val extra =
-      if (wallpaper) mark(display.wallpaper, false)
-      else if (state.connected.exists(_ != output)) {
-        val copy = editor.pane match {
-          case Pane.Customize(_) => words("Copy module settings to other displays", "复制模块设置到其他屏幕")
-          case _ => words("Copy layout to other displays", "复制布局到其他屏幕")
+        words(
+          if (count == 1) "1 display connected" else s"$count displays connected",
+          s"已连接 $count 块屏幕",
+        )
+    val settings = Fields.defaults.all.filter(f => keys.contains(f.key)).map(title)
+    val caption = (summary +: settings).mkString(" · ")
+    label(caption, small, if (changed) p.accent else p.muted)
+      .keyed("default-impact")
+      .tip(caption, names.mkString(" · "))
+  }
+
+  def displays: View[Edit] = {
+    val font = Font(13, 550)
+    val gap = if (tiny) 4f else 6f
+    val showIcons = !tiny
+    val extra = if (showIcons) 54f else 26f
+    def tabWidth(n: String) = metrics.width(displayName(n), font).ceil + extra
+    val defaultsWidth = tabWidth("")
+    val room = width - defaultsWidth - 34 - 2 * gap
+    val screenWidth = screens.iterator.map(tabWidth).maxOption.getOrElse(0f)
+    val tabsFit = screenWidth * screens.size + (screens.size - 1) * gap <= room
+    val changed = editor.overrides.flatMap(_.output).toSet
+    def tab(name: String, dropdown: Boolean = false): View[Edit] = {
+      val active = if (dropdown) output.nonEmpty else output == name
+      val tint = if (active) p.accent else p.muted
+      val caption =
+        if (dropdown && name.isEmpty) words("Display", "选择屏幕") else displayName(name)
+      val content = Vector(
+        Option.when(showIcons)(
+          icon(if (!dropdown && name.isEmpty) Icons.globe else Icons.monitor, 15, tint)
+        ),
+        Some(label(caption, font, tint, Align.Center, keepEnd = true).grow()),
+        Option.when(changed(name) && (!dropdown || name.nonEmpty))(
+          paint(6, 6)((c, r, _) => c.circle(r.cx, r.cy, 3, p.warm))
+        ),
+        Option.when(dropdown)(icon(Icons.down, 14, tint)),
+      ).flatten
+      val id = if (dropdown) "select-display" else "output-" + name
+      widgets
+        .menuButton[Edit](
+          id,
+          anchor => if (dropdown) OpenMenu(SettingsMenu.Displays(anchor)) else Screen(name),
+          if (active) p.accent.opacity(.15f) else p.surface,
+          11,
+        )(
+          row(if (tiny) 3 else 6)(content*).pad(if (tiny) 6 else 10, 0)
+        )
+        .height(34)
+        .tip(caption)
+    }
+    val choices =
+      if (tabsFit) screens.map(n => tab(n).width(screenWidth))
+      else Vector(tab(output, dropdown = true).width(room.min(232)))
+    val more = widgets
+      .menuButton("display-more", anchor => OpenMenu(SettingsMenu.More(anchor)), p.surface, 11)(
+        paint(18, 18) { (c, r, _) =>
+          for (i <- -1 to 1) c.circle(r.cx + i * 6, r.cy, 1.6f, p.text)
         }
-        symbol("copy-outputs", Icons.copy, CopyToOthers, copy, 32, p.muted, p.surface)
-          .enabled(editor.copied(state.connected) != prefs)
-      } else box(0, 0)
-    val text = if (tiny) box(0, 0).grow(.01f) else label(labelText, body, p.text).grow()
-    val hint = words("Defaults and display overrides", "默认值与单屏覆盖")
-    val tint = if (output.isEmpty) p.accent else p.muted
-    val profiles =
-      if (width >= 520 && screens.size <= 2 && tabWidth * screens.size <= width - 260)
-        widgets
-          .button("display-profiles", Profiles, p.surface, 11)(
-            row(6)(
-              icon(Icons.sliders, 16, tint),
-              label(words("Profiles", "屏幕配置"), Font(13, 550), tint),
-            ).pad(10, 0)
-          )
-          .wrapWidth
-          .height(32)
-          .tip(hint)
-      else symbol("display-profiles", Icons.sliders, Profiles, hint, 32, tint, p.surface)
-    row(7)(text, extra, profiles, selector).height(34).pad(Insets(0, 0, 9, 0))
+      )
+      .size(34, 34)
+      .tip(words("Display options", "更多屏幕选项"))
+    val used = if (tabsFit) (screenWidth + gap) * screens.size else room.min(232) + gap
+    val leading = Option.when(room - used > 68)(label(words("Display", "屏幕"), body, p.text).grow())
+    val buttons = if (leading.isDefined) choices else choices.map(_.grow())
+    val fields = leading.toVector ++ Vector(tab("").width(defaultsWidth)) ++ buttons :+ more
+    row(gap)(fields*).height(34).pad(Insets(0, 0, 9, 0))
   }
 
   def searchBox(id: String, text: String, placeholder: String)(change: String => Edit): View[Edit] =

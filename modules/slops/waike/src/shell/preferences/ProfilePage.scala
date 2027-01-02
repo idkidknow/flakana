@@ -1,9 +1,10 @@
 package waike.shell.preferences
 
-import waike.config.Fields
+import waike.config.{Field, Fields}
+import waike.graphics.*
 import waike.shell.Icons
 import waike.shell.preferences.Edit.*
-import waike.ui.View
+import waike.ui.{Insets, View}
 import waike.ui.View.*
 
 private[preferences] final class ProfilePage(form: Form) {
@@ -82,44 +83,74 @@ private[preferences] final class ProfilePage(form: Form) {
       .height(56)
       .tip(detail)
 
+  private def independent(field: Field[?], name: String): View[Edit] = {
+    val info = new FieldInfo(field, prefs, words)
+    val key = field.key + "/" + name
+    val destination = Page.containing(field)
+    val go = Navigate(destination, Some(field.key), Some(name))
+    val value = info.value
+    val labelText = title(field)
+    val source = if (field.changed(prefs)) words("Local", "本地") else "TOML"
+    val page = Catalog.page(destination)(words)
+    val detail = s"$page · $source"
+    val jump = widgets
+      .button("profile-" + key, go)(
+        row(10)(
+          if (tiny) box(0, 0) else icon(Catalog.title(field).icon, 17, p.muted),
+          column(2)(
+            label(labelText, body, p.text),
+            label(if (narrow) value else detail, small, p.muted),
+          ).wrapHeight.grow(),
+          if (narrow) box(0, 0) else label(value, body, p.text, Align.End).grow(.8f),
+          icon(Icons.right, 15, p.muted),
+        ).pad(if (tiny) 2 else inset, 0)
+      )
+      .grow()
+      .tip(s"$labelText · $value", s"$detail\n${field.key}")
+    val follow = info.lock match {
+      case Some(rule) =>
+        symbol("profile-lock-" + key, Icons.lock, LocateLock(rule), info.lockReason)
+      case None =>
+        val hint = info.follow + " · " + info.defaultValue
+        val action = Inherit(field, true)
+        if (narrow)
+          symbol("follow-" + key, Icons.chain, action, hint, 32, p.accent, p.base.opacity(.55f))
+        else
+          widgets
+            .button("follow-" + key, action, p.base.opacity(.55f), 10)(
+              row(6)(icon(Icons.chain, 15, p.accent), label(info.follow, small, p.accent))
+                .pad(10, 0)
+            )
+            .wrapWidth
+            .height(32)
+            .tip(hint)
+    }
+    row(5)(jump, follow).height(56).pad(Insets(0, 0, inset, 0))
+  }
+
   def profiles: View[Edit] = {
-    val choices = ("" +: screens).map { n =>
-      val yes = output == n
-      val tint = if (yes) p.accent else p.text
-      widgets
-        .button("choose-display-" + n, Screen(n))(
-          row(10)(
-            icon(if (n.isEmpty) Icons.globe else Icons.monitor, 18, tint),
-            label(displayName(n), body, tint).grow(),
-            icon(if (yes) Icons.check else Icons.right, 16, tint),
+    val groups = ("" +: screens).map { name =>
+      val fields =
+        if (name.isEmpty) Vector.empty else Fields.output(name).all.filterNot(_.inherited(prefs))
+      val current = output == name
+      val tint = if (current) p.accent else p.text
+      val n = fields.size
+      val summary =
+        if (name.isEmpty) ""
+        else if (n == 0) words("Follows defaults", "全部跟随")
+        else words(if (n == 1) "1 independent setting" else s"$n independent settings", s"$n 项独立设置")
+      val header = widgets
+        .button("choose-display-" + name, Screen(name))(
+          row(9)(
+            icon(if (name.isEmpty) Icons.globe else Icons.monitor, 18, tint),
+            label(displayName(name), strong, tint, keepEnd = true).grow(),
+            label(if (tiny && name.nonEmpty) n.toString else summary, small, p.muted),
+            icon(if (current) Icons.check else Icons.right, 16, tint),
           ).pad(inset, 0)
         )
         .height(46)
-    }
-    val custom = Option.when(output.nonEmpty) {
-      val rows = display.all.map { f =>
-        val local = !f.inherited(prefs)
-        switch(
-          "override-" + f.key,
-          title(f),
-          Catalog.format(f, prefs, words),
-          local,
-          Inherit(f, local),
-        )
-          .enabled(!f.locked(prefs))
-      }
-      column(8)(
-        section(words("Overrides · ", "单屏覆盖 · ") + output),
-        paragraph(
-          words(
-            "Turn off to follow the defaults. Turn on to keep the current value.",
-            "关闭时跟随默认值，开启时保留当前值。",
-          ),
-          small,
-          p.muted,
-        ),
-        group(rows*),
-      )
+        .tip(displayName(name), summary)
+      group((header +: fields.map(independent(_, name)))*)
     }
     val add = link(
       "add-display",
@@ -127,7 +158,7 @@ private[preferences] final class ProfilePage(form: Form) {
       words("Set up an offline display", "配置离线屏幕"),
       Input(InputTarget.Connector),
     )
-    scroll(column(gap)((Vector(group(choices*), add) ++ custom)*))
+    scroll(column(gap)((groups :+ add)*))
   }
 
   def locks(scope: Option[String]): View[Edit] = {
