@@ -1,7 +1,25 @@
 package waike.shell.preferences
 
-import waike.config.Limits
-import waike.shell.{CustomOsd, Labels, Model}
+import waike.config.{Limits, Preferences}
+import waike.shell.{
+  BuiltinSource,
+  ChoiceSource,
+  CustomOsd,
+  Labels,
+  LevelSource,
+  Model,
+  ToggleSource,
+}
+
+/** Show every layout even with its sources off. Only enabled sources can play on screen. */
+enum OsdSample(val kind: OsdKind, sources: Vector[BuiltinSource]) {
+  case Gauge extends OsdSample(OsdKind.Gauge, LevelSource.values.toVector)
+  case Toggle extends OsdSample(OsdKind.Toggle, ToggleSource.values.toVector)
+  case Choice extends OsdSample(OsdKind.Choice, ChoiceSource.values.toVector)
+
+  def source(prefs: Preferences): BuiltinSource =
+    sources.find(_.field.get(prefs)).getOrElse(sources.head)
+}
 
 /** Switching kinds restores the last edit for that example, including incomplete input. */
 final case class OsdComposer(

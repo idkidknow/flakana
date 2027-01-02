@@ -21,6 +21,26 @@ class PreferencesSuite extends FunSuite {
   private def load(p: Preferences, cfg: Settings = base) =
     PreferenceStore.decode(file, cfg, PreferenceStore.encode(file, p))
 
+  test(
+    "OSD duration edits use seconds and round-trip every millisecond without changing TOML units"
+  ) {
+    import waike.shell.preferences.InputTarget
+    val field = Fields.osdDurationMs
+    val input = InputTarget.Number(field, Limits.osdDurationMs)
+    for (ms <- Limits.osdDurationMs)
+      assertEquals(InputTarget.number(field, InputTarget.seconds(ms)), Some(ms))
+    assertEquals(InputTarget.seconds(1450), "1.45")
+    assertEquals(InputTarget.seconds(5000), "5")
+    assertEquals(InputTarget.number(field, ".3"), Some(300))
+    for (s <- List("", ".", "5.001", "0.299", "1.2345", "1.2.3", "-1", "1e0", "1423"))
+      assert(!input.valid(s, initial, ""), s)
+    assertEquals(InputTarget.number(Fields.osdWidth, "1.45"), None)
+    val p = field.set(initial, 1423)
+    assertEquals(input.initial(p, ""), "1.423")
+    assertEquals(Overrides.toml(p), "[osd]\nduration_ms = 1423")
+    assertEquals(load(p), p)
+  }
+
   test("settings can be toggled and each settings page has an offline preview") {
     assertEquals(Cli.parse(List("--toggle", "settings")).operation, Operation.Command("Settings"))
     for (page <- Page.values)

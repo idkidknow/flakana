@@ -382,17 +382,17 @@ object Fields {
     osdBrightness,
     osdKeyboardBacklight,
     osdTouchpad,
-    osdDoNotDisturb,
     osdKeyboardLayout,
     osdInputMethod,
+    osdDoNotDisturb,
   )
   val osdFields: Vector[Field[?]] = Vector(osd) ++ osdSources ++ Vector(
     osdOutput,
     osdPosition,
     osdMargin,
-    osdGaugeStyle,
-    osdWidth,
     osdDurationMs,
+    osdWidth,
+    osdGaugeStyle,
     osdPercentage,
   )
   // Resolve custom palette names only after their definitions have loaded.

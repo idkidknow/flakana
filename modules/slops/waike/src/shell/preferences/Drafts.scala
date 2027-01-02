@@ -11,7 +11,7 @@ enum InputTarget {
 
   def valid(text: String, p: Preferences, output: String): Boolean = this match {
     case Text(f) => f.accepts(text)
-    case Number(_, bounds) => text.toIntOption.exists(bounds.contains(_))
+    case Number(f, bounds) => InputTarget.number(f, text).exists(bounds.contains(_))
     case Connector => Fields.connector(text)
     case Pin => Fields.validText(text) && !p.settings.favorites.contains(text)
     case Mute => NotificationRule.validSource(text) && !p.settings.services.muted(text)
@@ -27,11 +27,29 @@ enum InputTarget {
 
   def initial(p: Preferences, name: String): String = this match {
     case Text(f) => f.get(p)
+    case Number(Fields.osdDurationMs, _) => InputTarget.seconds(Fields.osdDurationMs.get(p))
     case Number(f, _) => f.get(p).toString
     case Source => p.bar(name).wallpaper.source
     case RuleApp(i) => p.settings.services.notificationRules(i).app
     case _ => ""
   }
+}
+
+object InputTarget {
+  // The OSD editor uses decimal seconds, while its field and TOML store whole milliseconds.
+  def seconds(ms: Int): String = (ms / 1000d).toString.stripSuffix(".0")
+
+  def number(field: Field[Int], text: String): Option[Int] =
+    if (field != Fields.osdDurationMs) text.toIntOption
+    else {
+      val (whole, suffix) = text.trim.span(c => c >= '0' && c <= '9')
+      val fraction = suffix.stripPrefix(".")
+      if (
+        (suffix.nonEmpty && !suffix.startsWith(".")) || fraction.length > 3 ||
+        !fraction.forall(c => c >= '0' && c <= '9') || (whole.isEmpty && fraction.isEmpty)
+      ) None
+      else (whole + fraction.padTo(3, '0')).toIntOption
+    }
 }
 
 enum Destination {

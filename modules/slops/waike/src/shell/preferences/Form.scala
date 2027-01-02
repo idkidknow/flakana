@@ -3,7 +3,7 @@ package waike.shell.preferences
 import waike.config.{Field, Fields}
 import waike.graphics.*
 import waike.shell.{Icons, Model, SaveStatus}
-import waike.ui.{Insets, MenuAnchor, Widgets, View}
+import waike.ui.{Insets, MenuAnchor, Tooltip, Widgets, View}
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
@@ -126,10 +126,12 @@ private[preferences] final class Form(
       current: A,
       tabs: Vector[(A, String, String)],
   )(select: A => Edit): View[Edit] = {
+    val dense = compactTitle && tabs.size > 2
+    val font = Font(if (dense) 11 else if (compactTitle) 12 else 13, 650)
     val options = tabs.map { (value, path, caption) =>
       val active = current == value
       val tone = if (active) p.accent else p.muted
-      val text = label(caption, Font(if (compactTitle) 12 else 13, 650), tone, Align.Center)
+      val text = label(caption, font, tone, Align.Center)
       val face = if (width < 514) text else row(7)(icon(path, 16, tone), text).wrapWidth
       widgets
         .button(
@@ -140,7 +142,7 @@ private[preferences] final class Form(
         )(face)
         .grow()
     }
-    row(3)(options*).pad(4).height(42).surface(p.surface, 13)
+    row(if (dense) 1 else 3)(options*).pad(if (dense) 2 else 4, 4).height(42).surface(p.surface, 13)
   }
 
   def tabBar[A](
@@ -256,6 +258,14 @@ private[preferences] final class Form(
     }
   }
 
+  def describeField(field: Field[?], tip: Tooltip, control: View[Edit]): View[Edit] = {
+    val hint = saveHint(state.saves.status(field, prefs))
+    control.tip(
+      tip.title,
+      Vector(tip.gestures, impactTip(field), hint).filter(_.nonEmpty).mkString("\n"),
+    )
+  }
+
   def fieldLabel(
       field: Field[?],
       detail: String = "",
@@ -294,13 +304,7 @@ private[preferences] final class Form(
           if (!pinned && t > 0) c.icon(chain, square(12 + 6 * t), p.accent.fade(t))
         }
       }
-    val hint = saveHint(state.saves.status(field, prefs))
-    val labelView = content
-      .keyed("label-" + field.key)
-      .tip(
-        tip.title,
-        Vector(tip.gestures, impactTip(field), hint).filter(_.nonEmpty).mkString("\n"),
-      )
+    val labelView = describeField(field, tip, content.keyed("label-" + field.key))
     if (!hasIcon && toggle.isEmpty) labelView
     else
       labelView.pointerAction { (r, point) =>
@@ -352,6 +356,8 @@ private[preferences] final class Form(
       context(field, stack(button).height(if (detail.nonEmpty) 64 else 55).keyed(field.key))
     }
   }
+
+  val numberWidth = (width * .53f).min(316)
 
   def number(
       field: Field[Int],
@@ -416,7 +422,7 @@ private[preferences] final class Form(
     setting(
       field,
       if (stacked) controls.enabled(allow)
-      else controls.enabled(allow).width((width * .53f).min(316)),
+      else controls.enabled(allow).width(numberWidth),
       detail = detail,
       stacked = stacked,
       caption = caption,

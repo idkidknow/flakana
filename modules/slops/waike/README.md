@@ -108,7 +108,11 @@ Waike shows one OSD at a time. Repeated adjustments update it in place and resta
 
 Under `[osd]`, `width` sets the fixed width of gauges. Text, toggles and choices fit their contents up to that limit. The panel resizes from the center when the message changes. Turning off animations makes the change immediate.
 
-In **Settings → OSD → Appearance**, cycle through examples against the current wallpaper. **Preview on screen** shows a sample on the selected display without changing any device. You can also set `gauge_style` under `[osd]`.
+In **Settings → OSD → Appearance**, choose a gauge, toggle or choice example. Changing the gauge style or **Show value** switches the preview back to a gauge. Enter the duration in seconds with up to three decimal places. TOML still uses milliseconds, so 1.45 seconds corresponds to `duration_ms = 1450`.
+
+The display shown below the preview is where the sample will appear. If the selected display is offline or its sidebar is disabled, the preview uses the display hosting Settings. **Preview** leaves device state unchanged. Use **Sources** to preview individual devices.
+
+You can also set `gauge_style` under `[osd]`.
 
 - `"value"` (default) shows a large number on the right, with the label and bar on the left.
 - `"card"` puts the label and number above a continuous bar.
@@ -118,7 +122,7 @@ Turn off **Show value** (`percentage = false`) to hide the number and unit on al
 
 #### Built-in sources
 
-Use **Sources** to enable and preview each source individually. All the following `[osd]` switches default to on. Initial snapshots and reconnections are silent. Turning off an OSD leaves the corresponding device and controls available.
+In **Sources**, click a row to toggle its OSD. Hover over the play icon beside the switch to see the sample and target display. Click the icon to preview an enabled source without changing the device. All the following `[osd]` switches default to on. Initial snapshots and reconnections are silent. Turning off an OSD leaves the corresponding device and controls available.
 
 If an enabled source needs a service that is off, follow the link to its setting. The page also tells you when niri is disconnected, only one keyboard layout is configured or no keyboard backlight was detected. You can enable a source in advance and preview it with sample data.
 

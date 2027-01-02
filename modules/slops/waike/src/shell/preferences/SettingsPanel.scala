@@ -238,6 +238,11 @@ private[waike] object SettingsPanel {
           val row = "open-rule-" + previousRule.get.min(last)
           val id = if (sheet.bounds(row).isDefined) row else "rule-search"
           sheet.restore(saved.copy(focus = Some(id)))
+        } else if (editor.isPage(Page.Osd) && editor.osdTab == OsdTab.Sources) {
+          val focus = saved.focus.map { id =>
+            if (sheet.bounds(id).isDefined) id else OsdPage.returnFocus(id, prefs)
+          }
+          sheet.restore(saved.copy(focus = focus))
         } else sheet.restore(saved)
         return
       case _ => ()

@@ -1153,9 +1153,14 @@ class SettingsUISuite extends FunSuite {
     val history = h.editor.undo
     h.click("osd-preview")
     assertEquals(h.state.indicator.map(_.source), Some(LevelSource.Speaker))
-    h.click("next-osd-sample")
+    h.click("osd-sample-toggle")
     h.click("osd-preview")
-    assertEquals(h.state.indicator.map(_.source), Some(LevelSource.Microphone))
+    assertEquals(h.state.indicator.map(_.source), Some(ToggleSource.Touchpad))
+    h.click("osd-sample-choice")
+    h.click("osd-preview")
+    assertEquals(h.state.indicator.map(_.source), Some(ChoiceSource.AudioOutput))
+    h.click("osd-sample-gauge")
+    assertEquals(h.editor.undo, history)
     h.click("osd-tab-Sources")
     val sources = LevelSource.values.toVector ++ ToggleSource.values ++ ChoiceSource.values
     assertEquals(sources.map(_.field).toSet, Fields.osdSources.toSet)
@@ -1178,6 +1183,139 @@ class SettingsUISuite extends FunSuite {
     assert(h.state.settings.services.indicators.brightness)
     h.click("reset-page")
     assert(h.editor.overrides.isEmpty)
+  }
+
+  test("OSD preview follows gauge edits, but not shared settings or disabled source events") {
+    import preferences.OsdSample
+    val h = new Harness()
+    h.click("page-osd")
+    h.click("osd-sample-toggle")
+    h.click("edit-osd.gauge_style")
+    assertEquals(h.editor.osdSample, OsdSample.Gauge)
+    assert(h.editor.undo.isEmpty)
+    h.click("osd-sample-choice")
+    h.click("more-osd.width")
+    assertEquals(h.editor.osdSample, OsdSample.Choice)
+    h.click("osd.gauge_style-Card")
+    assertEquals(h.editor.osdSample, OsdSample.Gauge)
+    h.click("osd-sample-toggle")
+    h.click("edit-osd.percentage")
+    assertEquals(h.editor.osdSample, OsdSample.Gauge)
+    h.click("osd-sample-choice")
+    h.key(Key.Undo)
+    assertEquals(h.editor.osdSample, OsdSample.Gauge)
+    h.click("osd-sample-toggle")
+    h.key(Key.Redo)
+    assertEquals(h.editor.osdSample, OsdSample.Gauge)
+    h.click("osd-sample-toggle")
+    h.click("reset-osd.gauge_style")
+    assertEquals(h.editor.osdSample, OsdSample.Gauge)
+    assert(h.state.indicator.isEmpty)
+    h.edit(Edit.Change(Fields.osdSpeaker, false))
+    h.click("osd-preview")
+    assertEquals(h.state.indicator.map(_.source), Some(LevelSource.Microphone))
+    LevelSource.values.foreach(s => h.edit(Edit.Change(s.field, false)))
+    h.click("osd-preview")
+    assert(h.state.indicator.isEmpty)
+    h.click("osd-sample-choice")
+    h.click("osd-preview")
+    assertEquals(h.state.indicator.map(_.source), Some(ChoiceSource.AudioOutput))
+  }
+
+  test("OSD preview shows the actual host and reports offline or hidden target fallbacks") {
+    val h = new Harness(cfg = base.copy(language = Language.English))
+    h.click("page-bar")
+    h.click("output-" + right)
+    h.click("page-osd")
+    def preview(target: String): String = {
+      val r = h.bounds("osd-preview-target")
+      h.sheet.move(Point(r.cx, r.cy))
+      val hint = h.sheet.tooltip.get._1.title
+      assert(hint.endsWith(target), hint)
+      h.click("osd-preview")
+      assertEquals(h.state.indicator.map(_.output), Some(target))
+      hint
+    }
+    assertEquals(h.editor.output, right)
+    preview(left)
+    h.edit(Edit.Change(Fields.osdOutput, right))
+    preview(right)
+    h.state = h.state.copy(connected = Vector(left))
+    h.layout()
+    assert(preview(left).contains("Offline"))
+    h.state = h.state.copy(connected = Vector(left, right))
+    h.edit(Edit.Change(Fields.output(right).enabled, false))
+    assert(preview(left).contains("Sidebar off"))
+    assertEquals(h.state.settings.services.indicators.output, right)
+  }
+
+  test("OSD display controls stay reachable in both compact and wide layouts") {
+    for (size <- List(Size(320, 360), Size(420, 480), Size(600, 800), full)) {
+      val h = new Harness(size)
+      h.edit(Edit.Section(Page.Osd))
+      val panel = h.screen.panelBounds.size.bounds
+      for (
+        key <- List(
+          "osd-sample-gauge",
+          "osd-sample-toggle",
+          "osd-sample-choice",
+          "osd-preview-target",
+          "osd-preview",
+          "edit-osd.duration_ms",
+          "osd.gauge_style-Capsule",
+          "edit-osd.percentage",
+        )
+      ) {
+        h.sheet.reveal(key)
+        val r = h.bounds(key)
+        assert(
+          r.w > 0 && r.h > 0 && r.x >= 0 && r.right <= panel.right && r.y >= 0 && r.bottom <= panel.bottom,
+          s"$size $key $r in $panel",
+        )
+      }
+    }
+  }
+
+  test("OSD source labels and tracks share one row, with separate preview and reset actions") {
+    for (size <- List(full, Size(420, 480), Size(320, 360))) {
+      val h = new Harness(size, base.copy(language = Language.English))
+      h.edit(Edit.Section(Page.Osd))
+      h.edit(Edit.Change(Fields.osdOutput, right))
+      h.click("osd-tab-Sources")
+      val source = LevelSource.Speaker
+      val field = source.field
+      val id = "edit-" + field.key
+      val play = "preview-" + source.key
+      val label = "label-" + field.key
+      h.sheet.reveal(field.key)
+      val r = h.bounds(field.key)
+      assertEquals(h.bounds(id), r)
+      val button = h.bounds(play)
+      assert(button.right < r.right - 42)
+      for (x <- List(r.x + 1, h.bounds(label).cx, button.x - 2, r.right - 30, r.right - 1)) {
+        h.sheet.move(Point(x, r.cy))
+        assertEquals(h.sheet.hovered, Some(id), s"$size at $x")
+      }
+      h.sheet.move(Point(button.cx, button.cy))
+      assertEquals(h.sheet.hovered, Some(play))
+      val hint = h.sheet.tooltip.get._1
+      assert(hint.title.contains("65%") && hint.gestures.contains(right), hint.toString)
+      h.click(play)
+      assertEquals(h.state.indicator.map(_.output), Some(right))
+      assert(field.get(h.state.preferences))
+      h.click(label)
+      assert(!field.get(h.state.preferences))
+      h.click(play)
+      assert(!field.get(h.state.preferences))
+      assert(h.state.indicator.isEmpty)
+      h.click("reset-" + field.key)
+      assert(field.get(h.state.preferences))
+      h.edit(Edit.Change(Fields.output(right).enabled, false))
+      h.sheet.move(Point(button.cx, button.cy))
+      assert(h.sheet.tooltip.get._1.gestures.contains(left))
+      h.click(play)
+      assertEquals(h.state.indicator.map(_.output), Some(left))
+    }
   }
 
   test("OSD service links preserve source preferences, previews and the return location") {
@@ -1203,6 +1341,16 @@ class SettingsUISuite extends FunSuite {
         assert(!field.get(h.state.preferences))
         assert(h.effects.isEmpty)
         h.sheet.reveal(link)
+        if (field != Fields.audio) {
+          val label = h.bounds("label-" + source.field.key)
+          assertEquals(h.bounds(link).x, label.x)
+          assert(h.bounds(link).y >= label.bottom)
+        }
+        val offset = h.sheet.scrollOffset("scroll-osd-Details")
+        h.click(link)
+        h.key(Key.AltLeft)
+        assertEquals(h.sheet.focused, Some(link))
+        assertEquals(h.sheet.scrollOffset("scroll-osd-Details"), offset)
         h.click(link)
         assert(h.editor.isPage(Page.Services))
         assertEquals(h.sheet.focused, Some("edit-" + field.key))
@@ -1212,6 +1360,7 @@ class SettingsUISuite extends FunSuite {
         assertEquals(h.editor.osdTab, preferences.OsdTab.Sources)
         assert(field.get(h.state.preferences))
         assert(h.sheet.bounds(link).isEmpty)
+        assertEquals(h.sheet.focused, Some("edit-" + source.field.key))
       }
       assertEquals(h.state.settings.services.indicators, cfg.services.indicators)
     }
@@ -2271,7 +2420,8 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.theme.font, "Source Han Sans")
     h.find("osd.duration_ms")
     h.click("value-osd.duration_ms")
-    typeValue("1423")
+    assertEquals(h.editor.pane.asInstanceOf[Pane.Input].text, "1.45")
+    typeValue("1.423")
     assertEquals(h.state.settings.services.indicators.durationMs, 1423)
     h.find("osd.output")
     h.click("name-osd-output")

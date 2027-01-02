@@ -28,6 +28,9 @@ private[preferences] final class ProfilePage(form: Form) {
       case InputTarget.Text(f) if Fields.typography.contains(f) =>
         words("Installed font family", "本机已安装的字体族名")
       case InputTarget.Text(_) => words("Display name or focused", "输入屏幕名称或 focused")
+      case InputTarget.Number(Fields.osdDurationMs, r) =>
+        val range = s"${InputTarget.seconds(r.start)} – ${InputTarget.seconds(r.end)}"
+        words(s"$range seconds · up to 3 decimal places", s"$range 秒 · 最多三位小数")
       case InputTarget.Number(f, r) =>
         s"${r.start} – ${r.end}" + (if (f.key.endsWith("_ms")) " ms" else "")
       case InputTarget.Connector => words("Connector name, e.g. HDMI-A-1", "连接器名称，如 HDMI-A-1")
@@ -40,6 +43,8 @@ private[preferences] final class ProfilePage(form: Form) {
     }
     val valid = t.valid(text, prefs, output)
     def problem = t match {
+      case InputTarget.Number(Fields.osdDurationMs, _) =>
+        words("Enter a duration in seconds, e.g. 1.45.", "请输入范围内的秒数，例如 1.45。")
       case InputTarget.Number(_, _) => words("Enter a whole number in this range.", "请输入范围内的整数。")
       case InputTarget.Pin if prefs.settings.favorites.contains(text) =>
         words("Already pinned.", "这个应用已经固定。")

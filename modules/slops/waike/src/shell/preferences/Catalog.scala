@@ -174,7 +174,7 @@ private[waike] object Catalog {
       Icons.mic,
       "麦克风 切换 audio source microphone PipeWire",
     ),
-    "osd.brightness" -> Title("Brightness", "屏幕亮度", Icons.sun, "背光 backlight"),
+    "osd.brightness" -> Title("Screen brightness", "屏幕亮度", Icons.sun, "背光 backlight"),
     "osd.keyboard_backlight" -> Title(
       "Keyboard backlight",
       "键盘背光",
@@ -453,7 +453,9 @@ private[waike] object Catalog {
       field.key match {
         case key if key.startsWith("idle.") => idleDuration(n, words)
         case "theme.opacity" => s"$n%"
-        case "osd.duration_ms" => s"$n ms"
+        case "osd.duration_ms" =>
+          val seconds = InputTarget.seconds(n)
+          words(s"$seconds s", s"$seconds 秒")
         case "general.refresh_seconds" | "notifications.toast_seconds" => words(s"$n s", s"$n 秒")
         case "wallpaper.duration_ms" => s"$n ms"
         case "wallpaper.minutes" => words(s"$n min", s"$n 分钟")

@@ -426,27 +426,35 @@ duration_ms = 2500
       showSettings()
       find("osd.enabled")
       snap("osd-display")
-      click(754, 399)
+      def play() = click(800, 387)
+      play()
       def meter(y: Int) = {
         val image = frame(secondary)
         image.near(452, y, accent) && image.near(628, y, accent)
       }
       eventually("wide value OSD at top margin")(meter(100))
       snapshot("osd-value", secondary)
-      click(710, 621)
+      click(406, 387) // Toggle
+      snap("osd-toggle")
+      click(673, 706) // Selecting a gauge style also switches the example back.
+      play()
       eventually("card has a full-width track below the caption")(meter(104))
       snapshot("osd-card", secondary)
-      click(795, 621)
+      click(473, 387) // Choice
+      snap("osd-choice")
+      click(783, 706)
+      play()
       eventually("capsule centers its track")(meter(88))
       snapshot("osd-capsule", secondary)
-      click(754, 399)
-      click(708, 510)
+      play()
+      click(708, 495)
       eventually("live OSD repositioning")(meter(360))
       assert(!meter(88))
       eventually("OSD preview expiry", 4)(!meter(360))
       find("osd.input_method")
       snap("osd-sources")
-      click(824, 760)
+      key("Tab")
+      key("Return")
       eventually("input method preview on selected display") {
         val image = frame(secondary)
         val x = image.getWidth / 2
@@ -506,15 +514,23 @@ duration_ms = 2500
         (310 to 425).exists(x => (y - 8 to y + 8).exists(j => image.near(x, j, 0xffc3a4, 24)))
       }
       eventually("disabled audio and brightness services have links")(
-        serviceHint(273) && serviceHint(629)
+        serviceHint(273) && serviceHint(600)
       )
       snap("osd-availability-zh")
+      move(357, 317)
+      eventually("source label lights the whole row up to the next divider") {
+        val image = frame()
+        val fill = image.rgb(600, 317)
+        image.near(300, 317, fill, 3) && image.near(852, 317, fill, 3) &&
+        !image.near(600, 372, fill, 10)
+      }
+      snap("osd-source-hover")
       click(789, 273)
       eventually("follow the audio service link")(!serviceHint(273))
       key("Return")
       back()
       eventually("return to Sources with only the brightness link in view")(
-        !serviceHint(273) && serviceHint(595)
+        !serviceHint(273) && serviceHint(566)
       )
       find("osd.input_method")
       snap("osd-input-zh")

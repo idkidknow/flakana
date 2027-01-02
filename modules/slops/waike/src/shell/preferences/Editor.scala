@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import java.util.Locale
 import waike.ui.{MenuAnchor, SliderGesture}
-import waike.shell.{BuiltinSource, Doctor, Labels, LevelSource, Osd, Toast}
+import waike.shell.{BuiltinSource, Doctor, Labels, Osd, Toast}
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
@@ -174,7 +174,7 @@ enum Edit {
   case CustomIdle(field: Field[Int])
   case SetIdleTime(seconds: Int)
   case ShowOsdTab(tab: OsdTab)
-  case SelectOsdSample(source: BuiltinSource)
+  case SelectOsdSample(sample: OsdSample)
   case PreviewOsd(source: BuiltinSource)
   case ComposeOsd(form: OsdComposer)
   case PreviewCustomOsd
@@ -240,7 +240,7 @@ final case class Editor(
     previewSeed: Float = .37f,
     serviceTab: ServiceTab = ServiceTab.Integrations,
     osdTab: OsdTab = OsdTab.Display,
-    osdSample: BuiltinSource = LevelSource.Speaker,
+    osdSample: OsdSample = OsdSample.Gauge,
     composer: OsdComposer = OsdComposer(),
     osdIcon: Option[Osd.ThemeIcon] = None,
     private[waike] val index: FavoriteIndex = FavoriteIndex(Vector.empty, Vector.empty),
@@ -533,7 +533,8 @@ final case class Editor(
       val ready = back
       target match {
         case InputTarget.Text(f) => ready.remember(f.set(values, text), None, now)
-        case InputTarget.Number(f, _) => ready.remember(f.set(values, text.toInt), None, now)
+        case InputTarget.Number(f, _) =>
+          ready.remember(f.set(values, InputTarget.number(f, text).get), None, now)
         case InputTarget.Connector =>
           ready.pane match {
             case Pane.Profiles => ready.back.copy(output = text)
@@ -575,7 +576,8 @@ final case class Editor(
         }
       case ShowOsdTab(tab) if isPage(Page.Osd) =>
         copy(osdTab = tab, reveal = None, merging = None)
-      case SelectOsdSample(source) if isPage(Page.Osd) => copy(osdSample = source)
+      case SelectOsdSample(sample) if isPage(Page.Osd) && osdTab == OsdTab.Display =>
+        copy(osdSample = sample)
       case ComposeOsd(form) if composingOsd => copy(composer = form)
       case Diagnose if isPage(Page.Services) =>
         enter(Pane.Diagnostics).copy(diagnosis = Diagnosis.Running(now))
@@ -799,6 +801,13 @@ final case class Editor(
         dismissed.pane == Pane.Effects &&
         (pane != Pane.Effects || dismissed.output != output || dismissed.values != values || event == ReplayTransition)
       ) preview(dismissed)
+      // Compare the actual values so that restore, undo and redo also update the preview.
+      else if (
+        dismissed.isPage(Page.Osd) && dismissed.osdTab == OsdTab.Display &&
+        dismissed.osdSample != OsdSample.Gauge &&
+        (Fields.osdGaugeStyle.differs(values, dismissed.values) ||
+          Fields.osdPercentage.differs(values, dismissed.values))
+      ) dismissed.copy(osdSample = OsdSample.Gauge)
       else dismissed
 
     // One action can change several defaults (e.g. pausing also freezes the current image).
