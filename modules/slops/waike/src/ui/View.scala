@@ -58,6 +58,7 @@ private[ui] final case class Geometry(
     cursor: Option[Cursor] = None,
     lift: Option[() => Float] = None,
     pressable: Boolean = false,
+    hoverGroup: Boolean = false,
 )
 
 private[ui] final case class Editor[+A](
@@ -140,6 +141,7 @@ final case class Visual(
     padding: Insets,
     preedit: Preedit = Preedit.empty,
     depression: Float = 0f,
+    groupHover: Float = 0f,
 )
 
 type Draw = (Canvas, Rect, Visual) => Unit
@@ -193,6 +195,10 @@ final case class View[+A] private[ui] (
   /** Only small spatial accents, such as a switch thumb, may overshoot. */
   def elasticValue(v: Float): View[A] = copy(target = v, elastic = true)
   def pressable: View[A] = copy(geometry = geometry.copy(pressable = true))
+
+  /** Share hover feedback with descendants without changing which control owns the pointer. */
+  def hoverGroup: View[A] = copy(geometry = geometry.copy(hoverGroup = true))
+
   def page(depth: Int, order: Int, vertical: Boolean = false): View[A] =
     copy(geometry = geometry.copy(page = Some(Page(depth, order, vertical))))
   def appearFrom(dy: Float): View[A] =

@@ -49,24 +49,24 @@ private[preferences] final class ListPages(form: Form) {
     val options = m match {
       case Module.Launcher => group(choices(display.menuTab, MenuTab.values.toVector))
       case Module.Workspaces =>
-        group(
+        buttonGroup(
           choices(display.workspace, WorkspaceStyle.values.toVector),
           toggle(display.empty),
           toggle(display.previews, words("Show a still image of each window", "在工作区地图中显示窗口静态画面")),
         )
-      case Module.Windows => group(toggle(display.windowIcon))
+      case Module.Windows => buttonGroup(toggle(display.windowIcon))
       case Module.Clock =>
-        group(choices(display.date, ClockDate.values.toVector), toggle(display.clock12H))
-      case Module.Media => group(toggle(display.mediaCover))
-      case Module.Stats => group(toggle(display.statsNumbers))
+        buttonGroup(choices(display.date, ClockDate.values.toVector), toggle(display.clock12H))
+      case Module.Media => buttonGroup(toggle(display.mediaCover))
+      case Module.Stats => buttonGroup(toggle(display.statsNumbers))
       case Module.Tray =>
         group(
           number(display.trayLimit, Limits.trayLimit),
           number(display.traySize, Limits.traySize),
         )
-      case Module.Notifications => group(toggle(display.unreadCount))
+      case Module.Notifications => buttonGroup(toggle(display.unreadCount))
       case Module.Status =>
-        group(
+        buttonGroup(
           toggle(display.showNetwork),
           toggle(display.networkAddress),
           toggle(display.showVolume),

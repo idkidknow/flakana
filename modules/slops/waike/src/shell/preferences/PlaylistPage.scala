@@ -139,13 +139,11 @@ private[preferences] final class PlaylistPage(form: Form) {
       )
       .height(35)
     val duration = Catalog.format(display.wallpaperDuration, prefs, words)
-    val settingRow = row(7)(
-      fieldLabel(display.wallpaperTransitions),
-      mark(display.wallpaperTransitions, false),
-      if (narrow || pool.selected.isEmpty) box(0, 0) else label(duration, small, p.muted),
-      choose.width(if (tiny) 119 else 155),
-    ).height(53).pad(inset, 0).keyed(display.wallpaperTransitions.key)
-    group(order, interval, context(display.wallpaperTransitions, settingRow))
+    val picker =
+      if (width < 300) choose
+      else if (narrow || pool.selected.isEmpty) choose.width(if (tiny) 119 else 155)
+      else row(7)(label(duration, small, p.muted), choose.width(155)).wrapWidth
+    group(order, interval, setting(display.wallpaperTransitions, picker, stacked = width < 300))
   }
 
   private def addRow: View[Edit] = {
@@ -473,16 +471,18 @@ private[preferences] final class PlaylistPage(form: Form) {
       .onClick(ReplayTransition)
       .tip(words("Replay", "重播"))
       .enabled(pool.selected.nonEmpty && state.theme.motion)
-    val bulk = row(7)(
-      fieldLabel(field, caption = Catalog.transitions(pool, words)),
-      mark(field, false),
+    val summary = fieldLabel(field, caption = Catalog.transitions(pool, words))
+    val actions = row(7)(
       action("transitions-all", words("All", "全选"), Change(field, Transitions.all))
         .width(if (tiny) 48 else 68)
         .enabled(pool != Transitions.all),
       action("transitions-none", words("Clear", "清空"), Change(field, Transitions.none))
         .width(if (tiny) 56 else 68)
         .enabled(pool.selected.nonEmpty),
-    ).height(34)
+    ).height(34).wrapWidth
+    val bulk =
+      if (width < 300) column(4)(row(7)(summary, mark(field)).height(32), actions)
+      else row(7)(summary, mark(field), actions).height(34)
     val columns = if (width < 300) 1 else 2
     def choice(style: Transition): View[Edit] = {
       val active = pool.selected(style)

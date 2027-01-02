@@ -85,7 +85,7 @@ private[preferences] final class NotificationPage(form: Form) {
         outputSelector("notify", Fields.notificationOutput),
         choices(Fields.toastPosition, ToastPosition.values.toVector),
       ),
-      group(
+      buttonGroup(
         toggle(Fields.toastEnabled),
         toggle(Fields.notificationSound),
         toggle(Fields.toastBody),

@@ -23,7 +23,7 @@ private[preferences] final class ServicesPage(form: Form) {
     def service(field: Field[Boolean], unavailable: String): View[Edit] = {
       toggle(field, if (state.unavailableIntegrations(field)) unavailable else "")
     }
-    val list = group(
+    val list = buttonGroup(
       toggle(Fields.tray),
       service(Fields.audio, words("No audio devices detected", "未检测到音频设备")),
       service(Fields.brightness, words("No backlight detected", "未检测到背光设备")),
@@ -196,7 +196,7 @@ private[preferences] final class ServicesPage(form: Form) {
       )
     )
     val timers = group(ServiceTab.timers.map(timer)*)
-    val beforeSleep = group(
+    val beforeSleep = buttonGroup(
       toggle(Fields.lockBeforeSleep, words("Wait for lock confirmation", "等待锁屏程序确认就绪"))
     )
     scroll(column(gap)((Vector(timeline(s), timers, beforeSleep) ++ lock ++ off ++ suspend)*))

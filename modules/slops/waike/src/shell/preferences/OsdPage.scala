@@ -262,7 +262,7 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
       ),
       line(number(Fields.osdDurationMs, Limits.osdDurationMs, step = 50)),
     )
-    val appearance = group(
+    val appearance = buttonGroup(
       line(number(Fields.osdWidth, Limits.osdWidth)),
       gaugeStyles,
       line(toggle(Fields.osdPercentage, caption = if (tiny) words("Value", "数值") else "")),
@@ -343,34 +343,31 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
   private def sourceRow(source: BuiltinSource): View[Edit] = {
     val field = source.field
     val sample = source.sample(words)
-    val value = field.get(prefs)
     val detail = advice(source)
     val name = if (tiny) sample.label else title(field)
     val text = if (compactTitle) paragraph(name, body, p.text) else label(name, body, p.text)
     val caption = text.keyed("label-" + field.key)
-    def controls(leading: View[Edit]) = {
-      val start =
-        if (narrow) leading
-        else row(11)(icon(Catalog.title(field).icon, 17, p.muted), leading.grow())
-      row(if (tiny) 4 else 8)(
-        start.grow(),
-        mark(field, reserve = !tiny),
-        playButton(source, sample),
-        widgets.switchTrack(value),
-      )
-    }
-    val content = detail match {
-      case None => controls(caption).height(if (height < 590) 50 else 55)
-      case Some(line) if compactTitle =>
-        column(0, Align.Start)(controls(caption).height(40), line)
-      case Some(line) =>
-        controls(column(1, Align.Start)(caption, line).wrapHeight).height(64)
-    }
-    val button = widgets.button("edit-" + field.key, Change(field, !value), fillRow = true)(
+    toggleRow(field) { (_, reset, track) =>
+      def controls(leading: View[Edit]) = {
+        val start =
+          if (narrow) leading
+          else row(11)(icon(Catalog.title(field).icon, 17, p.muted), leading.grow())
+        row(if (tiny) 4 else 8)(
+          start.grow(),
+          reset,
+          playButton(source, sample),
+          track,
+        )
+      }
+      val content = detail match {
+        case None => controls(caption).height(if (height < 590) 50 else 55)
+        case Some(line) if compactTitle =>
+          column(0, Align.Start)(controls(caption).height(40), line)
+        case Some(line) =>
+          controls(column(1, Align.Start)(caption, line).wrapHeight).height(64)
+      }
       content.pad(inset, if (compactTitle && detail.nonEmpty) 6 else 0)
-    )
-    val tip = new FieldInfo(field, prefs, words).tooltip(title(field))
-    stack(describeField(field, tip, button)).keyed(field.key)
+    }
   }
 
   private def sources: View[Edit] = {

@@ -2437,9 +2437,128 @@ class SettingsUISuite extends FunSuite {
     assert(h.state.settings.services.muted("未来应用"))
   }
 
-  test(
-    "display labels open a contextual menu without adding a tab stop or stealing switch clicks"
-  ) {
+  test("a toggle owns its label, whitespace and track across a pointer gesture") {
+    for (size <- List(full, Size(420, 480), Size(320, 360))) {
+      val h = new Harness(size, base.copy(language = Language.Chinese))
+      h.edit(Edit.Section(Page.Services))
+      val f = Fields.tray
+      val id = "edit-" + f.key
+      h.sheet.reveal(f.key)
+      val r = h.bounds(f.key)
+      val label = h.bounds("label-" + f.key)
+      assertEquals(h.bounds(id), r)
+      val start = Point(label.cx, label.cy)
+      val end = Point(r.right - 30, r.cy)
+      for (
+        point <- List(
+          start,
+          end,
+          Point(r.x + 1, r.cy),
+          Point(r.right - 1, r.cy),
+          Point(label.right + 3, r.cy),
+        )
+      ) {
+        h.sheet.move(point)
+        assertEquals(h.sheet.hovered, Some(id), s"$size $point")
+        assert(h.sheet.tooltip.get._1.gestures.contains(f.key))
+      }
+      val before = f.get(h.editor.values)
+      h.sheet.move(start)
+      h.sheet.press(PointerButton.Primary).foreach(h.emit)
+      h.sheet.move(end)
+      h.sheet.release(PointerButton.Primary).foreach(h.emit)
+      assertEquals(f.get(h.editor.values), !before)
+      assertEquals(h.sheet.focused, Some(id))
+      val reset = h.bounds("reset-" + f.key)
+      assertEquals(h.bounds("label-" + f.key), label)
+      h.sheet.move(start)
+      h.sheet.press(PointerButton.Primary).foreach(h.emit)
+      h.sheet.move(Point(reset.cx, reset.cy))
+      assertEquals(h.sheet.hovered, Some("reset-" + f.key))
+      assertEquals(h.sheet.release(PointerButton.Primary), None)
+      h.key(Key.Tab(false))
+      assertEquals(h.sheet.focused, Some("reset-" + f.key))
+      h.key(Key.Enter)
+      assertEquals(f.get(h.editor.values), before)
+      assertEquals(h.sheet.bounds("reset-" + f.key), None)
+      h.sheet.requestFocus(id, showRing = true)
+      h.key(Key.Text(" "))
+      assertEquals(f.get(h.editor.values), !before)
+      h.key(Key.Enter)
+      assertEquals(f.get(h.editor.values), before)
+    }
+  }
+
+  test("compact switch descriptions remain part of the row below the inheritance shortcut") {
+    for (size <- List(Size(320, 360), Size(420, 480))) {
+      val h = new Harness(size, base.copy(language = Language.Chinese))
+      val field = Fields.output(left).previews
+      h.find(field.key)
+      val id = "edit-" + field.key
+      val row = h.bounds(id)
+      val icon = h.bounds("inherit-" + field.key)
+      val point = Point(icon.cx, row.bottom - 12)
+      assert(point.y > icon.bottom)
+      h.sheet.move(point)
+      assertEquals(h.sheet.hovered, Some(id))
+      h.sheet.press(PointerButton.Primary).foreach(h.emit)
+      h.sheet.release(PointerButton.Primary).foreach(h.emit)
+      assert(!field.get(h.editor.values))
+      assert(h.editor.popupMenu.isEmpty)
+      assertEquals(h.bounds(id), row)
+    }
+  }
+
+  test("a display row exposes a separate inheritance shortcut with no extra tab stop") {
+    for (size <- List(full, Size(420, 480), Size(320, 360))) {
+      val h = new Harness(size, base.copy(language = Language.Chinese))
+      h.edit(Edit.Section(Page.Bar))
+      val f = Fields.output(left).reserve
+      val id = "edit-" + f.key
+      val link = "inherit-" + f.key
+      h.sheet.reveal(f.key)
+      val row = h.bounds(id)
+      val icon = h.bounds(link)
+      val label = h.bounds("label-" + f.key)
+      assertEquals(icon.size, Size(28, 28))
+      assert(icon.right < label.right && icon.y >= row.y && icon.bottom <= row.bottom)
+      h.sheet.move(Point(icon.cx, icon.cy))
+      assertEquals(h.sheet.hovered, Some(link))
+      assert(h.sheet.tooltip.get._1.title.contains("跟随默认值"))
+      h.sheet.press(PointerButton.Primary)
+      h.sheet.move(Point(icon.right + 4, icon.cy))
+      assertEquals(h.sheet.hovered, Some(id))
+      assertEquals(h.sheet.release(PointerButton.Primary), None)
+      h.sheet.requestFocus(id, showRing = true)
+      h.key(Key.ContextMenu)
+      assertEquals(h.sheet.focused, Some("field-follow"))
+      h.key(Key.Escape)
+      assertEquals(h.sheet.focused, Some(id))
+      h.click(link)
+      h.click("field-pin")
+      assert(!f.inherited(h.editor.values))
+      assertEquals(f.get(h.editor.values), base.bar.reserve)
+      assertEquals(h.bounds(link), icon)
+      assertEquals(h.bounds("label-" + f.key), label)
+      h.sheet.requestFocus(id, showRing = true)
+      h.key(Key.Tab(false))
+      assertEquals(h.sheet.focused, Some("reset-" + f.key))
+      h.click("reset-" + f.key, PointerButton.Secondary)
+      assertEquals(h.sheet.focused, Some("field-pin"))
+      h.click("field-follow")
+      assert(f.inherited(h.editor.values))
+      assert(h.editor.overrides.isEmpty)
+      h.edit(Edit.Screen(""))
+      h.sheet.reveal(f.key)
+      assert(h.sheet.bounds(link).isEmpty)
+      val name = h.bounds("label-" + f.key)
+      h.sheet.move(Point(name.cx, name.cy))
+      assertEquals(h.sheet.hovered, Some(id))
+      assert(h.sheet.tooltip.get._1.gestures.contains("影响"))
+    }
+  }
+
+  test("display labels open a contextual menu without stealing switch clicks") {
     val h = new Harness()
     h.click("page-bar")
     val field = Fields.output(left).reserve

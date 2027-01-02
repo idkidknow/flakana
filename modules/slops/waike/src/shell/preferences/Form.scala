@@ -201,8 +201,7 @@ private[preferences] final class Form(
     case _ => ""
   }
 
-  def mark(field: Field[?], reserve: Boolean = true): View[Edit] = {
-    val info = new FieldInfo(field, prefs, words)
+  def mark(field: Field[?], reserve: Boolean = true, statusTip: Boolean = true): View[Edit] = {
     val status = state.saves.status(field, prefs)
     val hint = saveHint(status)
     val changed = field.changed(prefs)
@@ -210,6 +209,7 @@ private[preferences] final class Form(
       if (editor.page == Page.Review) field.output.fold("")(name => "/" + name) else ""
     val control =
       if (changed) {
+        val info = new FieldInfo(field, prefs, words)
         val title = info.resetLabel + " · " + info.resetValue
         symbol(
           "reset-" + field.key + suffix,
@@ -220,7 +220,7 @@ private[preferences] final class Form(
           p.accent,
           p.accent.opacity(.09f),
         ).tip(title, hint)
-      } else if (hint.nonEmpty) box(28, 28).tip(hint)
+      } else if (hint.nonEmpty) box(28, 28).tip(if (statusTip) hint else "")
       else box(0, 0).size(if (reserve) 28 else 0, 0)
     if (hint.isEmpty) control
     else
@@ -237,7 +237,7 @@ private[preferences] final class Form(
 
   def context(field: Field[?], item: View[Edit]): View[Edit] =
     if (field.output.exists(_.nonEmpty))
-      item.onContext(anchor => OpenMenu(SettingsMenu.Inheritance(field, anchor)))
+      item.hoverGroup.onContext(anchor => OpenMenu(SettingsMenu.Inheritance(field, anchor)))
     else item
 
   // Custom controls (e.g. the wallpaper player) have no leading field icon.
@@ -258,7 +258,7 @@ private[preferences] final class Form(
     }
   }
 
-  def describeField(field: Field[?], tip: Tooltip, control: View[Edit]): View[Edit] = {
+  private def describeField(field: Field[?], tip: Tooltip, control: View[Edit]): View[Edit] = {
     val hint = saveHint(state.saves.status(field, prefs))
     control.tip(
       tip.title,
@@ -266,15 +266,48 @@ private[preferences] final class Form(
     )
   }
 
-  def fieldLabel(
+  // Center the larger hit area on the usual 17 px glyph without moving the text or controls.
+  private val linkSize = 28f
+  private val linkOutset = (linkSize - 17) / 2
+  private def labelPadding(field: Field[?]): Insets =
+    Insets(if (field.output.exists(_.nonEmpty)) inset - linkOutset else inset, 0, inset, 0)
+
+  private def inheritanceButton(field: Field[?], info: FieldInfo): View[Edit] = {
+    val glyph = Catalog.title(field).icon
+    val pinned = !info.inherited
+    val chain = if (pinned) Icons.unchain else Icons.chain
+    val open = editor.popupMenu.exists {
+      case SettingsMenu.Inheritance(f, _) => f.matches(field)
+      case _ => false
+    }
+    val status = if (pinned) info.independent else info.follow
+    paint(linkSize, linkSize) { (c, r, s) =>
+      val active = s.hover.max(s.value)
+      val reveal = if (pinned) 1f else s.groupHover.max(active)
+      val tint = if (pinned) p.accent else p.muted.mix(p.accent, active)
+      c.rect(r, p.accent.opacity(.11f * active + .08f * s.depression.max(0)), 9)
+      if (reveal < 1)
+        c.icon(glyph, r.center(17 - 5 * reveal, 17 - 5 * reveal), p.muted.fade(1 - reveal))
+      if (reveal > 0) {
+        val size = 12 + 5 * reveal + active
+        c.icon(chain, r.center(size, size), tint.fade(reveal))
+      }
+    }.size(linkSize, linkSize)
+      .keyed("inherit-" + field.key)
+      .value(if (open) 1 else 0)
+      .tip(words("Manage inheritance", "管理继承关系") + " · " + status, field.key)
+      .pressable
+      .pointerAction((_, point) =>
+        Some(OpenMenu(SettingsMenu.Inheritance(field, MenuAnchor(point))))
+      )
+  }
+
+  private def heading(
       field: Field[?],
-      detail: String = "",
-      caption: String = "",
-      toggle: Option[Edit] = None,
+      info: FieldInfo,
+      name: String,
+      detail: String,
   ): View[Edit] = {
-    val name = if (caption.nonEmpty) caption else title(field)
-    val info = new FieldInfo(field, prefs, words)
-    val tip = info.tooltip(name)
     val text =
       if (detail.isEmpty && tiny) paragraph(name, body, p.text)
       else if (detail.isEmpty) label(name, body, p.text)
@@ -282,36 +315,21 @@ private[preferences] final class Form(
         val help = if (tiny) paragraph(detail, small, p.muted) else label(detail, small, p.muted)
         column(2)(label(name, body, p.text), help).wrapHeight
       }
-    val pinned = info.output.nonEmpty && !info.inherited
-    val hasIcon = info.output.nonEmpty && (!narrow || pinned)
     val content =
-      if (narrow && !hasIcon) text.grow()
-      else if (!hasIcon) row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow()).grow()
-      else {
-        val glyph = Catalog.title(field).icon
-        val chain = if (info.inherited) Icons.chain else Icons.unchain
-        val open = editor.popupMenu.exists {
-          case SettingsMenu.Inheritance(f, _) => f.matches(field)
-          case _ => false
-        }
-        row()(box(28, 28), text.grow()).grow().value(if (open) 1 else 0).behind { (c, r, s) =>
-          val t = s.hover.max(s.value)
-          val x = r.x + 8.5f
-          def square(size: Float) = Rect(x - size / 2, r.cy - size / 2, size, size)
-          c.rect(square(27), p.accent.opacity(.11f * t), 9)
-          if (pinned) c.icon(chain, square(17 + t), p.accent)
-          else if (t < 1) c.icon(glyph, square(17 - 5 * t), p.muted.fade(1 - t))
-          if (!pinned && t > 0) c.icon(chain, square(12 + 6 * t), p.accent.fade(t))
-        }
-      }
-    val labelView = describeField(field, tip, content.keyed("label-" + field.key))
-    if (!hasIcon && toggle.isEmpty) labelView
-    else
-      labelView.pointerAction { (r, point) =>
-        if (hasIcon && point.x < r.x + 23)
-          Some(OpenMenu(SettingsMenu.Inheritance(field, MenuAnchor(point))))
-        else toggle
-      }
+      if (info.output.nonEmpty) row(11 - linkOutset)(inheritanceButton(field, info), text.grow())
+      else if (narrow) text
+      else row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow())
+    content.grow().keyed("label-" + field.key)
+  }
+
+  def fieldLabel(
+      field: Field[?],
+      detail: String = "",
+      caption: String = "",
+  ): View[Edit] = {
+    val name = if (caption.nonEmpty) caption else title(field)
+    val info = new FieldInfo(field, prefs, words)
+    describeField(field, info.tooltip(name), heading(field, info, name, detail))
   }
 
   def setting(
@@ -326,11 +344,27 @@ private[preferences] final class Form(
     val item =
       if (stacked)
         column(3)(
-          row(6)(leading, reset).height(if (detail.isEmpty) 28 else 39),
-          control,
-        ).pad(Insets(inset, 6, inset, 10))
-      else row(8)(leading, reset, control).pad(inset, 0).height(if (detail.nonEmpty) 64 else 55)
+          row(6)(leading, reset).pad(labelPadding(field)).height(if (detail.isEmpty) 28 else 39),
+          stack(control).pad(inset, 0),
+        ).pad(Insets(0, 6, 0, 10))
+      else
+        row(8)(leading, reset, control)
+          .pad(labelPadding(field))
+          .height(if (detail.nonEmpty) 64 else 55)
     context(field, item.keyed(field.key))
+  }
+
+  /** Only the row owns the toggle, including its label, tooltip and passive switch track. */
+  def toggleRow(field: Field[Boolean])(
+      content: (FieldInfo, View[Edit], View[Nothing]) => View[Edit]
+  ): View[Edit] = {
+    val info = new FieldInfo(field, prefs, words)
+    val value = field.get(prefs)
+    val reset = mark(field, statusTip = false)
+    val button = widgets.button("edit-" + field.key, Change(field, !value), fillRow = true)(
+      content(info, reset, widgets.switchTrack(value))
+    )
+    context(field, stack(describeField(field, info.tooltip(title(field)), button)).keyed(field.key))
   }
 
   def toggle(
@@ -339,22 +373,25 @@ private[preferences] final class Form(
       allow: Boolean = true,
       caption: String = "",
   ): View[Edit] = {
-    val value = field.get(prefs)
-    val track = widgets.switchTrack(value)
     if (!allow)
       setting(
         field,
-        stack(track.enabled(false)).size(42, 30).tip(detail),
+        stack(widgets.switchTrack(field.get(prefs)).enabled(false)).size(42, 30).tip(detail),
         detail,
         caption = caption,
       )
-    else {
-      val action = Change(field, !value)
-      val content =
-        row(8)(fieldLabel(field, detail, caption, Some(action)), mark(field), track).pad(inset, 0)
-      val button = widgets.button("edit-" + field.key, action)(content)
-      context(field, stack(button).height(if (detail.nonEmpty) 64 else 55).keyed(field.key))
-    }
+    else
+      toggleRow(field) { (info, reset, track) =>
+        val name = if (caption.nonEmpty) caption else title(field)
+        val stacked = tiny && detail.nonEmpty
+        val leading = heading(field, info, name, if (stacked) "" else detail)
+        val main = row(8)(leading, reset, track).pad(labelPadding(field))
+        if (!stacked) main.height(if (detail.nonEmpty) 64 else 55)
+        else {
+          val help = paragraph(detail, small, p.muted, measureAt = Some(width - 9 - 2 * inset))
+          column()(main.height(38), stack(help).pad(inset, 0)).pad(Insets(0, 3, 0, 6))
+        }
+      }
   }
 
   val numberWidth = (width * .53f).min(316)

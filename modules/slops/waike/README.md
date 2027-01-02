@@ -308,7 +308,9 @@ Use **↑** and **↓** to select a result. Press **Enter** or click the row to 
 
 Choose **Defaults** or a display on the **Sidebar**, **Modules** and **Wallpaper** pages. When space is tight, the display list moves into a dropdown. After you edit a default, the page title shows how many connected displays follow the changed settings. Hover over the count to see their names. Offline displays pick up the defaults they follow when they reconnect.
 
-Hover over a setting name to see its TOML key and source. A broken chain marks an independent setting. With a display selected, click the chain icon, right-click the setting or press **Shift+F10** to choose **Follow defaults** or **Independent**. Open **… → Display profiles** to see independent settings grouped by display, jump to a setting or restore inheritance. The **…** menu also lets you set up an offline display. On the sidebar and module pages you can copy the layout or module settings to other connected displays.
+Hover over a setting name to see its TOML key and source. When a switch row lights up, click anywhere in the highlight to toggle it. You can also focus the row with **Tab** and press **Space** or **Enter**. Buttons such as **Restore** and **Preview** highlight separately and perform only their own action.
+
+With a display selected, hover over a setting row to reveal a chain in place of its icon. Independent settings always show a broken chain. Click the chain, right-click the setting or press **Shift+F10** to choose **Follow defaults** or **Independent**. Open **… → Display profiles** to see independent settings grouped by display, jump to a setting or restore inheritance. The **…** menu also lets you set up an offline display. On the sidebar and module pages you can copy the layout or module settings to other connected displays.
 
 Editing a display value makes it independent. Even if you set it back to the same value as the default, later edits to the default in Settings leave it alone. **Follow defaults** applies the current default immediately. **Restore** reinstates the display value or inheritance specified by the TOML file.
 

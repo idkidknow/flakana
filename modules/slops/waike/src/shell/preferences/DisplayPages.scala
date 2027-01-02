@@ -43,7 +43,7 @@ private[preferences] final class DisplayPages(form: Form) {
   def appearance: View[Edit] = scroll(
     column(gap)(
       colors,
-      group(
+      buttonGroup(
         number(Fields.radius, Limits.radius),
         number(Fields.opacity, Limits.opacity),
         toggle(Fields.motion),
@@ -108,7 +108,7 @@ private[preferences] final class DisplayPages(form: Form) {
     )
     val message = if (last || !bar.enabled) "waike --toggle settings" else ""
     val position = choices(display.side, Side.values.toVector)
-    val controls = group(
+    val controls = buttonGroup(
       toggle(display.enabled, message).height(65),
       if (width < 525) position else position.height(66),
     )
@@ -118,7 +118,7 @@ private[preferences] final class DisplayPages(form: Form) {
     scopedPage(
       column(gap)(
         placement,
-        group(
+        buttonGroup(
           number(display.width, Limits.width),
           number(display.margin, Limits.margin),
           toggle(display.reserve),

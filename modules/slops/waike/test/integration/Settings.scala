@@ -186,6 +186,29 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       eventually("live changes survived reload")(ready)
       showSettings()
       click(135, 346)
+      move(366, 499)
+      eventually("hovering the reserve label highlights the row through both margins") {
+        val image = frame()
+        val fill = image.rgb(600, 499)
+        image.near(303, 499, fill, 3) && image.near(851, 499, fill, 3) &&
+        !image.near(303, 444, fill, 10)
+      }
+      snap("toggle-hover")
+      move(322, 499)
+      eventually("only the inheritance shortcut is highlighted under the pointer") {
+        val image = frame()
+        image.near(600, 499, image.rgb(303, 444), 3) &&
+        (312 to 331).exists(x => (490 to 508).exists(y => image.near(x, y, accent, 20)))
+      }
+      snap("inherit-hover")
+      val idle = frame()
+      move(558, 390)
+      eventually("a stepper reveals the chain without highlighting the numeric row") {
+        val image = frame()
+        val glyph = for (x <- 312 to 331; y <- 381 to 399) yield (x, y)
+        image.near(303, 390, idle.rgb(303, 390), 3) &&
+        glyph.count((x, y) => !image.near(x, y, idle.rgb(x, y), 32)) > 10
+      }
       move(616, 390)
       pause(80)
       dragPointer(40, 0)
@@ -717,6 +740,13 @@ duration_ms = 2500
     showSettings()
     click(140, 600)
     snap("services")
+    move(356, 257)
+    eventually("an unscoped toggle fills the first row up to the divider") {
+      val image = frame()
+      val fill = image.rgb(600, 257)
+      image.near(303, 257, fill, 3) && image.near(851, 257, fill, 3) &&
+      !image.near(600, 316, fill, 10)
+    }
     click(410, 555)
     // A fresh Ctrl+C can replace the selection while wl-paste is still requesting it.
     // Read the previous attempt before asking for another copy.

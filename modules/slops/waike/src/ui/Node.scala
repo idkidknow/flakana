@@ -8,6 +8,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
   private var natural = Size(0, 0)
   var children = Vector.empty[Node[A]]
   private val highlight = new Spring()
+  private var groupHighlight = Option.empty[Spring]
   private val amount = new Spring(view.target)
   private[ui] var wheel = Option.empty[NumberWheel]
   def value: Float = amount.value
@@ -39,6 +40,11 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
   ): Boolean = {
     highlight.to(if (hot.contains(this)) 1 else 0, now, Spring.Feedback, motion)
     highlight.advance(now)
+    groupHighlight.foreach { s =>
+      // Use the actual hit, so an overlapping menu or a clipped row cannot light up the group.
+      s.to(if (hot.exists(visible)) 1 else 0, now, Spring.Feedback, motion)
+      s.advance(now)
+    }
     val down = held.contains(this)
     if (!down || events.range.isEmpty) {
       val curve = if (view.elastic) Spring.Thumb else Spring.Control
@@ -65,8 +71,8 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
         case _ => ()
       }
     }
-    var moving = highlight.moving || amount.moving || pressure.exists(_.moving) ||
-      page.exists(_.moving) || list.exists(_.moving)
+    val feedback = highlight.moving || groupHighlight.exists(_.moving) || pressure.exists(_.moving)
+    var moving = feedback || amount.moving || page.exists(_.moving) || list.exists(_.moving)
     children.foreach { n =>
       if (n.advance(now, hot, held, motion, dx, dy)) moving = true
     }
@@ -108,6 +114,8 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
     if (view.events.editor.isEmpty) next.events.editor.foreach(e => selection = last(e.value))
     parentEnabled = active
     view = next
+    if (!next.geometry.hoverGroup) groupHighlight = None
+    else if (groupHighlight.isEmpty) groupHighlight = Some(new Spring())
     if (next.geometry.page.isEmpty) page = None
     if (next.geometry.cursor.isEmpty) list = None
     view.events.editor.foreach(e => selection = selection.clamp(e.value))
@@ -296,8 +304,10 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
       keyboard: Boolean,
       scrollColor: Color,
       clip: Option[Rect] = None,
+      parentHover: Float = 0f,
   ): Unit = {
     val bounds = shown
+    val groupHover = groupHighlight.fold(parentHover)(_.value)
     def drawSelf(): Unit = {
       val current = focus.contains(this)
       view.draw(
@@ -314,6 +324,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
           view.geometry.padding,
           if (current) preedit else Preedit.empty,
           depression,
+          groupHover,
         ),
       )
     }
@@ -330,7 +341,7 @@ private[ui] final class Node[A](var view: View[A], metrics: Metrics) {
         if (view.geometry.clip) Some(clip.fold(bounds)(_.intersection(bounds))) else clip
       children.foreach { n =>
         if (viewport.forall(_.intersects(n.shown)))
-          n.paint(c, preedit, down, focus, keyboard, scrollColor, viewport)
+          n.paint(c, preedit, down, focus, keyboard, scrollColor, viewport, groupHover)
       }
     }
     def content(): Unit = {
