@@ -170,7 +170,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       find("bar.side")
       key("Left")
       click(135, 395)
-      drag(356, 270, 412)
+      drag(432, 270, 418) // Main menu below Clock on the selected display.
       snap("modules")
       click(140, 426)
       click(406, 191)

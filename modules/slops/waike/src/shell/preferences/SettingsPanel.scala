@@ -8,6 +8,18 @@ import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
 private[waike] object SettingsPanel {
+  def modulePreview(sheet: Scene[Message], editor: Editor, now: Long): Option[Module] =
+    if (!editor.isPage(Page.Modules) || sheet.reordering) None
+    else
+      editor.fieldMenu match {
+        case Some(menu) => menu.module
+        case None =>
+          editor.moved
+            .filter(_.until > now)
+            .map(_.module)
+            .orElse(sheet.pointed(ListPages.moduleRows.contains).flatMap(ListPages.moduleRows.get))
+      }
+
   // Rebuilding favorites on every clock tick would scan the installed app list.
   def dataChanged(before: Model, state: Model): Boolean = {
     def sourcesChanged =
@@ -131,16 +143,38 @@ private[waike] object SettingsPanel {
     editor.fieldMenu match {
       case Some(menu) =>
         if (previous.flatMap(_.fieldMenu).isEmpty) {
-          val active = if (menu.field.inherited(prefs)) "field-follow" else "field-pin"
+          val active = menu.module match {
+            case Some(module) =>
+              val zone = Fields.output(editor.output).groups.get(prefs).section(module)
+              ListPages.rowKey(module) + "-" + zone.fold("off")(_.toString)
+            case None => if (menu.field.inherited(prefs)) "field-follow" else "field-pin"
+          }
           sheet.requestFocus(active, showRing = menu.anchor.keyboardFocus.nonEmpty)
         }
         return
       case None =>
-        for (menu <- previous.flatMap(_.fieldMenu); id <- menu.anchor.keyboardFocus) {
-          sheet.requestFocus(id, showRing = true)
-          if (sheet.focused.isEmpty) sheet.requestFocus("edit-" + menu.field.key, showRing = true)
+        for (menu <- previous.flatMap(_.fieldMenu)) {
+          menu.module match {
+            case Some(module) =>
+              sheet.requestFocus(
+                "move-" + ListPages.rowKey(module),
+                menu.anchor.keyboardFocus.nonEmpty,
+              )
+            case None =>
+              menu.anchor.keyboardFocus.foreach { id =>
+                sheet.requestFocus(id, showRing = true)
+                if (sheet.focused.isEmpty)
+                  sheet.requestFocus("edit-" + menu.field.key, showRing = true)
+              }
+          }
         }
     }
+    if (editor.isPage(Page.Modules) && editor.moved != previous.flatMap(_.moved))
+      editor.moved.foreach { moved =>
+        val row = ListPages.rowKey(moved.module)
+        sheet.reveal(row)
+        if (sheet.focused.isEmpty) sheet.requestFocus("move-" + row)
+      }
     position match {
       case Some(saved) if editor.reveal.isEmpty =>
         if (editor.searching) {
@@ -244,7 +278,7 @@ private[waike] object SettingsPanel {
       case "bar.modules" =>
         val groups = Fields.output(editor.output).groups.get(prefs)
         val first = groups.all.headOption.getOrElse(waike.config.Module.Launcher)
-        "module-" + first + "-" + groups.section(first).fold("off")(_.toString)
+        "move-" + ListPages.rowKey(first)
       case _ => "edit-" + name
     }
     sheet.reveal(if (name == "bar.modules") focus else name)
@@ -368,7 +402,7 @@ private[waike] final class SettingsPanel(
   private def shortTitle = editor.page match {
     case Page.Appearance => words("Style", "外观")
     case Page.Bar => words("Bar", "侧栏")
-    case Page.Modules => words("Layout", "布局")
+    case Page.Modules => words("Modules", "模块")
     case Page.Actions => words("Commands", "命令")
     case Page.Favorites => words("Pins", "常用")
     case Page.Services => words("Services", "服务")

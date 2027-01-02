@@ -71,6 +71,7 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Task | Shortcut or gesture |
 | --- | --- |
 | Open settings | Middle-click the star, right-click empty bar space or press **Ctrl+,** in a panel. The command above also works with every bar hidden. |
+| Arrange the sidebar | In **Settings → Modules**, hover over a row to highlight the module on the selected display. Drag its name to reorder it or move it to another section, including empty sections and **Hidden**. You can also use **Move to** and the up and down arrows. Click the name or gear to open its settings. Keep at least one module visible. |
 | Search and actions | Type in Home to find apps, windows across all monitors and actions. **Ctrl+Tab** cycles tabs and keeps the query. Prefix a query with `>` for custom shortcuts. |
 | Preview a workspace | Hover over it in the bar. Click a window or workspace to switch focus. The map stays open until you move away. |
 | Expand the map | Middle-click a workspace, click All workspaces or click a neighboring row in the preview. Once expanded, click an empty workspace to switch to it. |

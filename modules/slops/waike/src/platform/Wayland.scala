@@ -11,7 +11,7 @@ import wayland4s.protocols.cats.client.wp.viewporter.*
 import wayland4s.protocols.cats.client.wp.single_pixel_buffer.v1.*
 import wayland4s.protocols.cats.client.wlr.layer_shell.v1.*
 import waike.graphics.{Device, Graphics, WallpaperImages}
-import waike.shell.Session
+import waike.shell.{Screen, Session}
 
 private type W[I] = Proxy[IO, I]
 
@@ -223,6 +223,7 @@ private[waike] final class Wayland private (
       loaded <- pictures.begin
       _ <- loaded.traverse_(path => IO(session.imageReady(path, now)))
       images = capture.fold(Map.empty[Long, waike.graphics.WindowImage])(_.images)
+      _ <- IO(Screen.previewModules(session.model, visible.map(_.screen), now))
       _ <- visible.traverse_(_.draw(now, pictures, loaded, images))
       _ <- capture.traverse_(_.submit(visible.iterator.flatMap(_.previews).toVector, now))
       captureDeadline = capture.fold(Long.MaxValue)(_.deadline)

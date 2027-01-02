@@ -13,6 +13,7 @@ private[ui] final case class DragSource[+A](
     tint: Color,
     onDrop: (String, Insertion) => Option[A],
 )
+private[ui] final case class DropTarget(id: String, whole: Boolean)
 
 /** A list drag emits one action on release and never claims the Wayland selection. */
 private[ui] final class Reorder[A](val handle: Node[A], origin: Point) {
@@ -38,21 +39,30 @@ private[ui] final class Reorder[A](val handle: Node[A], origin: Point) {
   private def target(root: Node[A]) = for {
     source <- handle.events.source
     slot <- root.hit(pointer, _.events.destination.isDefined)
-    id <- slot.events.destination
+    dest <- slot.events.destination
     side = if (pointer.y < slot.shown.cy) Insertion.Before else Insertion.After
-    result <- source.onDrop(id, side)
-  } yield (result, slot.shown, side)
+    result <- source.onDrop(dest.id, side)
+  } yield (result, slot.shown, side, dest.whole)
 
   def drop(root: Node[A]): Option[A] = target(root).map(_._1)
 
   def paint(c: Canvas, root: Node[A]): Unit = if (lifted) handle.events.source.foreach { source =>
     val target = this.target(root)
     val tint = source.tint
-    target.foreach { (_, b, side) =>
-      val y = if (side == Insertion.Before) b.y else b.bottom
-      c.line(b.x + 6, y, b.right - 6, y, tint, 2.4f)
-      c.circle(b.x + 6, y, 3, tint)
-      c.circle(b.right - 6, y, 3, tint)
+    target.foreach { (_, b, side, whole) =>
+      c.saved {
+        // A section can extend well beyond the viewport when most modules are hidden.
+        root.hit(pointer, _.scrollable).foreach(n => c.clip(n.shown))
+        if (whole) {
+          c.rect(b.inset(2), tint.opacity(.12f), 11)
+          c.rect(b.inset(2), tint, 11, 1.5f)
+        } else {
+          val y = if (side == Insertion.Before) b.y else b.bottom
+          c.line(b.x + 6, y, b.right - 6, y, tint, 2.4f)
+          c.circle(b.x + 6, y, 3, tint)
+          c.circle(b.right - 6, y, 3, tint)
+        }
+      }
     }
     val area = root.bounds.inset(5)
     val font = Font(13, 650)

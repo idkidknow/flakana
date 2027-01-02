@@ -44,6 +44,11 @@ final class Scene[A](
   def overEditor: Boolean = hot.exists(_.events.editor.nonEmpty)
   def focused: Option[String] = focus.map(_.id)
   def hovered: Option[String] = hot.map(_.id)
+
+  /** Include row padding and child controls, but respect clipping and modal overlays. */
+  def pointed(matches: String => Boolean): Option[String] =
+    if (reordering || drag.nonEmpty) None
+    else point.flatMap(p => root.hit(p, n => matches(n.id))).map(_.id)
   def pointerPosition: Option[Point] = point
   def overButton: Boolean = hot.exists(n =>
     n.events.click.nonEmpty || n.events.range.nonEmpty ||
@@ -331,7 +336,7 @@ final class Scene[A](
     commit.orElse(clicked.flatMap { n =>
       button match {
         case PointerButton.Primary =>
-          n.events.click.orElse(
+          activate(n, fromKey = false).orElse(
             n.events.pointerClick.flatMap(click => point.flatMap(click(n.shown, _)))
           )
         case PointerButton.Secondary =>
@@ -456,6 +461,9 @@ final class Scene[A](
     result
   }
 
+  private def activate(n: Node[A], fromKey: Boolean): Option[A] =
+    n.events.click.map(_(MenuAnchor(Point(n.shown.x, n.shown.bottom), Option.when(fromKey)(n.id))))
+
   def key(key: Key): Option[A] = key match {
     case Key.ContextMenu =>
       focus.flatMap { n =>
@@ -496,8 +504,8 @@ final class Scene[A](
       focus.flatMap { n =>
         val e = n.events
         key match {
-          case Key.Enter => e.click
-          case Key.Text(" ") if e.editor.isEmpty => e.click
+          case Key.Enter => activate(n, fromKey = true)
+          case Key.Text(" ") if e.editor.isEmpty => activate(n, fromKey = true)
           case _ if e.editor.nonEmpty =>
             e.editor.flatMap { editor =>
               val (text, selection) = Editing.edit(editor.value, n.selection, key, editor.maxLength)

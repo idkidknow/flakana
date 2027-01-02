@@ -88,7 +88,7 @@ final case class MenuAnchor(point: Point, keyboardFocus: Option[String] = None)
 private[ui] final case class WheelInput[+A](limit: Int, change: Int => A)
 
 private[ui] final case class Events[+A](
-    click: Option[A] = None,
+    click: Option[MenuAnchor => A] = None,
     secondary: Option[A] = None,
     middle: Option[A] = None,
     wheel: Option[Float => A] = None,
@@ -98,12 +98,12 @@ private[ui] final case class Events[+A](
     editor: Option[Editor[A]] = None,
     tip: Option[Tooltip] = None,
     source: Option[DragSource[A]] = None,
-    destination: Option[String] = None,
+    destination: Option[DropTarget] = None,
     context: Option[MenuAnchor => A] = None,
     pointerClick: Option[(Rect, Point) => Option[A]] = None,
 ) {
   def map[B](f: A => B): Events[B] = Events(
-    click.map(f),
+    click.map(_.andThen(f)),
     secondary.map(f),
     middle.map(f),
     wheel.map(_.andThen(f)),
@@ -208,7 +208,9 @@ final case class View[+A] private[ui] (
     copy(layout = layout.map(f), children = children.map(_.map(f)), events = events.map(f))
   def tip(text: String, gestures: String = ""): View[A] =
     copy(events = events.copy(tip = Option.when(text.nonEmpty)(Tooltip(text, gestures))))
-  def onClick[B >: A](action: B): View[B] = copy(events = events.copy(click = Some(action)))
+  def onClick[B >: A](action: B): View[B] = onActivate(_ => action)
+  def onActivate[B >: A](action: MenuAnchor => B): View[B] =
+    copy(events = events.copy(click = Some(action)))
   def onSecondary[B >: A](action: B): View[B] = copy(events = events.copy(secondary = Some(action)))
 
   /** Open at the pointer or at the focused control inside this group. */
@@ -226,7 +228,8 @@ final case class View[+A] private[ui] (
   def dragHandle[B >: A](caption: String, tint: Color)(
       drop: (String, Insertion) => Option[B]
   ): View[B] = copy(events = events.copy(source = Some(DragSource(caption, tint, drop))))
-  def dropTarget(id: String): View[A] = copy(events = events.copy(destination = Some(id)))
+  def dropTarget(id: String, whole: Boolean = false): View[A] =
+    copy(events = events.copy(destination = Some(DropTarget(id, whole))))
 
   def onWheel[B >: A](action: Float => B): View[B] =
     copy(events = events.copy(wheel = Some(action)))

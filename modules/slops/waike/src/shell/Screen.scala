@@ -1,9 +1,34 @@
 package waike.shell
 
-import waike.config.{Bar, Module, Theme}
+import waike.config.{Bar, Fields, Module, Theme}
 import waike.graphics.*
 import waike.shell.panels.PanelView
 import waike.ui.*
+
+private[waike] object Screen {
+
+  /** The settings panel may be editing another monitor, or the defaults for several monitors. */
+  def previewModules(state: Model, screens: List[Screen], now: Long): Unit = {
+    val preview = for {
+      editor <- state.editor
+      popup <- state.popup
+      owner <- screens.find(_.name == popup.output)
+      module <- preferences.SettingsPanel.modulePreview(owner.sheet, editor, now)
+    } yield (editor, module)
+    screens.foreach { screen =>
+      val next = preview.collect {
+        case (editor, module)
+            if editor.output == screen.name ||
+              (editor.output.isEmpty && screen.moduleField.inherited(editor.values)) =>
+          module
+      }
+      if (next != screen.highlightedModule) {
+        screen.highlightedModule = next
+        screen.rail.invalidate()
+      }
+    }
+  }
+}
 
 private[waike] final class Screen(
     val name: String,
@@ -12,6 +37,8 @@ private[waike] final class Screen(
     metrics: Metrics,
 ) {
   private var theme = initialTheme
+  private lazy val moduleField = Fields.output(name).groups
+  private var highlightedModule = Option.empty[Module]
   val rail = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private val settingsPositions = new preferences.SettingsPanel.Positions
@@ -137,7 +164,7 @@ private[waike] final class Screen(
     last
       .filter(_.panel == Panel.Settings)
       .flatMap(_.editor)
-      .exists(_.transitionEnd > sheetTime)
+      .exists(e => e.transitionEnd > sheetTime || e.moved.exists(_.until > sheetTime))
   private var visible = Rect(0, 0, 0, 0)
   def visibleBounds: Rect = visible
   def contentOrigin: Point = origin
@@ -207,7 +234,7 @@ private[waike] final class Screen(
     sheetSize = area
     if (railArea != railSize || recolor || before.forall(railChanged(_, state))) {
       railSize = railArea
-      val barView = new Rail(state, name, railSize)
+      val barView = new Rail(state, name, railSize, highlightedModule)
       trayLayout = barView.trayLayout
       rail.update(barView.view, railSize)
     }

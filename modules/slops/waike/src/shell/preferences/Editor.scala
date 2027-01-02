@@ -10,6 +10,7 @@ import waike.config.{
   Fields,
   LockRule,
   FolderListing,
+  Group,
   Module,
   NotificationRule,
   Playlist,
@@ -105,7 +106,11 @@ enum Diagnosis {
 }
 
 final case class CopyFeedback(target: CopyTarget, ok: Boolean, until: Long)
-final case class FieldMenu(field: Field[?], anchor: MenuAnchor)
+final case class FieldMenu(field: Field[?], anchor: MenuAnchor, module: Option[Module] = None)
+final case class ModuleMove(module: Module, until: Long) {
+  def strength(now: Long, motion: Boolean): Float =
+    if (now >= until) 0f else if (!motion) 1f else ((until - now) / 380000000f).min(1f)
+}
 
 enum Edit {
   case Diagnose
@@ -130,6 +135,7 @@ enum Edit {
   case Command(draft: CommandDraft)
   case Menu, Search, Back, Close, Retry
   case Customize(module: Module)
+  case MoveModule(module: Module, group: Option[Group], index: Int = Int.MaxValue)
   case EditPalette, SavePalette, DeletePalette
   case UpdatePalette(draft: PaletteDraft)
   case BrowseFolder(path: String)
@@ -178,6 +184,7 @@ final case class Editor(
     visit: Visit = new Visit,
     trail: Vector[Location] = Vector.empty,
     fieldMenu: Option[FieldMenu] = None,
+    moved: Option[ModuleMove] = None,
     highlighted: Option[String] = None,
     filter: String = "",
     appFilter: String = "",
@@ -512,6 +519,12 @@ final case class Editor(
             copy(diagnosis = Diagnosis.Complete(result, next))
           case _ => this
         }
+      case OpenField(menu) if menu.module.isDefined =>
+        if (
+          isPage(Page.Modules) && menu.field.matches(fields.groups) && !fields.groups.locked(values)
+        )
+          copy(fieldMenu = Some(menu), merging = None)
+        else this
       case OpenField(menu)
           if menu.field.output.contains(output) && output.nonEmpty &&
             !menu.field.locked(values) =>
@@ -574,6 +587,12 @@ final case class Editor(
         enter(Pane.Details, Page.Actions, focus = Some(Fields.lock.key))
       case Customize(m) if page == Page.Modules =>
         enter(Pane.Customize(m))
+      case MoveModule(module, group, index) if isPage(Page.Modules) =>
+        val groups = fields.groups.get(values)
+        val next = group.fold(groups.remove(module))(g => groups.place(module, g, index))
+        val changed = commit(fields.groups.set(values, next))
+        if (changed.values == values) this
+        else changed.copy(moved = Some(ModuleMove(module, now + 620000000L)))
       case EditPalette
           if isPage(Page.Appearance) && !Fields.scheme
             .locked(values) && !Fields.palettes.locked(values) =>
@@ -684,11 +703,13 @@ final case class Editor(
       case Back => back
       case _ => this
     }
+    val settled =
+      if (moved.nonEmpty && moved == updated.moved) updated.copy(moved = None) else updated
     // A round trip through a related setting keeps the report until a value changes.
     val valid =
-      if (updated.diagnosis != Diagnosis.Idle && updated.values != values)
-        updated.copy(diagnosis = Diagnosis.Idle)
-      else updated
+      if (settled.diagnosis != Diagnosis.Idle && settled.values != values)
+        settled.copy(diagnosis = Diagnosis.Idle)
+      else settled
     val nextEditor =
       if (valid.pane == Pane.Diagnostics && valid.diagnosis == Diagnosis.Idle)
         valid.copy(diagnosis = Diagnosis.Running(now))

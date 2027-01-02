@@ -10,6 +10,17 @@ import waike.shell.preferences.Edit.*
 
 private[preferences] object ListPages {
   def rowKey(app: Application): String = "favorite-" + app.id
+  def rowKey(module: Module): String = "module-" + module
+  val moduleRows = Module.values.iterator.map(m => rowKey(m) -> m).toMap
+  def positions(form: Form): Vector[(Option[Group], String, Color)] = {
+    import form.*
+    Vector(
+      (Some(Group.Start), words("Top", "顶部"), p.accent),
+      (Some(Group.Center), words("Center", "中部"), p.secondary),
+      (Some(Group.End), words("Bottom", "底部"), p.warm),
+      (None, words("Hidden", "隐藏"), p.muted),
+    )
+  }
 
   def pin(id: String, editor: Editor): Edit =
     Change(Fields.favorites, editor.values.settings.toggledFavorite(id))
@@ -24,13 +35,15 @@ private[preferences] final class ListPages(form: Form) {
   }.size(11, 22)
 
   private val dragHint = words("Drag to reorder", "拖动排序")
-  private def order(id: String, index: Int, count: Int)(shift: Int => Edit): View[Edit] =
+  private def order(id: String, index: Int, count: Int, side: Float = 30)(
+      shift: Int => Edit
+  ): View[Edit] =
     row(2)(
-      symbol("up-" + id, Icons.up, shift(-1), words("Move up", "上移"), 30).enabled(index > 0),
-      symbol("down-" + id, Icons.down, shift(1), words("Move down", "下移"), 30).enabled(
+      symbol("up-" + id, Icons.up, shift(-1), words("Move up", "上移"), side).enabled(index > 0),
+      symbol("down-" + id, Icons.down, shift(1), words("Move down", "下移"), side).enabled(
         index >= 0 && index < count - 1
       ),
-    ).size(62, 30)
+    ).size(2 * side + 2, side)
 
   def customize(m: Module): View[Edit] = {
     val options = m match {
@@ -190,111 +203,126 @@ private[preferences] final class ListPages(form: Form) {
 
   def modules: View[Edit] = {
     val field = display.groups
+    val locked = field.locked(prefs)
     val groups = field.get(prefs)
-    val positions = Vector(
-      (Some(Group.Start), words("Top", "顶部"), p.accent),
-      (Some(Group.Center), words("Center", "中部"), p.secondary),
-      (Some(Group.End), words("Bottom", "底部"), p.warm),
-      (None, words("Hidden", "隐藏"), p.muted),
-    )
-    val ordered = groups.all ++ Module.values.toVector.filterNot(groups.all.contains)
-    val cell = if (width < 524) 47f else 58f
-    val stacked = width < 460
-    val steps = positions.size * cell
-    def line(module: Module): View[Edit] = {
+    val positions = ListPages.positions(form)
+    val hidden = Module.values.toVector.filterNot(groups.all.contains)
+    val sections = positions.map { (zone, caption, tint) =>
+      (zone, caption, tint, zone.fold(hidden)(groups.apply))
+    }
+    val count = sections.map(_._4.size.max(1)).sum
+    val cell = ((height - 100) / count).min(44).max(37)
+    val gutter = if (tiny) 0f else if (narrow) 59f else 76f
+    val dense = width < 380
+    val control = if (tiny) 26f else 30f
+    val moveLabel = words("Move to", "移至")
+
+    def line(module: Module, zone: Option[Group], tint: Color): View[Edit] = {
       val meta = Catalog.name(module)
-      val key = "module-" + module.toString
-      val current = groups.section(module)
-      val tint = positions.find(_._1 == current).fold(p.muted)(_._3)
-      val switches = positions.map { (region, caption, color) =>
-        val active = current == region
-        val next =
-          if (active) groups else region.fold(groups.remove(module))(g => groups.place(module, g))
-        val selectable = active || next != groups
-        val id = key + "-" + region.fold("off")(_.toString)
-        val shape = paint(0, 30) { (c, r, s) =>
-          val selected = s.value
-          c.circle(r.cx, r.cy, 6.3f, p.muted.opacity(.46f), 1.2f)
-          c.circle(r.cx, r.cy, 7.5f, color.opacity(selected))
-          if (selected > 0)
-            c.icon(Icons.check, r.center(11, 11), color.foreground.opacity(selected), 2.4f)
-        }.value(if (active) 1 else 0)
-        val button =
-          if (stacked) label(caption, small, if (active) color else p.muted, Align.Center)
-          else shape
-        widgets
-          .button(
-            id,
-            Change(field, next),
-            if (active) color.opacity(.11f) else Color.Transparent,
-            9,
-          )(button)
-          .height(31)
-          .grow()
-          .enabled(selectable)
-          .tip(meta(words) + " · " + caption)
-      }
-      val selectors = row(4)(switches*).height(31).readOnly(field.locked(prefs))
-      val arrows = current.fold[View[Edit]](box(62, 30)) { g =>
-        val list = groups(g)
-        order(key, list.indexOf(module), list.size)(delta =>
-          Change(field, groups.shift(module, delta))
+      val name = meta(words)
+      val key = ListPages.rowKey(module)
+      val tone = if (zone.isDefined) p.text else p.muted
+      val face = row(if (dense) 5 else 9)(
+        if (locked) box(0, 0) else grip,
+        if (width < 284) box(0, 0) else icon(meta.icon, 17, tone),
+        label(name, if (width < 250) Font(12, 550) else if (dense) Font(13, 550) else body, tone)
+          .grow(),
+      ).pad(if (dense) 3 else 7, 0)
+      val heading = widgets
+        .button("drag-" + key, Customize(module), curve = 9)(face)
+        .height(32)
+        .grow()
+      val handle =
+        if (locked) heading.tip(name + " · " + words("Settings", "设置"))
+        else
+          heading
+            .tip(if (tiny) name else words("Click to configure", "点击设置"), dragHint)
+            .dragHandle(name, tint) { (target, side) =>
+              if (target == "zone-off")
+                Option.when(groups.remove(module) != groups)(MoveModule(module, None))
+              else
+                Group.values
+                  .find(g => target == "zone-" + g && !zone.contains(g))
+                  .map(g => MoveModule(module, Some(g)))
+                  .orElse {
+                    for {
+                      anchor <- groups.all.find(m => m != module && m.toString == target)
+                      group <- groups.section(anchor)
+                      index = side.at(groups(group).filterNot(_ == module).indexOf(anchor))
+                      if groups.place(module, group, index) != groups
+                    } yield MoveModule(module, Some(group), index)
+                  }
+            }
+      val move = widgets
+        .menuButton(
+          "move-" + key,
+          anchor => OpenField(FieldMenu(field, anchor, Some(module))),
+          curve = 9,
+        )(
+          if (dense) icon(Icons.swap, 16, p.muted)
+          else row(4)(label(moveLabel, small, p.muted), icon(Icons.down, 13, p.muted)).wrapWidth
         )
+        .size(if (dense) control else if (narrow) 72 else 84, 30)
+        .tip(name + " · " + moveLabel)
+      val arrows = zone.fold[View[Edit]](box(2 * control + 2, control)) { g =>
+        val list = groups(g)
+        val index = list.indexOf(module)
+        order(key, index, list.size, control)(delta => MoveModule(module, zone, index + delta))
       }
-      val heading = row(8)(
-        grip,
-        icon(meta.icon, 17, tint),
-        label(meta(words), body, if (current.isDefined) p.text else p.muted).grow(),
-      ).grow()
-        .keyed("drag-" + key)
-        .tip(dragHint)
-        .dragHandle(meta(words), tint) { (target, side) =>
-          for {
-            anchor <- groups.all.find(m => m.toString == target && m != module)
-            region <- groups.section(anchor)
-            index = groups(region).filterNot(_ == module).indexOf(anchor)
-            moved = groups.place(module, region, side.at(index))
-            if moved != groups
-          } yield Change(field, moved)
-        }
       val gear = symbol(
         "customize-" + module,
         Icons.gear,
         Customize(module),
-        meta(words) + " · " + words("Settings", "设置"),
-        30,
+        name + " · " + words("Settings", "设置"),
+        control,
         if (Page.moduleFields(display, module).exists(_.changed(prefs))) p.accent else p.muted,
       )
-      val name = heading.readOnly(field.locked(prefs))
-      val orderButtons = arrows.readOnly(field.locked(prefs))
-      val item =
-        if (stacked) column(3)(row(4)(name, orderButtons, gear).height(30), selectors).pad(inset, 6)
-        else
-          row(8)(name, selectors.width(steps), orderButtons, gear)
-            .pad(inset, 0)
-            .height(((height - 88) / ordered.size).min(43).max(36))
-      if (current.isDefined) item.keyed(key).dropTarget(module.toString) else item.keyed(key)
+      val actions = if (locked) Vector.empty else Vector(move, arrows)
+      val item = row(if (dense) 1 else 5)((handle +: actions :+ gear)*)
+        .pad(if (dense) 4 else 9, 0)
+        .height(cell)
+        .keyed(key)
+      val rowView = editor.moved.filter(_.module == module).fold(item) { moved =>
+        item.behind { (c, r, _) =>
+          val strength = moved.strength(System.nanoTime(), state.theme.motion)
+          if (strength > 0) c.rect(r.inset(2), p.accent.opacity(.2f * strength), 10)
+        }
+      }
+      if (zone.isDefined && !locked) rowView.dropTarget(module.toString) else rowView
     }
-    val heading =
-      if (stacked)
-        row(4)(
-          label(title(field), body, p.text).grow(),
-          mark(field),
-        ).height(28)
-      else
-        row(8)(
-          row(6)(label(words("Module", "模块"), small, p.muted).grow(), mark(field)).grow(),
-          row(4)(positions.map { (_, caption, _) =>
-            label(caption, small, p.muted, Align.Center).grow()
-          }*).width(steps),
-          label(words("Order", "顺序"), small, p.muted, Align.Center).width(62),
-          box(30, 30),
-        ).height(30).pad(Insets(inset, 0, inset + 9, 0))
-    val bodyView = group(ordered.map(line)*).keyed(field.key)
+
+    val cards = sections.map { (zone, caption, tint, contents) =>
+      val key = "zone-" + zone.fold("off")(_.toString)
+      val title = label(caption, Font(13, 600), tint, if (tiny) Align.Start else Align.Center)
+      val empty =
+        if (locked) words("Empty", "空")
+        else if (zone.isEmpty) words("Drop here to hide", "拖到这里隐藏")
+        else words("Drop a module here", "拖到这里放置")
+      val rows =
+        if (contents.isEmpty) row()(label(empty, small, p.muted).grow()).pad(11, 0).height(cell)
+        else
+          column()(contents.zipWithIndex.map { (m, i) =>
+            val entry = line(m, zone, tint)
+            if (i == 0) entry
+            else
+              entry.behind { (c, r, _) =>
+                c.line(r.x + 11, r.y, r.right - 11, r.y, p.line, 1)
+              }
+          }*)
+      val card =
+        if (tiny) column()(row()(title.grow()).height(26).pad(Insets(11, 5, 0, 0)), rows)
+        else row(0, Align.Start)(title.size(gutter, cell), rows.grow())
+      val block = card.surface(p.surface, widgets.radius).keyed(key)
+      if (locked) block
+      else block.dropTarget(key, whole = true)
+    }
+    val heading = row(6)(label(title(field), body, p.text).grow(), mark(field))
+      .height(28)
+      .pad(Insets(0, 0, 9, 0))
     column(7)(
       displays(words("Display", "屏幕")),
       context(field, heading),
-      scroll(column()(context(field, bodyView))),
+      scroll(context(field, column(8)(cards*).keyed(field.key))),
     ).grow()
   }
 

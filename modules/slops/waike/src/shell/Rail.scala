@@ -29,7 +29,12 @@ private[waike] object Rail {
   }
 }
 
-private[waike] final class Rail(state: Model, output: String, size: Size) {
+private[waike] final class Rail(
+    state: Model,
+    output: String,
+    size: Size,
+    highlight: => Option[Module],
+) {
   import Message.*
   private val words = state.labels
   private val theme = state.theme
@@ -453,7 +458,17 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       if (keys.contains(Module.Workspaces) && spaces.nonEmpty)
         fixed.updated(Module.Workspaces, workspaces(capacity))
       else fixed
-    def group(keys: Vector[Module]) = keys.flatMap(parts.get)
+    def group(keys: Vector[Module]) = keys.flatMap { module =>
+      parts.get(module).map { part =>
+        part.copy(node = part.node.behind { (c, r, _) =>
+          if (highlight.contains(module)) {
+            val frame = r.inset(-2)
+            c.rect(frame, p.accent.opacity(.17f), widgets.radius)
+            c.rect(frame, p.accent.opacity(.82f), widgets.radius, 1.5f)
+          }
+        })
+      }
+    }
     val start = group(bar.start)
     val center = group(bar.center)
     val end = group(bar.end)

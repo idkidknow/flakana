@@ -44,7 +44,16 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
       curve: Float = radius,
       fillRow: Boolean = false,
   )(child: View[A]): View[A] =
-    stack(child).keyed(id).onClick(action).pressable.behind { (c, r, s) =>
+    menuButton(id, _ => action, background, curve, fillRow)(child)
+
+  def menuButton[A](
+      id: String,
+      open: MenuAnchor => A,
+      background: Color = Color.Transparent,
+      curve: Float = radius,
+      fillRow: Boolean = false,
+  )(child: View[A]): View[A] =
+    stack(child).keyed(id).onActivate(open).pressable.behind { (c, r, s) =>
       val highlight = s.hover * .09f + s.depression.max(0) * .08f
       // A grouped row takes its outer corners from the card but keeps its own focus ring.
       val fillRadius = if (fillRow) 0f else curve
