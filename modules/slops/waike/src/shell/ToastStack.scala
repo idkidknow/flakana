@@ -54,9 +54,7 @@ private[shell] final class ToastStack(scene: Scene[Message], metrics: Metrics, m
       options.toastPosition == ToastPosition.BottomRight
     val animate = motion && !reset && bottom == fromBottom
     bottom = fromBottom
-    countdown = options.toastCountdown && banners.exists(t =>
-      t.notice.nonEmpty && !t.sticky && t.pausedAt.isEmpty
-    )
+    countdown = options.toastCountdown && banners.exists(t => t.countdown && t.pausedAt.isEmpty)
     if (!countdown) nextTick = Long.MaxValue
     else if (nextTick == Long.MaxValue) nextTick = now
     val ordered = if (bottom) banners.reverse else banners

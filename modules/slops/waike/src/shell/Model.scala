@@ -55,6 +55,7 @@ enum Message {
   case NoticeMenu(id: Int)
   case MuteApp(id: Int)
   case NoticeRule(id: Int)
+  case DismissPreview
   case Dismiss(id: Int)
   case ExpandToast(id: Int)
   case Expand(id: Int)
@@ -430,6 +431,25 @@ final case class Model(
         popup.exists(p => (p.output == output || from.contains(p.output)) && p.shows(this, next))
       Option.unless(duplicate)(copy(indicator = Some(next)))
     }
+  }
+
+  private[shell] def notificationTarget: String = {
+    val visible = connected.filter(bar(_).enabled)
+    val outputs = if (visible.nonEmpty) visible else connected
+    val host = popup.map(_.output)
+    Controller.notificationOutput(outputs, this, host).orElse(host).getOrElse("")
+  }
+
+  private[shell] def toastSlots(output: String): Int =
+    settings.services.toastLimit.min(toastCapacity.getOrElse(output, 4))
+
+  // Test cards never compete for a queue slot or acquire a notification ID.
+  private[shell] def trial: Option[Toast] = editor.flatMap(_.trial)
+  private[shell] def canPreviewNotification: Boolean =
+    toasts.on(notificationTarget).size < toastSlots(notificationTarget)
+  private[shell] def banners(name: String): Vector[Toast] = {
+    val live = toasts.on(name)
+    if (live.size >= toastSlots(name)) live else live ++ trial.filter(_.output == name)
   }
 
   private[shell] def osdOutput(fallback: String): String = {

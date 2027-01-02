@@ -119,6 +119,25 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       ctrl("z")
       find("notifications.toast_seconds")
       snap("notifications")
+      val sky = frame().rgb(1110, 46)
+      click(770, 403)
+      eventually("preview on the focused display")(!frame().near(1110, 46, sky, 15))
+      snap("notification-preview")
+      find("notifications.rules")
+      eventually("leaving the preview closes the test banner")(frame().near(1110, 46, sky, 4))
+      run("wtype", "-s", "90", "example.mail")
+      key("Return")
+      snap("rule-draft")
+      assert(!local.obj.contains("notifications.rules"))
+      click(638, 273)
+      eventually("first edit creates the selected app rule") {
+        value(local, "notifications.rules").exists { rules =>
+          rules(0)("app").str == "example.mail" && rules(0)("delivery").str == "quiet"
+        }
+      }
+      snap("rule")
+      ctrl("z")
+      eventually("undo creation removes the rule")(!local.obj.contains("notifications.rules"))
       checkImages()
       eventually("selecting the same transition explicitly keeps it independent") {
         outputs.obj.get(primary).flatMap(value(_, "wallpaper.transitions")).contains(Arr("ink"))

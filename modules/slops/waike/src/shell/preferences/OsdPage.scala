@@ -39,50 +39,25 @@ private[preferences] final class OsdPage(form: Form, metrics: Metrics) {
   )
   private val keyboard = Vector(ChoiceSource.KeyboardLayout, ChoiceSource.InputMethod)
 
-  private def toolbar: View[Edit] = {
-    def tab(value: OsdTab, path: String, caption: String) = {
-      val active = editor.osdTab == value
-      val tone = if (active) p.accent else p.muted
-      val text = label(caption, Font(if (compactTitle) 12 else 13, 650), tone, Align.Center)
-      val face = if (width < 514) text else row(7)(icon(path, 16, tone), text).wrapWidth
-      widgets
-        .button(
-          "osd-tab-" + value,
-          ShowOsdTab(value),
-          if (active) p.accent.opacity(.14f) else Color.Transparent,
-          10,
-        )(face)
-        .grow()
-    }
-    val tabs = row(3)(
-      tab(
-        OsdTab.Display,
-        Icons.sliders,
-        if (width < 514) words("Style", "外观") else Catalog.osdDisplay(words),
+  private def toolbar: View[Edit] =
+    tabBar(
+      "osd-tab-",
+      editor.osdTab,
+      Vector(
+        (
+          OsdTab.Display,
+          Icons.sliders,
+          if (width < 514) words("Style", "外观") else Catalog.osdDisplay(words),
+        ),
+        (
+          OsdTab.Sources,
+          Icons.list,
+          if (tiny) words("Sources", "来源") else Catalog.osdSources(words),
+        ),
+        (OsdTab.Custom, Icons.terminal, words("Custom", "自定义")),
       ),
-      tab(
-        OsdTab.Sources,
-        Icons.list,
-        if (tiny) words("Sources", "来源") else Catalog.osdSources(words),
-      ),
-      tab(OsdTab.Custom, Icons.terminal, words("Custom", "自定义")),
-    ).pad(4).height(42).surface(p.surface, 13)
-    val field = Fields.osd
-    val track = widgets.switchTrack(services.osd)
-    val face =
-      if (width < 438) track else row(10)(label(title(field), body, p.text), track).pad(4, 0)
-    val hint = new FieldInfo(field, prefs, words).tooltip(title(field))
-    val toggle = widgets
-      .button("edit-" + field.key, Change(field, !services.osd))(
-        face
-      )
-      .height(38)
-      .wrapWidth
-      .readOnly(field.locked(prefs))
-      .tip(hint.title, hint.gestures)
-    val master = row(3)(mark(field), toggle).wrapWidth.keyed(field.key)
-    row(if (narrow) 6 else 12)(tabs.grow(), master).height(42).pad(edge)
-  }
+      Fields.osd,
+    )(ShowOsdTab.apply)
 
   private def illustration(
       source: OsdSource,

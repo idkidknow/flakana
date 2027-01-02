@@ -164,7 +164,10 @@ private[waike] final class Screen(
     last
       .filter(_.panel == Panel.Settings)
       .flatMap(_.editor)
-      .exists(e => e.transitionEnd > sheetTime || e.moved.exists(_.until > sheetTime))
+      .exists(e =>
+        e.transitionEnd > sheetTime || e.countdownEnd > sheetTime || e.moved
+          .exists(_.until > sheetTime)
+      )
   private var visible = Rect(0, 0, 0, 0)
   def visibleBounds: Rect = visible
   def contentOrigin: Point = origin
@@ -217,7 +220,7 @@ private[waike] final class Screen(
     if (
       !resized && !caughtUp && before.exists(
         _ eq state
-      ) && (state.toasts.visible.isEmpty || toastSize == toastArea)
+      ) && ((state.toasts.visible.isEmpty && state.trial.isEmpty) || toastSize == toastArea)
     )
       return
     bar = state.bar(name)
@@ -400,12 +403,13 @@ private[waike] final class Screen(
     val moved = before.exists(_.settings.services.toastPosition != options.toastPosition)
     if (
       resized || toastSize != toastArea || recolor || before.forall(m =>
-        m.settings.services != options || m.toasts != state.toasts ||
+        m.settings.services != options || m.toasts != state.toasts || m.trial != state.trial ||
+          m.toastCapacity != state.toastCapacity ||
           m.inbox != state.inbox || m.apps != state.apps
       )
     ) {
       toastSize = toastArea
-      stack.update(state, state.toasts.on(name), toastArea, railArea.h, now, moved || resized)
+      stack.update(state, state.banners(name), toastArea, railArea.h, now, moved || resized)
     }
     last = current
     previous = Some(state)

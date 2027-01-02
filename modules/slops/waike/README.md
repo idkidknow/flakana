@@ -276,6 +276,14 @@ command = ["foot"]
 - **Banner position** defaults to `toast_position = "auto"` under `[notifications]`. Banners start in the upper corner opposite the bar. To avoid a panel, workspace map, bar tooltip or OSD, the stack looks for space farther down that edge, then on the other side. If neither side has room, it stays in its preferred corner. Hovering over a banner or holding down a button on it pauses repositioning. Choosing a specific corner disables automatic placement.
 - **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. If pending changes cannot be saved or the TOML is invalid, the command returns an error and keeps the current settings and panels open. **General → Files** shows the error until the next successful reload, which closes panels and retains notification IDs.
 
+### Preview notifications and adjust app rules
+
+In **Settings → Notifications**, the sample updates as you change the position, message preview or countdown bar. Choose **Preview on screen** to try a silent banner on the target display. It stays out of the notification center, yields space to real notifications and closes when you leave the page.
+
+Under **Application rules**, search by name or desktop ID and press **Enter** to open the first matching rule. You can also right-click a message in the center or a banner to open its rule. Choose **Add rule** to pick a recent app or enter an ID. The first edit adds the rule at the top. Going back discards an untouched draft.
+
+Clear the search and drag a row or focus it and press **Alt+↑/↓** to reorder rules. If earlier rules cover every match, Waike lists their row numbers. Muting an app silences its banners and sounds even for priority notifications.
+
 ### How long notifications stay available
 
 Opening the notification center clears visible and queued app banners across displays. New notifications appear there as read. Closing the center does not replay them. Other panels leave banners and their timeouts alone. Hovering still pauses the individual banner.

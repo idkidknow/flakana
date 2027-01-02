@@ -88,8 +88,11 @@ final case class Toast(
     preview: Boolean = true,
     clockPage: Option[ClockPage] = None,
     rangAt: Option[Long] = None,
+    sample: Boolean = false,
 ) {
-  def id: Int = notice.getOrElse(clockPage.fold(0)(page => -1 - page.ordinal))
+  def id: Int =
+    if (sample) Int.MinValue else notice.getOrElse(clockPage.fold(0)(page => -1 - page.ordinal))
+  def countdown: Boolean = (sample || notice.nonEmpty) && !sticky
   def key: String = "banner-" + id
   def sticky: Boolean = duration == Long.MaxValue
   def remaining(now: Long): Float =
@@ -203,11 +206,7 @@ private[shell] object Notifications {
   }
 
   def fill(state: Model, queue: ToastQueue, now: Long): ToastQueue =
-    queue.fill(
-      name => state.settings.services.toastLimit.min(state.toastCapacity.getOrElse(name, 4)),
-      now,
-      state.inbox,
-    )
+    queue.fill(state.toastSlots, now, state.inbox)
 
   def rule(n: Notice, options: Services): NotificationRule =
     options.notificationRules

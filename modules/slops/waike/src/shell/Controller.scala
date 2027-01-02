@@ -1,7 +1,7 @@
 package waike.shell
 
 import waike.config.{Preferences, Fields, Module, Overrides}
-import waike.shell.preferences.{CopyTarget, Edit, Editor, Page}
+import waike.shell.preferences.{CopyTarget, Edit, Editor, NoticeTab, Page, RuleList}
 import waike.desktop.{
   Action,
   AudioDevice,
@@ -216,6 +216,13 @@ private[waike] object Controller {
       state.inbox.entries.find(_.notice.id == id).fold(Update(state))(e => f(e.notice))
     def configure(editor: Editor, edit: Edit): Update = {
       edit match {
+        case Edit.AcceptRuleQuery if editor.showingRules =>
+          RuleList.accept(state, editor).fold(Update(state))(configure(editor, _))
+        case Edit.PreviewNotification
+            if editor.showingNotifications && state.canPreviewNotification =>
+          val target = state.notificationTarget
+          val trial = Banner.sample(state, target, now)
+          Update(state.withEditor(editor.copy(trial = Some(trial), previewAt = now)))
         case Edit.PreviewOsd(source) if editor.isPage(Page.Osd) =>
           Update(state.showBuiltin(Some(output), source, source.sample(state.labels), now))
         case Edit.PreviewCustomOsd if editor.composingOsd =>
@@ -434,6 +441,8 @@ private[waike] object Controller {
         change(p => p.copy(inboxJump = p.inboxJump + 1, noticeMenu = None))
       case NotificationSettings =>
         openSettings(state, Editor.start(state.preferences, output, Page.Notifications))
+      case DismissPreview =>
+        Update(state.editor.fold(state)(e => state.withEditor(e.copy(trial = None))))
       case ClearGroup(group) =>
         clear(state.inbox.entries.iterator.filter(_.notice.groupId == group).map(_.notice.id).toSet)
       case Dismiss(id) => clear(Set(id))
@@ -472,16 +481,18 @@ private[waike] object Controller {
         }
       case NoticeRule(id) =>
         forNotice(id) { n =>
-          val editor = Editor.start(state.preferences, output, Page.Notifications)
+          val editor = Editor
+            .start(state.preferences, output, Page.Notifications)
+            .copy(noticeTab = NoticeTab.Rules)
           val rules = state.settings.services.notificationRules
           val i = rules.indexWhere(r =>
             r.app != "*" && r.matches(n.app, n.desktopEntry, n.category, n.urgency)
           )
           val next =
-            if (i >= 0) editor.copy(selectedRule = Some(i), reveal = Some("rule-" + i))
+            if (i >= 0) editor.openRule(Right(i), Some(n.source))
             else if (n.configurable && !Fields.notificationRules.locked(state.preferences)) {
               val draft = Notifications.rule(n, state.settings.services).copy(app = n.source)
-              editor.copy(draftRule = Some(draft), reveal = Some("rule-0"))
+              editor.openRule(Left(draft), Some(n.source))
             } else editor.copy(reveal = Some(Fields.notificationRules.key))
           openSettings(state.copy(toasts = state.toasts.remove(id).menu(None)), next)
         }
@@ -653,9 +664,13 @@ private[waike] object Controller {
           indicator = indicator,
         )
     val copied = next.networkCopy.filter(_.until > now)
-    val refreshed = next.editor.filter(_.feedback.exists(_.until <= now)).fold(next) { e =>
-      next.withEditor(e.copy(feedback = None))
-    }
+    val refreshed = next.editor
+      .filter(e => e.feedback.exists(_.until <= now) || e.trial.exists(_.until <= now))
+      .fold(next) { e =>
+        next.withEditor(
+          e.copy(feedback = e.feedback.filter(_.until > now), trial = e.trial.filter(_.until > now))
+        )
+      }
     val result = if (copied == next.networkCopy) refreshed else refreshed.copy(networkCopy = copied)
     delivered.copy(model = result.rotate(now), effects = delivered.effects ++ timed.effects)
   }
@@ -665,6 +680,7 @@ private[waike] object Controller {
     val toast =
       state.toasts.visible
         .foldLeft(Long.MaxValue)((d, t) => d.min(t.deadline))
+        .min(state.trial.fold(Long.MaxValue)(_.until))
         .min(state.indicator.fold(Long.MaxValue)(_.until))
     val slide = state.slides.valuesIterator.foldLeft(Long.MaxValue)((t, s) => t.min(s.next))
     val position = state.player.fold(Long.MaxValue)(_.deadline(state.playhead))

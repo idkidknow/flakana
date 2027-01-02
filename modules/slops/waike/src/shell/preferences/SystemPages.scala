@@ -20,62 +20,6 @@ private[preferences] object SystemPages {
 private[preferences] final class SystemPages(form: Form) {
   import form.*
 
-  private def muted: View[Edit] = {
-    val field = Fields.mutedApps
-    val apps = field.get(prefs)
-    val titleRow = row(8)(
-      section(title(field)).grow(),
-      mark(field),
-      symbol(
-        "edit-" + field.key,
-        Icons.plus,
-        Input(InputTarget.Mute),
-        words("Mute an app", "静音应用"),
-        30,
-        p.accent,
-        p.surface,
-      ).enabled(!field.locked(prefs)),
-    ).height(30)
-    val recent =
-      state.inbox.entries.iterator.map(_.notice).map(n => n.groupId -> n.sourceLabel).toMap
-    val rows = apps.map { app =>
-      val enable = Change(field, apps.filterNot(_ == app))
-      val labelText = recent.getOrElse(waike.config.NotificationRule.appKey(app), app)
-      val button = widgets
-        .button("unmute-" + app, enable, p.accent.opacity(.11f), 11)(
-          label(words("Unmute", "取消静音"), small, p.accent, Align.Center)
-        )
-        .size(80, 30)
-        .enabled(!field.locked(prefs))
-      row(9)(icon(Icons.mute, 16, p.muted), label(labelText, body, p.text).grow().tip(app), button)
-        .pad(inset, 0)
-        .height(46)
-    }
-    val contents =
-      if (rows.isEmpty) Vector(label(words("None", "无"), small, p.muted)) else Vector(group(rows*))
-    column(7)((titleRow +: contents)*).keyed(field.key)
-  }
-
-  def notifications: View[Edit] = {
-    val controls = Vector(
-      group(
-        toggle(Fields.notifications, words("Turning off clears history", "关闭会清空通知历史")),
-        toggle(Fields.toastEnabled),
-        toggle(Fields.notificationSound),
-        toggle(Fields.toastBody),
-        toggle(Fields.toastCountdown),
-        number(Fields.toastSeconds, Limits.toastSeconds),
-        number(Fields.toastLimit, Limits.toastLimit),
-      ),
-      group(
-        outputSelector("notify", Fields.notificationOutput),
-        choices(Fields.toastPosition, waike.config.ToastPosition.values.toVector),
-      ),
-      group(number(Fields.historyLimit, Limits.historyLimit)),
-    )
-    scroll(column(gap)((controls :+ muted :+ new RuleList(form).view)*))
-  }
-
   def services: View[Edit] = {
     scroll(
       column(gap)(

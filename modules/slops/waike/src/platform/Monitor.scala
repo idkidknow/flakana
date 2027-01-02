@@ -208,7 +208,7 @@ private final class Monitor(
             screen.sheet.key(Key.SelectAll)
           }
           model.editor
-            .flatMap(e => SettingsPanel.key(e, key, screen.sheet.editing))
+            .flatMap(e => SettingsPanel.key(e, key, screen.sheet.editing, screen.sheet.focused))
             .map(Message.Configure.apply)
             .orElse(screen.sheet.key(key))
         case Key.Preferences => Some(Message.Show(Panel.Settings))

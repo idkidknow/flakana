@@ -4,7 +4,7 @@ import munit.FunSuite
 import waike.config.*
 import waike.graphics.*
 import waike.desktop.bus.{BusEvent, Notice, TrayItem}
-import waike.shell.preferences.{Edit, Editor, Page, Pane, SettingsPanel}
+import waike.shell.preferences.{Edit, Editor, Page, Pane, RuleList, SettingsPanel}
 import waike.ui.{Key, PointerButton}
 
 class SettingsUISuite extends FunSuite {
@@ -56,7 +56,7 @@ class SettingsUISuite extends FunSuite {
     }
     def key(k: Key): Unit =
       SettingsPanel
-        .key(editor, k, sheet.editing)
+        .key(editor, k, sheet.editing, sheet.focused)
         .map(Message.Configure.apply)
         .orElse(sheet.key(k))
         .foreach(emit)
@@ -657,8 +657,146 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Undo)
     assert(!h.state.bar(left).clock12H)
     h.click("page-notifications")
+    h.sheet.reveal("edit-notifications.toast_countdown")
     h.click("edit-notifications.toast_countdown")
     assert(!h.state.settings.services.toastCountdown)
+  }
+
+  test("a silent preview uses the chosen output without taking a real notification slot") {
+    val cfg =
+      base.copy(services = Services(notificationOutput = right, toastSeconds = 3, toastLimit = 1))
+    val h = new Harness(cfg = cfg)
+    h.click("page-notifications")
+    val before = h.state
+    h.click("notification-replay")
+    assertEquals(h.editor.countdownEnd, h.time + 3000000000L)
+    h.click("notification-preview")
+    val trial = h.state.trial.get
+    assertEquals(trial.output, right)
+    assertEquals(trial.until, h.time + 3000000000L)
+    assertEquals(h.state.banners(left), Vector.empty)
+    assertEquals(h.state.banners(right), Vector(trial))
+    assertEquals(h.effects, Nil)
+    assertEquals(h.state.inbox, before.inbox)
+    assertEquals(h.state.toasts, before.toasts)
+    assertEquals(h.editor.undo, Nil)
+    assertEquals(Controller.tick(h.state, Some(left), trial.until).model.trial, None)
+    val second = new Screen(right, h.state.bar(right), h.state.theme, Fixed)
+    second.update(h.state, full, full, Size(376, 100), h.time)
+    assert(second.toastVisible)
+    val dismiss = second.toast.bounds("dismiss").get
+    second.toast.move(Point(dismiss.cx, dismiss.cy))
+    second.toast.press(PointerButton.Primary).foreach(h.emit)
+    second.toast.release(PointerButton.Primary).foreach(h.emit)
+    assertEquals(h.state.trial, None)
+    h.click("notification-preview")
+    val n = Notice(88, "Chat", "Incoming", "Message")
+    h.state = Controller.receive(h.state, Some(right), BusEvent.Post(n), h.time).model
+    h.layout()
+    assertEquals(h.state.banners(right).map(_.id), Vector(88))
+    assertEquals(h.state.toasts.waiting, Vector.empty)
+    h.emit(Message.DismissPreview)
+    h.edit(Edit.PreviewNotification)
+    assertEquals(h.state.trial, None)
+    h.click("notice-tab-Rules")
+    assertEquals(h.state.trial, None)
+    assertEquals(h.state.toasts.on(right).map(_.id), Vector(88))
+  }
+
+  test("rule coverage requires every matching category and urgency to be intercepted") {
+    val chat = NotificationRule("Chat", category = "message")
+    val low = chat.copy(urgency = Some(Urgency.Low))
+    def covered(previous: NotificationRule*)(rule: NotificationRule) =
+      RuleList.covering(previous.toVector :+ rule, previous.size)
+    assertEquals(covered(chat)(NotificationRule("Chat")), Vector.empty)
+    assertEquals(covered(low)(chat), Vector.empty)
+    assertEquals(covered(low)(low.copy(app = "Other")), Vector.empty)
+    assertEquals(covered(chat)(low.copy(app = "CHAT")), Vector(0))
+    assertEquals(covered(NotificationRule("*"))(chat), Vector(0))
+    val levels = Urgency.values.toVector.map(level => chat.copy(urgency = Some(level)))
+    assertEquals(covered(levels*)(chat), Vector(0, 1, 2))
+  }
+
+  test("drag and keyboard moves keep the rule selected and refresh precedence warnings") {
+    val rules = Vector(NotificationRule("*"), NotificationRule("Mail"))
+    val h = new Harness(cfg = base.copy(services = Services(notificationRules = rules)))
+    h.click("page-notifications")
+    h.click("notice-tab-Rules")
+    h.drag("open-rule-0", "open-rule-1")
+    assertEquals(h.state.settings.services.notificationRules, rules.reverse)
+    assertEquals(h.sheet.focused, Some("open-rule-1"))
+    h.key(Key.AltUp)
+    assertEquals(h.state.settings.services.notificationRules, rules)
+    assertEquals(h.sheet.focused, Some("open-rule-0"))
+    h.click("open-rule-1")
+    h.bounds("rule-warning")
+    h.key(Key.AltUp)
+    assertEquals(h.editor.selectedRule, Some(0))
+    assert(h.sheet.bounds("rule-warning").isEmpty)
+    h.key(Key.Undo)
+    assertEquals(h.editor.selectedRule, Some(1))
+    h.bounds("rule-warning")
+    h.key(Key.Redo)
+    assertEquals(h.editor.selectedRule, Some(0))
+    h.click("urgency-Some(Critical)")
+    assert(h.sheet.bounds("rule-duration").isEmpty)
+    h.click("urgency-Some(Low)")
+    assert(h.sheet.bounds("rule-sound").isEmpty)
+    h.sheet.requestFocus("rule-duration", showRing = true)
+    h.key(Key.Right)
+    assertEquals(h.state.settings.services.notificationRules.head.seconds, 1)
+    h.key(Key.Escape)
+    assert(h.editor.showingRules)
+    assertEquals(h.sheet.focused, Some("open-rule-0"))
+    h.find("notifications.muted_apps")
+    assert(h.editor.showingRules)
+    assertEquals(h.sheet.focused, Some("edit-notifications.muted_apps"))
+    h.find("notifications.toast_body")
+    assert(h.editor.showingNotifications)
+  }
+
+  test("returning from search follows a moved rule and skips a removed rule") {
+    val rules = Vector(NotificationRule("Mail"), NotificationRule("Chat"))
+    val h = new Harness(cfg = base.copy(services = Services(notificationRules = rules)))
+    h.click("page-notifications")
+    h.click("notice-tab-Rules")
+    h.click("open-rule-1")
+    h.find("notifications.rules")
+    h.click("open-rule-1")
+    h.click("rule-up")
+    h.key(Key.AltLeft)
+    h.key(Key.AltLeft)
+    h.key(Key.AltLeft)
+    assertEquals(h.editor.selectedRule, Some(0))
+    h.find("notifications.rules")
+    h.click("open-rule-0")
+    h.click("remove-rule")
+    h.key(Key.AltLeft)
+    h.key(Key.AltLeft)
+    assert(h.editor.showingRules)
+    assertEquals(h.state.settings.services.notificationRules, Vector(NotificationRule("Mail")))
+  }
+
+  test("locked notification rules are searchable but cannot be added, removed or moved") {
+    val rules = Vector(NotificationRule("*"), NotificationRule("Mail"))
+    val h = new Harness(cfg =
+      base.copy(
+        services = Services(notificationRules = rules),
+        gui = GuiSettings(fixed = Set("notifications.rules")),
+      )
+    )
+    h.click("page-notifications")
+    h.click("notice-tab-Rules")
+    assertEquals(h.sheet.bounds("pick-rule-app"), None)
+    h.click("rule-search")
+    h.key(Key.Text("Mail"))
+    h.key(Key.Enter)
+    assertEquals(h.editor.selectedRule, Some(1))
+    assertEquals(h.sheet.bounds("remove-rule"), None)
+    h.key(Key.AltUp)
+    h.click("delivery-Quiet")
+    assertEquals(h.state.settings.services.notificationRules, rules)
+    assertEquals(h.editor.undo, Nil)
   }
 
   test("group actions are distinct from child actions and the rule shortcut opens a draft") {
@@ -677,7 +815,8 @@ class SettingsUISuite extends FunSuite {
     assert(h.state.settings.services.muted("Chat"))
     h.click("notice-41", PointerButton.Secondary)
     h.click("notice-rule-41")
-    assert(h.editor.isPage(Page.Notifications))
+    assert(h.editor.pane.isInstanceOf[Pane.Rule])
+    h.bounds("rule-warning")
     assert(h.state.settings.services.notificationRules.isEmpty)
     assertEquals(h.editor.draftRule, Some(NotificationRule("Chat")))
     h.click("rule-sound")
@@ -759,15 +898,24 @@ class SettingsUISuite extends FunSuite {
     val h = new Harness()
     h.find("notifications.rules")
     assertEquals(h.sheet.focused, Some("rule-search"))
+    assert(h.sheet.bounds("add-rule-Calendar").isEmpty)
+    h.click("pick-rule-app")
     h.click("add-rule-Calendar")
-    assertEquals(h.editor.selectedRule, Some(0))
-    h.click("next-delivery")
+    assertEquals(h.editor.draftRule, Some(NotificationRule("Calendar")))
+    h.click("delivery-Quiet")
     val rules = h.state.settings.services.notificationRules
     assertEquals(rules, Vector(NotificationRule("Calendar", Delivery.Quiet)))
-    h.click("next-delivery")
+    assert(h.sheet.bounds("rule-preview").isEmpty)
+    assert(h.sheet.bounds("rule-sound").isEmpty)
+    h.bounds("rule-archive")
+    h.click("delivery-Block")
+    assert(h.sheet.bounds("rule-archive").isEmpty)
+    h.click("delivery-Priority")
     h.click("rule-preview")
     assertEquals(h.state.settings.services.notificationRules.head.preview, false)
+    h.sheet.reveal("remove-rule")
     h.click("remove-rule")
+    assert(h.editor.showingRules)
     assert(h.state.settings.services.notificationRules.isEmpty)
     h.edit(Edit.Undo)
     assertEquals(h.state.settings.services.notificationRules.head.delivery, Delivery.Priority)
@@ -775,10 +923,15 @@ class SettingsUISuite extends FunSuite {
     h.click("rule-search")
     h.key(Key.Text("org.example.MyApp"))
     h.key(Key.Enter)
+    assertEquals(h.editor.draftRule, Some(NotificationRule("org.example.MyApp")))
+    h.sheet.reveal("create-rule")
+    h.click("create-rule")
     assertEquals(h.state.settings.services.notificationRules.head.app, "org.example.MyApp")
-    h.click("open-rule-0")
+    h.key(Key.AltLeft)
+    assertEquals(h.editor.ruleQuery, "org.example.MyApp")
     assertEquals(h.editor.selectedRule, None)
     h.click("open-rule-0")
+    h.sheet.reveal("rule-category")
     h.click("rule-category")
     h.key(Key.Text("im.received"))
     h.click("rule-down")

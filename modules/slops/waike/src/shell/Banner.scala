@@ -59,6 +59,19 @@ private[shell] final class Appearance[K](motion: => Boolean) {
 }
 
 private[shell] object Banner {
+  def sample(state: Model, output: String, start: Long): Toast = {
+    val words = state.labels
+    val duration = state.settings.services.toastSeconds * 1000000000L
+    Toast(
+      output,
+      words("Sample notification", "示例通知"),
+      words("This is a message preview.", "你收到了一条新消息。"),
+      start + duration,
+      duration = duration,
+      sample = true,
+    )
+  }
+
   def iconFor(n: Notice, state: Model, side: Float): View[Nothing] = {
     val p = state.theme.colors
     val tint = if (n.critical) p.warm else p.accent
@@ -172,7 +185,8 @@ private[shell] object Banner {
       data.notice.flatMap(id => state.inbox.entries.find(_.notice.id == id).map(_.notice))
     val menu = notice.filter(_ => data.menu).map(n => Banner.menu(n, state, p.surface))
     val message =
-      if (menu.isDefined) Message.NoticeMenu(data.id)
+      if (data.sample) Message.DismissPreview
+      else if (menu.isDefined) Message.NoticeMenu(data.id)
       else if (data.clockPage.nonEmpty) Message.OpenClock(data.clockPage.get)
       else data.notice.fold[Message](Message.Dismiss(0))(id => Message.Invoke(id, "default"))
     val tint = if (notice.exists(_.critical)) p.warm else p.accent
@@ -180,7 +194,7 @@ private[shell] object Banner {
       case Some(page) => icon(if (page == ClockPage.Timer) Icons.timer else Icons.bell, 21, p.warm)
       case None => notice.fold(View.icon(Icons.mark, 20, p.accent, 0))(n => iconFor(n, state, 20))
     }
-    val showBody = (options.toastBody && data.preview) || notice.isEmpty
+    val showBody = (options.toastBody && data.preview) || (notice.isEmpty && !data.sample)
     val photo = notice.filter(n => showBody && hasImage(n))
     val avatar = photo
       .filterNot(_ => data.expanded)
@@ -230,7 +244,9 @@ private[shell] object Banner {
     val close = widgets.iconButton(
       "dismiss",
       Icons.close,
-      if (menu.isDefined) Message.NoticeMenu(data.id) else Message.Dismiss(data.id),
+      if (data.sample) Message.DismissPreview
+      else if (menu.isDefined) Message.NoticeMenu(data.id)
+      else Message.Dismiss(data.id),
       if (menu.isDefined) words.close else words.dismiss,
       p.muted,
       p.surface,
@@ -276,7 +292,7 @@ private[shell] object Banner {
         1.5f,
       )
     }.height(3)
-    val countdown = Option.when(options.toastCountdown && notice.nonEmpty && !data.sticky)(track)
+    val countdown = Option.when(options.toastCountdown && data.countdown)(track)
     val bodyView = column(8)((Vector(content.grow()) ++ countdown)*).pad(Insets(15, 9, 15, 11))
     val radius = theme.radius.toFloat
     val card = widgets

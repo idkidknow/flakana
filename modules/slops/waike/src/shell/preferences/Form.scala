@@ -121,6 +121,45 @@ private[preferences] final class Form(
     setting(field, if (narrow) button else button.width((width * .48f).min(300)), stacked = narrow)
   }
 
+  def tabBar[A](
+      id: String,
+      current: A,
+      tabs: Vector[(A, String, String)],
+      field: Field[Boolean],
+      warning: String = "",
+  )(select: A => Edit): View[Edit] = {
+    val options = tabs.map { (value, path, caption) =>
+      val active = current == value
+      val tone = if (active) p.accent else p.muted
+      val text = label(caption, Font(if (compactTitle) 12 else 13, 650), tone, Align.Center)
+      val face = if (width < 514) text else row(7)(icon(path, 16, tone), text).wrapWidth
+      widgets
+        .button(
+          id + value,
+          select(value),
+          if (active) p.accent.opacity(.14f) else Color.Transparent,
+          10,
+        )(face)
+        .grow()
+    }
+    val strip = row(3)(options*).pad(4).height(42).surface(p.surface, 13)
+    val on = field.get(prefs)
+    val track = widgets.switchTrack(on)
+    val info = new FieldInfo(field, prefs, words).tooltip(title(field))
+    val name =
+      if (warning.isEmpty) label(title(field), body, p.text)
+      else column(1)(label(title(field), body, p.text), label(warning, small, p.muted)).wrapHeight
+    val face = if (width < 438) track else row(10)(name, track).pad(4, 0)
+    val toggle = widgets
+      .button("edit-" + field.key, Change(field, !on))(face)
+      .height(38)
+      .wrapWidth
+      .readOnly(field.locked(prefs))
+      .tip(if (warning.isEmpty) info.title else title(field) + " · " + warning, info.gestures)
+    val master = row(3)(mark(field, reserve = false), toggle).wrapWidth.keyed(field.key)
+    row(if (narrow) 6 else 12)(strip.grow(), master).height(42).pad(Insets(0, 0, 9, 0))
+  }
+
   def section(text: String): View[Nothing] = label(text, strong, p.text).height(24)
 
   def empty(path: String, title: String): View[Nothing] =

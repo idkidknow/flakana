@@ -28,13 +28,20 @@ private[waike] object SettingsPanel {
         before.desktop.layouts.names.size != state.desktop.layouts.names.size ||
         before.keyboardBacklightAvailable != state.keyboardBacklightAvailable
     before.inbox != state.inbox || before.slides != state.slides ||
-    before.connected != state.connected || before.apps != state.apps ||
+    before.connected != state.connected ||
+    (state.editor.exists(_.showingNotifications) && (before.toasts != state.toasts ||
+      before.toastCapacity != state.toastCapacity || before.desktop.focusedOutput != state.desktop.focusedOutput)) || before.apps != state.apps ||
     before.saves != state.saves || before.reloadError != state.reloadError ||
     (before.items != state.items && state.editor.exists(_.pane == Pane.Customize(Module.Tray))) ||
     (sourcesChanged && state.editor.exists(e => e.isPage(Page.Osd) && e.osdTab == OsdTab.Sources))
   }
 
-  def key(editor: Editor, key: Key, editing: Boolean): Option[Edit] = key match {
+  def key(
+      editor: Editor,
+      key: Key,
+      editing: Boolean,
+      focused: Option[String] = None,
+  ): Option[Edit] = key match {
     case Key.Escape | Key.AltLeft if editor.confirmReset => Some(CancelReset)
     case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.popupMenu.nonEmpty =>
       Some(DismissMenu)
@@ -43,11 +50,14 @@ private[waike] object SettingsPanel {
     case Key.Undo | Key.Redo
         if editor.pane.isInstanceOf[Pane.Input] || editor.pane.isInstanceOf[Pane.Command] =>
       None
-    case Key.Enter
-        if editing && editor.isPage(
-          Page.Notifications
-        ) && editor.selectedRule.isEmpty && editor.ruleQuery.trim.nonEmpty =>
-      Some(AddRule(editor.ruleQuery))
+    case Key.Enter if editing && editor.showingRules && editor.ruleQuery.trim.nonEmpty =>
+      Some(AcceptRuleQuery)
+    case Key.AltUp | Key.AltDown if !editing =>
+      val row = Option
+        .when(editor.showingRules && editor.ruleQuery.trim.isEmpty)(focused)
+        .flatten
+        .flatMap(_.stripPrefix("open-rule-").toIntOption)
+      editor.selectedRule.orElse(row).map(i => MoveRule(i, if (key == Key.AltUp) -1 else 1))
     case Key.Enter if editing && editor.pane == Pane.Colors =>
       waike.config.Background.solid(editor.colorText).map(c => Append(Vector(c)))
     case Key.Enter if editing && editor.pane == Pane.Folders =>
@@ -201,11 +211,17 @@ private[waike] object SettingsPanel {
         sheet.reveal(row)
         if (sheet.focused.isEmpty) sheet.requestFocus("move-" + row)
       }
+    val previousRule = previous.flatMap(_.selectedRule)
     position match {
       case Some(saved) if editor.reveal.isEmpty =>
         if (editor.searching) {
           sheet.restore(saved.copy(focus = Some("settings-filter")))
           editor.highlighted.foreach(sheet.reveal)
+        } else if (editor.showingRules && previousRule.isDefined) {
+          val last = prefs.settings.services.notificationRules.size - 1
+          val row = "open-rule-" + previousRule.get.min(last)
+          val id = if (sheet.bounds(row).isDefined) row else "rule-search"
+          sheet.restore(saved.copy(focus = Some(id)))
         } else {
           sheet.restore(saved)
           saved.focus.filter(_.startsWith("locked-")).foreach { id =>
@@ -226,10 +242,15 @@ private[waike] object SettingsPanel {
       val index = prefs.bar(editor.output).wallpaperPlaylist.items.indexOf(wallpaper)
       if (index >= 0) sheet.reveal("track-" + index)
     }
-    if (editor.isPage(Page.Notifications)) editor.selectedRule.foreach { i =>
-      def mode(e: Editor) = e.values.settings.services.notificationRules.lift(i).map(_.delivery)
-      if (previous.forall(p => p.selectedRule != editor.selectedRule || mode(p) != mode(editor)))
-        sheet.reveal("rule-" + i)
+    if (editor.showingRules) {
+      if (
+        previous.exists(p =>
+          p.showingRules && (p.ruleQuery != editor.ruleQuery || p.pickingRule != editor.pickingRule)
+        )
+      ) {
+        sheet.requestFocus("rule-search")
+        sheet.scrollTo("scroll-notifications-Details", 0)
+      }
     }
     if (editor.pane.isInstanceOf[Pane.Input]) {
       if (previous.forall(!_.pane.isInstanceOf[Pane.Input])) {
@@ -305,7 +326,7 @@ private[waike] object SettingsPanel {
         "move-" + ListPages.rowKey(first)
       case _ => "edit-" + name
     }
-    sheet.reveal(if (name == "bar.modules") focus else name)
+    sheet.reveal(if (name == "bar.modules" || name == "notifications.rules") focus else name)
     val target = if (sheet.bounds("locked-" + name).nonEmpty) "locked-" + name else focus
     sheet.requestFocus(target, showRing = true)
   }
@@ -512,6 +533,8 @@ private[waike] final class SettingsPanel(
 
   private def heading: View[Edit] = {
     val name = editor.pane match {
+      case _: Pane.Rule =>
+        if (editor.draftRule.nonEmpty) words("New rule", "新规则") else words("App rule", "应用规则")
       case Pane.Diagnostics => words("System diagnostics", "系统诊断")
       case Pane.Profiles => words("Display profiles", "屏幕配置")
       case Pane.Changes(scope) => reviewName(scope)
@@ -567,7 +590,7 @@ private[waike] final class SettingsPanel(
       symbol("settings-close", Icons.close, Close, words.close, titleButton, p.text, p.surface)
     val controls = editor.pane match {
       case Pane.Details | Pane.Customize(_) | Pane.Changes(_) => actions
-      case Pane.Profiles => Vector(history)
+      case Pane.Profiles | _: Pane.Rule => Vector(history)
       case _ => Vector.empty
     }
     val inline = if (wrapActions) Vector.empty else controls
@@ -589,6 +612,7 @@ private[waike] final class SettingsPanel(
 
   private def pageContent: View[Edit] =
     editor.pane match {
+      case rule: Pane.Rule => new RuleEditor(form, rule).view
       case Pane.Diagnostics => new DiagnosticsPage(form).view
       case Pane.Profiles => new ProfilePage(form).profiles
       case Pane.Input(t, text) => new ProfilePage(form).input(t, text)
@@ -616,7 +640,7 @@ private[waike] final class SettingsPanel(
             case _ => new ListPages(form).modules
           }
         case Page.Wallpaper => new PlaylistPage(form).view
-        case Page.Notifications => new SystemPages(form).notifications
+        case Page.Notifications => new NotificationPage(form).view
         case Page.Osd => new OsdPage(form, metrics).view
         case Page.Favorites => new ListPages(form).favorites
         case Page.Services => new SystemPages(form).services

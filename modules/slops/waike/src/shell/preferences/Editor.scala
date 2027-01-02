@@ -2,7 +2,7 @@ package waike.shell.preferences
 
 import java.util.Locale
 import waike.ui.{MenuAnchor, SliderGesture}
-import waike.shell.{BuiltinSource, Doctor, Labels, LevelSource, Osd}
+import waike.shell.{BuiltinSource, Doctor, Labels, LevelSource, Osd, Toast}
 import waike.desktop.{Application, Applications}
 import waike.config.{
   Background,
@@ -65,6 +65,7 @@ object Page {
 enum Pane {
   case Details, Outline, Search, Wallpapers, Folders, Colors, Scenes, Effects, Diagnostics
   case Profiles
+  case Rule(target: Either[NotificationRule, Int], source: Option[String])
   case Changes(scope: String)
   case Locks(display: Option[String])
   case Input(target: InputTarget, text: String)
@@ -80,6 +81,10 @@ enum Pane {
 
 // Two visits to the same page can have different scroll offsets and focus.
 final class Visit
+enum NoticeTab { case General, Rules }
+object NoticeTab {
+  val ruleKeys = Set(Fields.notificationRules.key, Fields.mutedApps.key)
+}
 enum OsdTab { case Display, Sources, Custom }
 
 final case class Location(
@@ -91,7 +96,8 @@ final case class Location(
     highlighted: Option[String] = None,
     appFilter: String = "",
     ruleQuery: String = "",
-    selectedRule: Option[Int] = None,
+    noticeTab: NoticeTab = NoticeTab.General,
+    pickingRule: Boolean = false,
     osdTab: OsdTab = OsdTab.Display,
 )
 
@@ -171,10 +177,14 @@ enum Edit {
   case Filter(text: String)
   case FilterApps(text: String)
   case RuleQuery(text: String)
-  case EditRule(index: Option[Int])
+  case ShowNoticeTab(tab: NoticeTab)
+  case ReplayNotification, PreviewNotification
+  case PickRuleApp, AcceptRuleQuery
+  case EditRule(index: Int)
   case MoveRule(index: Int, by: Int)
   case AddRule(app: String)
-  case CreateRule(rule: NotificationRule)
+  case SetRule(rule: NotificationRule)
+  case RemoveRule
   case CopyToOthers
 }
 
@@ -204,8 +214,9 @@ final case class Editor(
     filter: String = "",
     appFilter: String = "",
     ruleQuery: String = "",
-    selectedRule: Option[Int] = None,
-    draftRule: Option[NotificationRule] = None,
+    noticeTab: NoticeTab = NoticeTab.General,
+    pickingRule: Boolean = false,
+    trial: Option[Toast] = None,
     reveal: Option[String] = None,
     undo: List[Preferences] = Nil,
     redo: List[Preferences] = Nil,
@@ -316,10 +327,26 @@ final case class Editor(
     if (!diagnosis.pending.contains(token)) this
     else
       copy(diagnosis = result.fold[Diagnosis](Diagnosis.Failed)(Diagnosis.Complete(_, Set.empty)))
-  private def editingRules = ruleQuery.nonEmpty || selectedRule.nonEmpty || draftRule.nonEmpty
+  def showingRules: Boolean = isPage(Page.Notifications) && noticeTab == NoticeTab.Rules
+  def showingNotifications: Boolean = isPage(Page.Notifications) && noticeTab == NoticeTab.General
+  def selectedRule: Option[Int] = pane match {
+    case Pane.Rule(Right(i), _) => Some(i)
+    case _ => None
+  }
+  def draftRule: Option[NotificationRule] = pane match {
+    case Pane.Rule(Left(rule), _) => Some(rule)
+    case _ => None
+  }
+  def openRule(target: Either[NotificationRule, Int], source: Option[String] = None): Editor =
+    enter(Pane.Rule(target, source))
+  def countdownEnd: Long =
+    if (showingNotifications && previewAt != 0 && values.settings.services.toastCountdown)
+      previewAt + values.settings.services.toastSeconds * 1000000000L
+    else 0L
   def canCancel: Boolean =
     (trail.nonEmpty && (pane.isDraft || menu || searching || browsing)) ||
-      (isPage(Page.Favorites) && appFilter.nonEmpty) || (isPage(Page.Notifications) && editingRules)
+      (isPage(Page.Favorites) && appFilter.nonEmpty) ||
+      pane.isInstanceOf[Pane.Rule] || (showingRules && (ruleQuery.nonEmpty || pickingRule))
 
   // History stores destinations only. Applied values and undo/redo stay live across navigation.
   private def go(to: Location, path: Vector[Location], focus: Option[String]): Editor =
@@ -337,9 +364,12 @@ final case class Editor(
           OsdTab.Sources
         else to.osdTab,
       ruleQuery = to.ruleQuery,
-      selectedRule =
-        to.selectedRule.filter(values.settings.services.notificationRules.indices.contains),
-      draftRule = None,
+      noticeTab =
+        if (to.page == Page.Notifications && focus.exists(NoticeTab.ruleKeys)) NoticeTab.Rules
+        else to.noticeTab,
+      pickingRule = to.pickingRule,
+      trial = None,
+      previewAt = 0L,
       folderPending = None,
       selectedImages = Vector.empty,
       listing = None,
@@ -368,7 +398,8 @@ final case class Editor(
             selected,
             appFilter,
             ruleQuery,
-            selectedRule,
+            noticeTab,
+            pickingRule,
             osdTab,
           )
         (trail :+ here).takeRight(64)
@@ -390,6 +421,8 @@ final case class Editor(
 
   def tab: Page = Page.values((page.ordinal + 1) % Page.values.length)
   def resetFields: Vector[Field[?]] = pane match {
+    case Pane.Details if page == Page.Notifications =>
+      page.fields(output).filter(f => NoticeTab.ruleKeys(f.key) == showingRules)
     case Pane.Customize(m) => Page.moduleFields(Fields.output(output), m)
     case _ => page.fields(output)
   }
@@ -418,6 +451,27 @@ final case class Editor(
         reveal = None,
       )
     }
+
+  // Navigation history can contain another visit to the same rule. A move keeps the rule
+  // object, while an edit replaces just that entry. Drop visits to rules that disappeared.
+  private def followRules(updated: Editor): Editor = {
+    val old = values.settings.services.notificationRules
+    val next = updated.values.settings.services.notificationRules
+    if (old eq next) return updated
+    def follow(pane: Pane): Option[Pane] = pane match {
+      case Pane.Rule(Right(i), source) =>
+        val same = next.indexWhere(_ eq old(i))
+        if (same >= 0) Some(Pane.Rule(Right(same), source))
+        else if (old.size == next.size && old.indices.forall(j => j == i || old(j) == next(j)))
+          Some(Pane.Rule(Right(i), source.filter(_ => old(i).app == next(i).app)))
+        else None
+      case _ => Some(pane)
+    }
+    val path = updated.trail.flatMap(loc => follow(loc.pane).map(p => loc.copy(pane = p)))
+    val ready = updated.copy(trail = path)
+    if (draftRule.nonEmpty) ready
+    else follow(ready.pane).fold(ready.back)(p => ready.copy(pane = p))
+  }
 
   private def transfer(target: String): Preferences => Preferences = p => {
     val source = p.copy(settings =
@@ -567,14 +621,7 @@ final case class Editor(
         }
       case adjustment: Adjust =>
         remember(adjustment.field.set(values, adjustment.value), Some(adjustment), now)
-      case Change(field, value) =>
-        val updated = commit(field.set(values, value))
-        if (
-          field.matches(Fields.notificationRules) &&
-          updated.values.settings.services.notificationRules.size != values.settings.services.notificationRules.size
-        )
-          updated.copy(selectedRule = None, draftRule = None, reveal = None)
-        else updated
+      case Change(field, value) => commit(field.set(values, value))
       case Restore(field) if blocksRestore(field) || reviewScope.exists(_ != scopeOf(field)) => this
       case Restore(field) => commit(field.reset(values))
       case PageReset if blocksPageReset => this
@@ -680,16 +727,24 @@ final case class Editor(
       case Filter(text) =>
         val ready = if (searching) this else enter(Pane.Search)
         ready.copy(filter = text, highlighted = None, reveal = None)
-      case RuleQuery(text) =>
-        copy(ruleQuery = text.take(256), selectedRule = None, draftRule = None, reveal = None)
-      case EditRule(index) =>
+      case ShowNoticeTab(tab) if isPage(Page.Notifications) && noticeTab != tab =>
         copy(
-          selectedRule = index,
-          draftRule = None,
+          noticeTab = tab,
+          reveal = None,
+          trial = None,
+          pickingRule = false,
           ruleQuery = "",
-          reveal = index.map(i => "rule-" + i),
+          previewAt = 0L,
         )
-      case MoveRule(index, by) if isPage(Page.Notifications) =>
+      case ReplayNotification if showingNotifications => copy(previewAt = now)
+      case RuleQuery(text) if showingRules =>
+        copy(ruleQuery = text.take(256), reveal = None)
+      case PickRuleApp if showingRules && !Fields.notificationRules.locked(values) =>
+        copy(pickingRule = !pickingRule, reveal = None)
+      case EditRule(i)
+          if showingRules && values.settings.services.notificationRules.indices.contains(i) =>
+        openRule(Right(i))
+      case MoveRule(index, by) if showingRules || selectedRule.contains(index) =>
         val field = Fields.notificationRules
         val rules = field.get(values)
         val target = index + by
@@ -698,35 +753,48 @@ final case class Editor(
         ) this
         else {
           val next = rules.patch(index, Nil, 1).patch(target, Vector(rules(index)), 0)
-          remember(field.set(values, next), None, now)
-            .copy(selectedRule = Some(target), reveal = Some("rule-" + target))
+          val moved = commit(field.set(values, next))
+          if (showingRules) moved.copy(reveal = Some("rule-" + target)) else moved
         }
-      case CreateRule(rule) if isPage(Page.Notifications) && draftRule.exists(_.app == rule.app) =>
-        val field = Fields.notificationRules
-        val next = field.set(values, rule +: field.get(values))
-        if (next == values) this
-        else remember(next, None, now).copy(selectedRule = Some(0), draftRule = None)
-      case AddRule(name) if isPage(Page.Notifications) =>
+      case SetRule(rule) if rule.valid && pane.isInstanceOf[Pane.Rule] =>
         val field = Fields.notificationRules
         val rules = field.get(values)
-        val rule = waike.config.NotificationRule(name.trim)
-        if (field.locked(values) || !rule.valid) this
-        else
-          remember(field.set(values, rule +: rules), None, now)
-            .copy(ruleQuery = "", selectedRule = Some(0), reveal = Some("rule-0"))
-      case Back if isPage(Page.Notifications) && editingRules =>
-        copy(ruleQuery = "", selectedRule = None, draftRule = None, reveal = None)
+        val next = selectedRule.fold(rule +: rules)(i => rules.updated(i, rule))
+        val saved = commit(field.set(values, next))
+        pane match {
+          case Pane.Rule(Left(_), source) if saved.values != values =>
+            saved.copy(pane = Pane.Rule(Right(0), source))
+          case _ => saved
+        }
+      case RemoveRule if selectedRule.isDefined && !Fields.notificationRules.locked(values) =>
+        val field = Fields.notificationRules
+        back.remember(
+          field.set(values, field.get(values).patch(selectedRule.get, Nil, 1)),
+          None,
+          now,
+        )
+      case AddRule(name) if showingRules =>
+        val rule = NotificationRule(name.trim)
+        if (Fields.notificationRules.locked(values) || !rule.valid) this
+        else openRule(Left(rule))
+      case Back if showingRules && (ruleQuery.nonEmpty || pickingRule) =>
+        copy(ruleQuery = "", pickingRule = false, reveal = None)
       case FilterApps(text) => copy(appFilter = text, highlighted = None)
       case Back if isPage(Page.Favorites) && appFilter.nonEmpty =>
         copy(appFilter = "", highlighted = None)
       case Back => back
       case _ => this
     }
+    val checked = followRules(updated)
     // A confirmation is valid only for the next action on this visit and scope.
     val settled =
-      if (confirmReset) updated.copy(confirmReset = false)
-      else if (moved.nonEmpty && moved == updated.moved) updated.copy(moved = None)
-      else updated
+      if (confirmReset) checked.copy(confirmReset = false)
+      else if (moved.nonEmpty && moved == checked.moved) checked.copy(moved = None)
+      else if (
+        checked.showingNotifications && checked.values.settings.services != values.settings.services
+      )
+        checked.copy(previewAt = now, trial = None)
+      else checked
     // A round trip through a related setting keeps the report until a value changes.
     val valid =
       if (settled.diagnosis != Diagnosis.Idle && settled.values != values)

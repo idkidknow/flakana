@@ -238,6 +238,7 @@ private[waike] object Catalog {
 
   private def subsection(section: Page, field: Field[?]): Option[Title] = section match {
     case Page.Modules => Page.moduleFor(field.key).map(name)
+    case Page.Notifications if field == Fields.mutedApps => Some(title(Fields.notificationRules))
     case Page.Osd if Fields.osdSources.contains(field) => Some(osdSources)
     case Page.Osd if field != Fields.osd => Some(osdDisplay)
     case Page.Wallpaper if field.key == Fields.defaults.wallpaperDuration.key =>
