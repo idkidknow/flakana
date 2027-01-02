@@ -6,6 +6,9 @@
       services.tlp = {
         enable = true;
         settings = {
+          # Keep the kernel's hard lockup detector enabled across power changes.
+          NMI_WATCHDOG = 1;
+
           # amd-pstate-epp needs the powersave governor to allow EPP changes.
           CPU_SCALING_GOVERNOR_ON_AC = "powersave";
           CPU_SCALING_GOVERNOR_ON_BAT = "powersave";
