@@ -20,7 +20,7 @@ binds {
     Mod+A repeat=false { spawn "waike" "--toggle" "controls"; }
     Mod+Comma repeat=false { spawn "waike" "--toggle" "settings"; }
     Mod+N repeat=false { spawn "waike" "--toggle" "notifications"; }
-    Mod+Shift+A repeat=false { spawn "waike" "--toggle" "appearance"; }
+    Mod+Shift+A repeat=false { spawn "waike" "--toggle" "wallpaper"; }
     Mod+Shift+D repeat=false { spawn "waike" "--toggle" "windows"; }
     Mod+Shift+S repeat=false { spawn "waike" "--toggle" "session"; }
 }

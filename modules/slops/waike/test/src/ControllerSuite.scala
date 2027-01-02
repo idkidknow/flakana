@@ -890,8 +890,8 @@ class ControllerSuite extends FunSuite {
     assertEquals(changed.popup, first.popup)
     assertEquals(act(first, advance, other).model, first)
     assertEquals(act(initial, advance).model, initial)
-    assertEquals(act(changed, Message.ChangePalette("dawn")).model, changed)
-    assertEquals(act(changed, Message.ResetLook).model, changed)
+    assertEquals(act(changed, Message.SelectWallpaper(Background.Aurora)).model, changed)
+    assertEquals(act(changed, Message.ResetWallpaper).model, changed)
     val lock = GuiSettings(outputs = Map(output -> Set("wallpaper.source")))
     val locked = first.copy(settings = first.settings.copy(gui = lock))
     assertEquals(act(locked, advance).model, locked)
@@ -906,25 +906,44 @@ class ControllerSuite extends FunSuite {
     assertEquals(act(one, advance).model, one)
   }
 
-  test("appearance applies immediately and survives dismissal and output switches") {
-    import waike.config.Scheme
-    val first = act(initial, toggle(Panel.Appearance)).model
-    val next = act(first, Message.ChangeWallpaper(1)).model
-    val tinted = act(next, Message.ChangePalette("dawn")).model
-    assertEquals(tinted.wallpaper(output), Background.Landscape)
-    assertEquals(tinted.wallpaper(other), Background.External)
-    assertEquals(tinted.theme.colors, Scheme.Dawn.colors)
-    assertEquals(act(tinted, Message.ChangeWallpaper(1), other).model, tinted)
-    val closed = act(tinted, Message.Close).model
-    assertEquals(closed.theme, tinted.theme)
-    assertEquals(closed.wallpaper(output), Background.Landscape)
-    val second = act(closed, toggle(Panel.Appearance), other).model
+  test("wallpaper picks survive dismissal and resetting one display leaves the palette alone") {
+    val tinted = initial.copy(
+      settings = initial.settings.copy(theme = initial.theme.copy(preset = "dawn")),
+      baseConfig = Some(initial.settings),
+    )
+    val first = act(tinted, toggle(Panel.Wallpaper)).model
+    val pick = Message.SelectWallpaper(Background.Aurora)
+    assertEquals(act(first, pick, other).model, first)
+    assertEquals(act(first, Message.SelectWallpaper(Background.Solid(0x123456))).model, first)
+    val next = act(first, pick).model
+    assertEquals(next.wallpaper(output), Background.Aurora)
+    assertEquals(next.wallpaper(other), Background.External)
+    assertEquals(next.popup, first.popup)
+    val closed = act(next, Message.Close).model
+    assertEquals(closed.wallpaper(output), Background.Aurora)
+    val second = act(closed, toggle(Panel.Wallpaper), other).model
     val changed = act(second, Message.ChangeWallpaper(-1), other).model
     assertEquals(changed.wallpaper(other), Background.Dunes)
-    val restored = act(changed, Message.ResetLook, other).model
+    val restored = act(changed, Message.ResetWallpaper, other).model
     assertEquals(restored.wallpaper(other), Background.External)
-    assertEquals(restored.wallpaper(output), Background.Landscape)
-    assertEquals(restored.theme, initial.theme)
+    assertEquals(restored.wallpaper(output), Background.Aurora)
+    assertEquals(restored.theme, tinted.theme)
+    val editor = act(restored, Message.WallpaperSettings, other).model.editor.get
+    assertEquals(editor.output, other)
+    assert(editor.isPage(waike.shell.preferences.Page.Wallpaper))
+  }
+
+  test("picking the original slide during playback restarts rotation from that image") {
+    val bar = initial.settings.bar.copy(wallpaper = Background.Landscape, wallpaperPlaying = true)
+    val state = initial.copy(settings = initial.settings.copy(bar = bar))
+    val started = act(state, toggle(Panel.Wallpaper)).model
+    val next = started.player(output, 0L).step(1, 50L)
+    val playing = started.copy(slides = Map(output -> next))
+    assertEquals(playing.wallpaper(output), Background.Aurora)
+    val picked = act(playing, Message.SelectWallpaper(Background.Landscape)).model
+    assertEquals(picked.wallpaper(output), Background.Landscape)
+    assert(picked.bar(output).wallpaperPlaying)
+    assertEquals(picked.player(output, 100L).next, Slide.deadline(100L, bar.wallpaperMinutes))
   }
 
   test("hub tabs change in place and typing at the logo keeps Home active") {
@@ -1026,7 +1045,7 @@ class ControllerSuite extends FunSuite {
   }
 
   test("toggling a parent dismisses its subpanel, while Show goes back") {
-    for (panel <- List(Panel.Appearance, Panel.Audio, Panel.Network)) {
+    for (panel <- List(Panel.Wallpaper, Panel.Audio, Panel.Network)) {
       val child = act(initial, toggle(panel)).model
       assertEquals(act(child, toggle(Panel.Controls)).model.popup, None)
       assertEquals(
@@ -1050,38 +1069,37 @@ class ControllerSuite extends FunSuite {
     assertEquals(Icons.fallback("unknown.desktop", "flatpak", "墨"), None)
   }
 
-  test("all appearance palettes stay selectable and returning to TOML clears the override") {
+  test(
+    "wallpaper grid follows the playlist, reveals the current tile and keeps the footer visible"
+  ) {
     import waike.ui.Key
-    val custom =
-      Settings.parse("[theme]\npreset = 'custom'\n[theme.palettes.custom]\naccent = \"#77a1c8\"")
-    for {
-      settings <- List(Settings(), Settings.parse("[theme]\npreset = 'fjord'"), custom)
-      area <- List(Size(1440, 900), Size(360, 480))
-    } {
-      val state = act(initial.copy(settings = settings), toggle(Panel.Appearance)).model
-      val screen = new Screen(output, settings.bar, settings.theme, Fixed)
+    import waike.config.Playlist
+    val images = Vector.tabulate(29)(i => Background.Solid(i))
+    val bar =
+      initial.settings.bar.copy(wallpaper = images.last, wallpaperPlaylist = Playlist(images))
+    val first = initial.copy(settings = initial.settings.copy(bar = bar))
+    for (area <- List(Size(1440, 900), Size(360, 480), Size(320, 320))) {
+      val state = act(first, toggle(Panel.Wallpaper)).model
+      val screen = new Screen(output, bar, state.theme, Fixed)
       screen.update(state, area, area, area, 0)
       val scene = screen.sheet
       val link = scene.bounds("settings").get
-      assert(link.bottom <= screen.panelBounds.h - 19f, s"Settings not visible at $area: $link")
-      settings.theme.schemes.foreach { choice =>
-        val id = "color-" + choice.id
+      assert(scene.scrollOffset("wallpapers") > 0)
+      assert(scene.bounds("background-28").get.bottom < link.y)
+      assertEquals(scene.bounds("color-" + state.theme.preset), None)
+      assertEquals(scene.bounds("background-29"), None)
+      for ((image, index) <- images.zipWithIndex) {
+        val id = "background-" + index
         scene.requestFocus(id)
         assertEquals(scene.focused, Some(id))
-        val card = scene.bounds(id).get
+        val tile = scene.bounds(id).get
         assert(
-          card.w >= 44 && card.h >= 44 && card.y >= 0 && card.bottom <= screen.panelBounds.h,
-          s"$area: $id $card",
+          tile.w >= 44 && tile.h >= 44 && tile.y > 48 && tile.bottom < link.y,
+          s"$area: $id $tile",
         )
-        assertEquals(
-          scene.key(Key.Enter),
-          Some(Message.ChangePalette(choice.id)),
-        )
+        assertEquals(scene.key(Key.Enter), Some(Message.SelectWallpaper(image)))
       }
-      val rowCount =
-        settings.theme.schemes.map(c => scene.bounds("color-" + c.id).get.y).distinct.size
-      val columns = if (area.w < 400) 3 else 4
-      assertEquals(rowCount, (settings.theme.schemes.size + columns - 1) / columns)
+      assertEquals(scene.bounds("settings"), Some(link))
     }
   }
 

@@ -173,8 +173,8 @@ final class Hardware(session: Session) {
     click(120, 739)
     pause(350)
     click(103, 851)
-    eventually("appearance footer returns to quick settings")(frame().near(165, 577, accent))
-    println("PASS  quick wallpaper controls, keyboard focus and appearance footer")
+    eventually("wallpaper footer returns to quick settings")(frame().near(165, 577, accent))
+    println("PASS  quick wallpaper controls, keyboard focus and wallpaper footer")
   }
 
   private def checkNetwork(peer: Services): Unit = {

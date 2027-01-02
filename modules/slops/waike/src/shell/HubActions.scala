@@ -34,11 +34,11 @@ private[shell] final class HubActions(state: Model) {
     Item("quiet", words.quiet, Icons.moon, DoNotDisturb, "do not disturb dnd quiet 勿扰模式 免打扰"),
     Item("overview", words.overview, Icons.overview, Overview, "workspace overview niri 工作区概览"),
     Item(
-      "appearance",
+      "wallpaper",
       words("Change wallpaper", "切换壁纸"),
       Icons.picture,
-      Show(Panel.Appearance),
-      "wallpaper appearance background theme 壁纸 外观 背景 主题 配色",
+      Show(Panel.Wallpaper),
+      "wallpaper background 壁纸 背景",
     ),
   )
 
@@ -104,7 +104,7 @@ private[shell] final class HubActions(state: Model) {
       words("Waike settings", "Waike 设置"),
       Icons.gear,
       Show(Panel.Settings),
-      "waike settings preferences 设置 偏好 配置",
+      "waike settings preferences appearance theme palette 设置 偏好 配置 外观 主题 配色",
     ),
     Item(
       "session",

@@ -237,12 +237,12 @@ private final class Monitor(
         case _ if popup.searchable => screen.searchKey(session.model, popup, key)
         case Key.Escape if popup.confirm.isDefined => Some(Message.Confirm(None))
         case Key.Escape => Some(Message.Close)
-        case Key.Backspace if popup.panel == Panel.Audio || popup.panel == Panel.Appearance =>
+        case Key.Backspace if popup.panel == Panel.Audio || popup.panel == Panel.Wallpaper =>
           Some(Message.Show(Panel.Controls))
         case Key.Left | Key.Right
-            if (popup.panel == Panel.Appearance || popup.panel == Panel.Controls) &&
-              screen.sheet.focused.fold(popup.panel == Panel.Appearance)(k =>
-                k == "wallpaper-prev" || k == "wallpaper-next" || k == "appearance"
+            if (popup.panel == Panel.Wallpaper || popup.panel == Panel.Controls) &&
+              screen.sheet.focused.fold(popup.panel == Panel.Wallpaper)(k =>
+                k == "wallpaper-prev" || k == "wallpaper-next" || k == "wallpaper"
               ) =>
           Some(Message.ChangeWallpaper(if (key == Key.Left) -1 else 1))
         case _ => screen.sheet.key(key)

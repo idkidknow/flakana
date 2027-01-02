@@ -254,7 +254,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
             if (
               popup.exists(p =>
                 p == Panel.Controls || p == Panel.Audio ||
-                  p == Panel.Network || p == Panel.Appearance || p == Panel.Settings
+                  p == Panel.Network || p == Panel.Wallpaper || p == Panel.Settings
               )
             ) 1
             else 0

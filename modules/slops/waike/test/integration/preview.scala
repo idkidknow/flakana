@@ -73,7 +73,7 @@ network = false
       "media",
       "calendar",
       "notifications",
-      "appearance",
+      "wallpaper",
       "performance",
       "session",
       "tray",
@@ -232,10 +232,13 @@ source = "#F4EEE9"
     )
     assert(light.size == (1300, 950) && light.rgb(1270, 18) == dawn)
     assert(render(fjord, "--size", "420x480", "--panel", "controls").size == (420, 480))
-    def aurora() = render(fjord, "--output", "eDP-1", "--panel", "appearance")
+    def aurora() = render(fjord, "--output", "eDP-1", "--panel", "wallpaper")
     val sky = aurora()
     assert((sky.rgb(100, 120) & 255) > (sky.rgb(100, 120) >> 16))
     assert(pixels(sky).sameElements(pixels(aurora())))
+    assert(
+      pixels(sky).sameElements(pixels(render(fjord, "--output", "eDP-1", "--panel", "appearance")))
+    )
     val wall = root / "wall.toml"
     def wallpaper(settings: String, options: String*) = {
       os.write.over(wall, s"[wallpaper]\n$settings\n")
@@ -243,7 +246,7 @@ source = "#F4EEE9"
     }
     val playlist = wallpaper("playing=true\nplaylist=[\"#384FA4\", \"aurora\"]")
     assert(playlist.rgb(980, 680) == 0x384fa4)
-    val warm = wallpaper("source=\"dunes\"\n[theme]\npreset=\"plum\"", "--panel", "appearance")
+    val warm = wallpaper("source=\"dunes\"\n[theme]\npreset=\"plum\"", "--panel", "wallpaper")
     assert((warm.rgb(740, 280) >> 16) > 220)
     val svg = root / "surface.svg"
     os.write(

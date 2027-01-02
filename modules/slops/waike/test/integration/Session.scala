@@ -221,7 +221,7 @@ final class Session private (val root: os.Path, val env: Map[String, String]) {
     javax.imageio.ImageIO.write(frame(output), "png", (dir / s"$name.png").toIO)
   }
   def selectDawn(): Unit = {
-    // Both grids draw an accent disc. Wait until its center stops moving before clicking.
+    // Wait until the swatch stops moving before clicking.
     def center(): Option[(Int, Int)] = {
       val image = frame()
       val points = for {

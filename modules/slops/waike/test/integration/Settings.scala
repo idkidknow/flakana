@@ -755,7 +755,7 @@ HEADLESS-2 = ["bar.margin"]
     def dunes = (frame(secondary).rgb(335, 236) >> 16) > 220
     shell("settings-generations", link) {
       eventually("initial generation")(frame().near(34, 21, accent))
-      toggle("appearance", secondary)
+      toggle("wallpaper", secondary)
       key("Left")
       key("Escape")
       eventually("first wallpaper override")(frame().near(34, 21, accent) && dunes)

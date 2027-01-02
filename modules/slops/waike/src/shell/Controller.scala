@@ -185,11 +185,9 @@ private[waike] object Controller {
     val closed = state.copy(popup = None)
     def change(f: Popup => Popup): Update =
       Update(state.popup.fold(state)(p => state.withPopup(f(p))))
-    def customize(f: Preferences => Preferences): Update =
-      if (state.popup.exists(p => p.panel == Panel.Appearance && p.output == output)) {
-        val next = f(state.preferences)
-        Update(state.copy(settings = next.settings, baseConfig = Some(next.base)))
-      } else Update(state)
+    def wallpaperPanel = state.popup.exists(p => p.panel == Panel.Wallpaper && p.output == output)
+    def wallpaper(next: Preferences, slides: Map[String, Slide]): Update =
+      Update(state.copy(settings = next.settings, baseConfig = Some(next.base), slides = slides))
     def send(action: BusAction): Update = Update(closed, List(Send(action)))
     def act(action: Action): Update = Update(closed, List(Niri(action)))
     def clear(ids: Set[Int]): Update = {
@@ -358,24 +356,28 @@ private[waike] object Controller {
         }
       case ChangeWallpaper(step) =>
         val allowed = state.popup.exists(p =>
-          p.output == output && (p.panel == Panel.Appearance || p.panel == Panel.Controls)
+          p.output == output && (p.panel == Panel.Wallpaper || p.panel == Panel.Controls)
         )
         if (!allowed || !state.canStepWallpaper(output)) Update(state)
         else {
           val s = state.player(output, now).step(step, now)
           val next = Fields.output(output).wallpaper.set(state.preferences, s.image)
-          Update(
-            state.copy(
-              settings = next.settings,
-              baseConfig = Some(next.base),
-              slides = state.slides.updated(output, s.copy(initial = s.image)),
-            )
-          )
+          wallpaper(next, state.slides.updated(output, s.copy(initial = s.image)))
         }
-      case ChangePalette(scheme) =>
-        customize(p => Fields.scheme.set(p, scheme))
-      case ResetLook =>
-        customize(_.restore(List(Fields.scheme, Fields.output(output).wallpaper)))
+      case SelectWallpaper(image) =>
+        val field = Fields.output(output).wallpaper
+        if (
+          !wallpaperPanel || field.locked(state.preferences) ||
+          !state.bar(output).wallpaperPlaylist.items.contains(image)
+        ) Update(state)
+        else wallpaper(field.set(state.preferences, image), state.slides - output)
+      case ResetWallpaper =>
+        val field = Fields.output(output).wallpaper
+        if (!wallpaperPanel || field.locked(state.preferences) || !field.changed(state.preferences))
+          Update(state)
+        else wallpaper(field.reset(state.preferences), state.slides - output)
+      case WallpaperSettings =>
+        openSettings(state, Editor.start(state.preferences, output, Page.Wallpaper))
       case Month(n) =>
         change(p => p.copy(month = if (n == 0) 0 else (p.month + n).max(-1200).min(1200)))
       case OpenClock(page) =>

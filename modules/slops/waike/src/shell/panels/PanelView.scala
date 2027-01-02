@@ -79,6 +79,7 @@ private[waike] final class PanelView(
         val fit = preferred.h.max(264).min(640)
         if (keepNetworkHeight) previous.fold(fit)(_.h) else fit
       case Panel.Audio => preferred.h.max(255).min(578)
+      case Panel.Wallpaper => preferred.h.min(620)
       case Panel.Media if info.track.isEmpty => 280f
       case Panel.Notifications =>
         // Reserve one ordinary card at minimum. Only an explicit expansion can move an open sheet.
@@ -189,7 +190,7 @@ private[waike] final class PanelView(
       case Panel.Controls => new ControlsPanel(this).controls
       case Panel.Audio => new ControlsPanel(this).audioDevices
       case Panel.Network => new NetworkPanel(this).networks
-      case Panel.Appearance => new AppearancePanel(this).view
+      case Panel.Wallpaper => new WallpaperPanel(this).view
       case Panel.Settings => new SettingsPanel(state, width, settingsHeight, metrics).view
       case Panel.Media => new MediaPanel(this).media
       case Panel.Performance => new PerformancePanel(this).view
@@ -199,7 +200,7 @@ private[waike] final class PanelView(
     }
     val scroll = popup.panel match {
       case Panel.Home | Panel.Tools | Panel.Launcher | Panel.Windows | Panel.Notifications |
-          Panel.Tray | Panel.Audio | Panel.Network | Panel.Appearance | Panel.Settings =>
+          Panel.Tray | Panel.Audio | Panel.Network | Panel.Wallpaper | Panel.Settings =>
         false
       case Panel.Controls | Panel.Session => true
       case Panel.Calendar => available < 306

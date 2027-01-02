@@ -23,6 +23,65 @@ private[waike] final class LookPreview(words: Labels, widgets: Widgets, prefs: P
     column(gap)(rows*)
   }
 
+  def wallpaperRows[A](
+      output: String,
+      choices: Vector[Background],
+      wallpaper: Background,
+      columns: Int,
+      h: Float,
+  )(select: Background => A): Vector[View[A]] = {
+    val side = prefs.bar(output).side
+    val locked = prefs.settings.gui.locked("wallpaper.source", Some(output))
+    val body = Font(if (h < 80) 12 else 14, 550)
+    def tile(image: Background, index: Int): View[A] = {
+      val current = image == wallpaper
+      val text = Catalog.background(image, words)
+      val imageView = paint(0, h) { (c, r, _) =>
+        c.saved {
+          c.roundClip(r, widgets.radius)
+          photo(c, r, image, side)
+          if (current) {
+            val x = r.right - 20
+            val y = r.y + 20
+            c.circle(x, y, 13, palette.accent)
+            c.icon(Icons.check, Rect(x - 8, y - 8, 16, 16), palette.ink, 2.3f)
+          }
+        }
+      }.height(h)
+      val caption = row(6)(
+        label(text, body, if (current) palette.accent else palette.text, keepEnd = true).grow(),
+        if (image == prefs.base.display(output).wallpaper) icon(Icons.reset, 14, palette.muted)
+        else box(0, 0),
+      ).height(29).pad(6, 0)
+      val hint = image match {
+        case Background.Image(file) => file.toString
+        case _ if image == prefs.base.display(output).wallpaper =>
+          words("From configuration", "跟随配置")
+        case _ => text
+      }
+      widgets
+        .button(
+          "background-" + index,
+          select(image),
+          if (current) palette.accent.opacity(.14f) else palette.surface,
+          widgets.radius + 4,
+        )(
+          column(3)(imageView, caption).pad(5)
+        )
+        .grow()
+        .tip(hint)
+        .readOnly(locked)
+    }
+    choices.zipWithIndex
+      .grouped(columns)
+      .map { line =>
+        val tiles =
+          line.map((image, index) => tile(image, index)) ++ Vector.fill(columns - line.size)(space)
+        row(12)(tiles*).height(h + 42)
+      }
+      .toVector
+  }
+
   def photo(c: Canvas, r: Rect, source: Background, side: Side, offset: Float = 0): Unit =
     source match {
       case Background.External =>

@@ -189,7 +189,8 @@ class SearchSuite extends FunSuite {
       (text, expected) <- List(
         "音量" -> Message.Show(Panel.Audio),
         "AuDio 麦克风" -> Message.Show(Panel.Audio),
-        "壁纸" -> Message.Show(Panel.Appearance),
+        "壁纸" -> Message.Show(Panel.Wallpaper),
+        "配色" -> Message.Show(Panel.Settings),
         "Wi-Fi" -> Message.Show(Panel.Network),
         "CPU" -> Message.Show(Panel.Performance),
         "关机" -> Message.Show(Panel.Session),
@@ -477,20 +478,20 @@ class SearchSuite extends FunSuite {
         (id, action) <- List(
           "wallpaper-prev" -> Message.ChangeWallpaper(-1),
           "wallpaper-next" -> Message.ChangeWallpaper(1),
-          "appearance" -> Message.Show(Panel.Appearance),
+          "wallpaper" -> Message.Show(Panel.Wallpaper),
           "perf" -> Message.Toggle(Panel.Performance),
         )
       ) {
         h.sheet.reveal(id)
         assertEquals(h.click(id, PointerButton.Primary), Some(action))
       }
-      h.sheet.reveal("appearance")
-      h.moveTo("appearance")
+      h.sheet.reveal("wallpaper")
+      h.moveTo("wallpaper")
       assertEquals(h.sheet.wheel(12), Option.when(size.h == 720)(Message.ChangeWallpaper(1)))
     }
   }
 
-  test("audio, network and appearance keep Back in the same corner while content scrolls") {
+  test("audio, network and wallpaper keep Back in the same corner while content scrolls") {
     for (
       (size, margin) <- List(
         Size(1024, 720) -> 8,
@@ -506,18 +507,18 @@ class SearchSuite extends FunSuite {
       assertEquals(audio, Message.Show(Panel.Audio))
       h.send(audio)
       val left = h.sheet.bounds("back").get.x
-      for (panel <- List(Panel.Audio, Panel.Network, Panel.Appearance)) {
+      for (panel <- List(Panel.Audio, Panel.Network, Panel.Wallpaper)) {
         h.send(Message.Show(panel))
         val back = h.sheet.bounds("back").get
         assertEquals((back.x, back.h, back.bottom), (left, 42f, h.screen.panelBounds.h - 20))
-        if (panel == Panel.Appearance) {
+        if (panel == Panel.Wallpaper) {
           val link = h.sheet.bounds("settings").get
           assert(back.right < link.x && back.cy == link.cy)
           assertEquals(
             h.click("settings", PointerButton.Primary),
-            Some(Message.Show(Panel.Settings)),
+            Some(Message.WallpaperSettings),
           )
-          h.sheet.requestFocus("color-" + settings.theme.schemes.last.id)
+          h.sheet.requestFocus("background-2")
           assertEquals(h.sheet.bounds("back"), Some(back))
           assertEquals(h.sheet.bounds("settings"), Some(link))
         }

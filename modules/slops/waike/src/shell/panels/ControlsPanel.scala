@@ -100,7 +100,7 @@ private final class ControlsPanel(ctx: PanelView) {
       )
     }
     val display = card(
-      column(6)((brightness.toVector :+ new AppearancePanel(ctx).wallpaperRow)*)
+      column(6)((brightness.toVector :+ new WallpaperPanel(ctx).wallpaperRow)*)
         .pad(12, 9)
     ).keyed("display")
     val dnd = row(11)(

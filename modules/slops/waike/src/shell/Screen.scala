@@ -148,7 +148,7 @@ private[waike] final class Screen(
     val id = popup.panel match {
       case Panel.Home | Panel.Launcher | Panel.Tools => "launcher"
       case Panel.Windows => "windows"
-      case Panel.Controls | Panel.Audio | Panel.Network | Panel.Appearance | Panel.Settings =>
+      case Panel.Controls | Panel.Audio | Panel.Network | Panel.Wallpaper | Panel.Settings =>
         "status"
       case Panel.Calendar => "clock"
       case Panel.Session => "session"
@@ -348,9 +348,18 @@ private[waike] final class Screen(
               if (state.time.watch.laps.size > old.time.watch.laps.size)
                 sheet.scrollTo("laps", 0)
             }
-        } else if (popup.panel == Panel.Appearance && last.forall(_.panel != Panel.Appearance))
-          sheet.reveal("color-" + state.settings.theme.preset)
-        else if (popup.panel == Panel.Network) {
+        } else if (popup.panel == Panel.Wallpaper) {
+          val current = state.wallpaper(name)
+          if (
+            last.forall(_.panel != Panel.Wallpaper) || before.exists(
+              _.bar(name).wallpaper != bar.wallpaper
+            )
+          ) {
+            val index = bar.wallpaperPlaylist.items.indexOf(current)
+            if (index >= 0) sheet.reveal("background-" + index)
+            else sheet.scrollTo("wallpapers", 0)
+          }
+        } else if (popup.panel == Panel.Network) {
           val previous = last.flatMap(_.network.focus)
           popup.network.focus
             .filter(_ => previous.isEmpty)

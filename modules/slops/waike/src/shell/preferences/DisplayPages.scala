@@ -1,6 +1,6 @@
 package waike.shell.preferences
 
-import waike.config.{Background, Limits, Fields, Side}
+import waike.config.{Limits, Fields, Side}
 import waike.graphics.*
 import waike.shell.Icons
 import waike.ui.{Insets, View}
@@ -73,52 +73,7 @@ private[preferences] final class DisplayPages(form: Form) {
     val columns = if (tiny) 1 else if (width > 530 && choices.size > 6) 3 else 2
     val cell = (width - (columns - 1) * 12) / columns
     val h = (cell * .55f).min(165).max(88)
-    def tile(image: Background, index: Int): View[Edit] = {
-      val current = image == wallpaper
-      val text = Catalog.background(image, words)
-      val photo = paint(0, h) { (c, r, _) =>
-        c.saved {
-          c.roundClip(r, widgets.radius)
-          preview.photo(c, r, image, bar.side)
-          if (current) {
-            val x = r.right - 20
-            val y = r.y + 20
-            c.circle(x, y, 13, p.accent)
-            c.icon(Icons.check, Rect(x - 8, y - 8, 16, 16), p.ink, 2.3f)
-          }
-        }
-      }.height(h)
-      val caption = row(6)(
-        label(text, body, if (current) p.accent else p.text, keepEnd = true).grow(),
-        if (image == prefs.base.display(output).wallpaper) icon(Icons.reset, 14, p.muted)
-        else box(0, 0),
-      ).height(29).pad(6, 0)
-      val hint = image match {
-        case Background.Image(file) => file.toString
-        case _ if image == prefs.base.display(output).wallpaper =>
-          words("From configuration", "跟随配置")
-        case _ => text
-      }
-      widgets
-        .button(
-          "background-" + index,
-          PickWallpaper(image),
-          if (current) p.accent.opacity(.14f) else p.surface,
-          widgets.radius + 4,
-        )(
-          column(3)(photo, caption).pad(5)
-        )
-        .grow()
-        .tip(hint)
-    }
-    val rows = choices.zipWithIndex
-      .grouped(columns)
-      .map { line =>
-        val tiles =
-          line.map((image, index) => tile(image, index)) ++ Vector.fill(columns - line.size)(space)
-        row(12)(tiles*).height(h + 42)
-      }
-      .toVector
+    val rows = preview.wallpaperRows(output, choices, wallpaper, columns, h)(PickWallpaper.apply)
     scopedPage(
       words("Display", "屏幕"),
       column(12)(

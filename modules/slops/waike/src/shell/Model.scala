@@ -9,14 +9,15 @@ import waike.desktop.bus.*
 enum Panel {
   case Home, Launcher, Windows, Tools, Controls, Audio, Network, Calendar, Notifications, Session,
     Media,
-    Performance, Appearance, Settings, Tray
+    Performance, Wallpaper, Settings, Tray
   def inHub: Boolean = Panel.tabs.contains(this)
   def nextTab: Panel = Panel.tabs((Panel.tabs.indexOf(this) + 1) % Panel.tabs.size)
 }
 object Panel {
   val tabs = Vector(Home, Launcher, Windows, Tools)
   def parse(s: String): Option[Panel] =
-    values.find(p => p.toString.equalsIgnoreCase(s))
+    if (s.equalsIgnoreCase("appearance")) Some(Wallpaper)
+    else values.find(p => p.toString.equalsIgnoreCase(s))
   def names = values.map(_.toString.toLowerCase(Locale.ROOT)).mkString(", ")
 }
 
@@ -37,8 +38,8 @@ enum Message {
   case Perform(power: Power)
   case Confirm(action: Option[Power])
   case ChangeWallpaper(step: Int)
-  case ChangePalette(scheme: String)
-  case ResetLook
+  case SelectWallpaper(image: Background)
+  case ResetWallpaper, WallpaperSettings
   case Configure(action: Edit)
   case Month(delta: Int)
   case OpenClock(page: ClockPage)
@@ -117,7 +118,7 @@ final case class Popup(
   def searchable: Boolean = panel.inHub
   def toggledBy(entry: Panel): Boolean =
     (panel == entry && !trayOverflow) || (entry == Panel.Home && panel.inHub) ||
-      (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Appearance))
+      (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Wallpaper))
 
   def homeCards: Boolean = panel == Panel.Home && query.isBlank
   def appList: Boolean = panel == Panel.Launcher && !query.trim.startsWith(">")

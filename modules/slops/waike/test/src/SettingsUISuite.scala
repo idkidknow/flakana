@@ -360,7 +360,7 @@ class SettingsUISuite extends FunSuite {
     assert(h.effects.isEmpty)
   }
 
-  test("custom palette previews locally, applies once, and is reusable in quick appearance") {
+  test("custom palette previews locally, applies once, and is reusable in settings") {
     val h = new Harness()
     h.click("color-lagoon")
     h.click("customize-palette")
@@ -391,12 +391,11 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.theme.colors, Scheme.Lagoon.colors)
     assert(h.state.theme.palettes.isEmpty)
     h.key(Key.Redo)
-    h.emit(Message.Show(Panel.Appearance))
     h.click("color-ember")
     assertEquals(h.state.theme.colors, Scheme.Ember.colors)
     h.click("color-海风")
     assertEquals(h.state.theme.colors, colors)
-    h.click("reset")
+    h.click("reset-theme.preset")
     assertEquals(h.state.theme.colors, base.theme.colors)
     h.click("color-海风")
     assertEquals(h.state.theme.colors, colors)
@@ -515,7 +514,7 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.sheet.focused, Some("wallpaper-next"))
   }
 
-  test("locked settings reject pointer, keyboard and stale quick-appearance messages") {
+  test("locked settings reject pointer, keyboard and stale wallpaper messages") {
     val cfg = base.copy(gui = GuiSettings(fixed = Set("theme", "wallpaper.source")))
     val h = new Harness(full, cfg)
     h.click("wallpaper-next")
@@ -523,8 +522,9 @@ class SettingsUISuite extends FunSuite {
     h.find("theme.radius")
     h.key(Key.Right)
     assert(h.editor.overrides.isEmpty)
-    h.emit(Message.Show(Panel.Appearance))
-    h.emit(Message.ChangePalette("plum"))
+    h.emit(Message.Show(Panel.Wallpaper))
+    h.emit(Message.SelectWallpaper(Background.Aurora))
+    assertEquals(h.state.wallpaper(left), base.bar.wallpaper)
     h.emit(Message.ChangeWallpaper(1))
     assertEquals(h.state.theme, base.theme)
   }
@@ -1385,19 +1385,19 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.editor.transitionEnd, 0L)
   }
 
-  test("quick appearance follows a paused custom playlist") {
+  test("wallpaper grid selects a paused custom playlist entry directly") {
     val list = Playlist(Vector(Background.Dunes, Background.Solid(0x751948)))
     val h = new Harness(full, base.copy(bar = base.bar.copy(wallpaperPlaylist = list)))
     h.click("wallpaper-next")
     assertEquals(h.state.wallpaper(left), Background.Dunes)
-    h.emit(Message.Toggle(Panel.Appearance))
-    h.emit(Message.ChangeWallpaper(1))
+    h.emit(Message.Toggle(Panel.Wallpaper))
+    h.click("background-1")
     assertEquals(h.state.wallpaper(left), list.items.last)
     h.emit(Message.ChangeWallpaper(1))
     assertEquals(h.state.wallpaper(left), Background.Dunes)
   }
 
-  test("a wallpaper lock follows the connector in both settings and quick appearance") {
+  test("a wallpaper lock follows the connector in both settings and the wallpaper grid") {
     val cfg = base.copy(gui = GuiSettings(outputs = Map(right -> Set("wallpaper.source"))))
     val h = new Harness(full, cfg)
     h.click("output-" + right)
@@ -1410,11 +1410,15 @@ class SettingsUISuite extends FunSuite {
     assert(h.editor.overrides.nonEmpty)
     h.key(Key.Undo)
     h.key(Key.Escape)
-    val opened = Controller.update(h.state, right, Message.Toggle(Panel.Appearance), h.time).model
-    assertEquals(
-      Controller.update(opened, right, Message.ChangeWallpaper(1), h.time).model.settings,
-      opened.settings,
+    val opened = Controller.update(h.state, right, Message.Toggle(Panel.Wallpaper), h.time).model
+    for (
+      msg <- List(
+        Message.ChangeWallpaper(1),
+        Message.SelectWallpaper(Background.Dunes),
+        Message.ResetWallpaper,
+      )
     )
+      assertEquals(Controller.update(opened, right, msg, h.time).model, opened)
   }
 
   test("review copies a TOML snapshot by click or Ctrl+C without changing live settings") {

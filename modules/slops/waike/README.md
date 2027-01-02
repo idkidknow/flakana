@@ -87,9 +87,11 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Control playback | In Quick settings, playback controls take the place of the input device when a player is available. Click the cover to open Media. On the bar, right-click the media icon to play or pause and scroll to change tracks. |
 | Adjust volume | Scroll over the speaker on the bar to adjust volume. Middle-click to mute or unmute. |
 | Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Quick settings. In Media, **Audio settings** opens Audio devices directly. Middle-click the network icon to copy the primary IPv4 address. |
-| Change the wallpaper | In Quick settings, click the wallpaper arrows or focus the row and press **Left** or **Right** to cycle through this monitor’s playlist. Click the thumbnail or run `waike --toggle appearance` to open Appearance. Palette changes apply to all monitors. |
+| Change the wallpaper | In Quick settings, click the arrows, scroll over the wallpaper row or focus it and press **Left** or **Right**. Click the thumbnail or run `waike --toggle wallpaper` to open the grid and pick a wallpaper. |
 
-From Audio devices, the Network overview or Appearance, click the bottom-left arrow or press **Backspace** to return to Quick settings.
+The wallpaper grid follows this monitor’s playlist. The reset button restores only this monitor’s wallpaper. Open **Wallpaper settings** at the bottom to manage the playlist and rotation. Change the global palette in **Settings → Appearance**. The old `waike --toggle appearance` command still opens the wallpaper grid.
+
+From Audio devices, the Network overview or Wallpaper, click the bottom-left arrow or press **Backspace** to return to Quick settings.
 
 **Network** shows the primary connection and its local addresses first. Click an address row to copy it without the prefix length. Open a connection to see all addresses, gateways, DNS servers, default routes and adapter information. IPv4 and IPv6 can have separate default routes. The shield indicates an active tunnel. The bar tooltip hides IP addresses by default. Enable **Show IPv4 on hover** in the Status module or set `modules.network_address = true` to include the primary IPv4 address.
 
@@ -200,7 +202,7 @@ Home opens with the search field focused. When the field is empty, click the tim
 
 **Apps** lists installed applications. Right-click an app to pin or unpin it. Drag to reorder pins in **Settings → Favorites**. Pinned apps appear once at the top. Typing ranks matches across the entire list, with a star marking each favorite. Find custom shortcuts in Home and Actions, or type `>` in Apps to search just your shortcuts.
 
-**Actions** lists custom shortcuts first, followed by desktop actions and panel links. Typing ranks matches across all three groups. In either Actions or Home, search for `volume` to open Audio devices, `wallpaper` to open Appearance, or `dnd` to toggle Do not disturb. Use **↑** and **↓** to select a row and **Enter** to activate it. A chevron opens a panel, a switch shows the current state, and a return arrow runs an action immediately. Search only matches existing entries and never executes the query as a command.
+**Actions** lists custom shortcuts first, followed by desktop actions and panel links. Typing ranks matches across all three groups. In either Actions or Home, search for `volume` to open Audio devices, `wallpaper` to open the wallpaper grid, or `dnd` to toggle Do not disturb. Use **↑** and **↓** to select a row and **Enter** to activate it. A chevron opens a panel, a switch shows the current state, and a return arrow runs an action immediately. Search only matches existing entries and never executes the query as a command.
 
 Run `waike --toggle tools` to open Actions directly. Set `menu_tab = "tools"` under `[modules]` to make it the default tab for the sidebar menu.
 

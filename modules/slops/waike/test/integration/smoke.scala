@@ -27,7 +27,12 @@ object Smoke {
           new Locking(session).check()
           new Outputs(session).idle()
         } else if (enabled("WAIKE_ONLY_HARDWARE")) hardware.check()
-        else if (enabled("WAIKE_ONLY_SETTINGS")) settings.check()
+        else if (enabled("WAIKE_ONLY_WALLPAPER")) {
+          val desktop = new Desktop(session)
+          session.layout()
+          desktop.appearance()
+          desktop.images()
+        } else if (enabled("WAIKE_ONLY_SETTINGS")) settings.check()
         else {
           val desktop = new Desktop(session)
           val outputs = new Outputs(session)
@@ -80,7 +85,7 @@ object Smoke {
         "calendar",
         "notifications",
         "session",
-        "appearance",
+        "wallpaper",
       )
       val outputs = List(primary, secondary)
       var warm = Option.empty[Int]
