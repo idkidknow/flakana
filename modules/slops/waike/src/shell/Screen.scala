@@ -336,13 +336,15 @@ private[waike] final class Screen(
         } else if (popup.searchable && last.exists(_.searchable) && frame.size != oldSize)
           resizeFrom(previousFrame, now, Spring.Resize)
         else if (geometry.target != frame) settleFrame()
-        if (settings)
+        if (settings) {
           state.editor
             .foreach(e =>
               preferences.SettingsPanel
                 .focus(sheet, e, last.flatMap(_.editor), state.wallpaper(e.output), position)
             )
-        else if (popup.panel == Panel.Tray)
+          if (state.reloadError.isDefined && before.flatMap(_.reloadError) != state.reloadError)
+            sheet.reveal("reload-error")
+        } else if (popup.panel == Panel.Tray)
           trayPositions.entered(sheet, popup, last, trayPosition)
         else if (popup.panel == Panel.Calendar) {
           val view = popup.clockView

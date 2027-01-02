@@ -260,6 +260,8 @@ private[waike] final class Session private (
       case Effect.Niri(action) => run("niri action failed", Niri.send(action))
       case Effect.Activate(id) =>
         run(state.labels("Unable to open application", "无法打开应用"), Applications.launch(id))
+      // The settings page displays the error in place. Only D-Bus callers need it rethrown.
+      case Effect.Reload => reload.attempt.void
       case Effect.RetrySave =>
         IO {
           state = state.copy(saves = state.saves.copy(error = None))
@@ -382,6 +384,20 @@ private[waike] final class Session private (
     }
   }
 
+  private def reload: IO[Unit] = {
+    val load = flush *> IO.defer {
+      state.saves.error match {
+        case Some(detail) => IO.raiseError[Preferences](new java.io.IOException(detail))
+        case None => PreferenceStore.open(path, optional = path == Settings.defaultPath)
+      }
+    }
+    load.flatMap(settings => IO { next = Some(settings) }).onError { case error =>
+      IO {
+        state = state.copy(reloadError = Some(Option(error.getMessage).getOrElse(error.toString)))
+      }
+    }
+  }
+
   private def receive(event: BusEvent): IO[Unit] = IO.defer {
     def deliver(requested: String, command: BusEvent): IO[Unit] = target(requested) match {
       case Some(name) =>
@@ -395,22 +411,9 @@ private[waike] final class Session private (
     }
     event match {
       case BusEvent.Command("reload", _) =>
-        flush *> IO
-          .defer {
-            state.saves.error match {
-              case Some(detail) => IO.raiseError(new java.io.IOException(detail))
-              case None => PreferenceStore.open(path, optional = path == Settings.defaultPath)
-            }
-          }
-          .attempt
-          .flatMap {
-            case Left(error) =>
-              val detail = Option(error.getMessage).getOrElse(error.toString)
-              state = state.copy(reloadError = Some(detail))
-              failure(state.labels("Configuration unchanged", "重载失败，沿用当前配置"), error) *>
-                IO.raiseError(error)
-            case Right(settings) => IO { next = Some(settings) }
-          }
+        reload.onError { case error =>
+          failure(state.labels("Configuration unchanged", "重载失败，沿用当前配置"), error)
+        }
       case BusEvent.Command(command, requested) if command != "close" =>
         if (Panel.parse(command).isEmpty)
           IO.raiseError(new IllegalArgumentException(s"unknown command '$command'"))

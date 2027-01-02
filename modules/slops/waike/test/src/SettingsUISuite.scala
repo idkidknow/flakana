@@ -2529,6 +2529,70 @@ class SettingsUISuite extends FunSuite {
     assert(hint("reset-bar.margin").contains("仅本次会话"))
   }
 
+  test("temporary changes compare with the frozen snapshot, including resets and display pins") {
+    val h =
+      new Harness(cfg = base.copy(gui = GuiSettings(remember = false), language = Language.English))
+    val initial = h.editor.values
+    val saved = Fields.refresh.set(initial, 90)
+    val frozen = Fields.opacity.set(initial, 82)
+    h.state = h.state.copy(saves = SaveState(Some(saved), Some(frozen)))
+    h.edit(Edit.Section(Page.General))
+    assert(h.editor.overrides.isEmpty)
+    h.click("temporary-changes")
+    assertEquals(h.editor.pane, Pane.Temporary)
+    val opacity = h.bounds("review-theme.opacity/")
+    h.sheet.move(Point(opacity.cx, opacity.cy))
+    assert(h.sheet.tooltip.exists(_._1.gestures.contains("82%")))
+    assert(h.sheet.bounds("review-general.refresh_seconds/").isEmpty)
+    assert(h.sheet.bounds("reset-page").isEmpty)
+    h.click("review-theme.opacity/")
+    assert(h.editor.isPage(Page.Appearance))
+    h.key(Key.AltLeft)
+    assertEquals(h.editor.pane, Pane.Temporary)
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.General))
+    h.state = h.state.copy(saves = h.state.saves.completed(frozen, None))
+    h.edit(Edit.Change(Fields.opacity, 82))
+    assert(h.sheet.bounds("temporary-changes").isEmpty)
+    h.edit(Edit.Change(Fields.favorites, Vector("example.desktop")))
+    assert(Fields.output(left).width.inherited(h.editor.values))
+    h.edit(Edit.Inherit(Fields.output(left).width, false))
+    h.click("temporary-changes")
+    assert(h.bounds("review-bar.width/" + left).h > 0)
+    assert(h.sheet.bounds("reset-bar.width/" + left).isEmpty)
+    h.click("expand-review-launcher.favorites/")
+    assert(h.bounds("details-review-launcher.favorites/").h > 0)
+    h.key(Key.AltLeft)
+    h.click("edit-gui.remember")
+    assert(h.state.settings.gui.remember)
+    assert(h.sheet.bounds("temporary-changes").isEmpty)
+  }
+
+  test("General exposes lock counts and reload only from the configuration section") {
+    val gui = GuiSettings(
+      fixed = Set("theme", "bar.width"),
+      outputs = Map("offline" -> Set("bar.width", "bar.side")),
+    )
+    val h = new Harness(cfg = base.copy(gui = gui, language = Language.English))
+    h.edit(Edit.Reload)
+    assertEquals(h.effects, Nil)
+    h.click("page-general")
+    h.click("reload-config")
+    assertEquals(h.effects, List(Effect.Reload))
+    assert(h.editor.isPage(Page.General))
+    def hint(id: String) = {
+      val r = h.bounds(id)
+      h.sheet.move(Point(r.cx, r.cy))
+      h.sheet.tooltip.get._1.gestures
+    }
+    assertEquals(hint("edit-gui.fixed"), "2 rules")
+    assertEquals(hint("edit-gui.outputs"), "1 display")
+    h.click("edit-gui.fixed")
+    assertEquals(h.editor.pane, Pane.Locks(None))
+    h.edit(Edit.Reload)
+    assertEquals(h.effects, Nil)
+  }
+
   test("the last reload error stays with the config path across panel reopen") {
     val h = new Harness()
     h.edit(Edit.Section(Page.General))

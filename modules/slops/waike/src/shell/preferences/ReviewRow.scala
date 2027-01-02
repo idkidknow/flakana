@@ -7,12 +7,16 @@ import waike.shell.preferences.Edit.*
 import waike.ui.{Insets, View}
 import waike.ui.View.*
 
-private[preferences] final class ReviewRow(form: Form, field: Field[?]) {
+private[preferences] final class ReviewRow(
+    form: Form,
+    field: Field[?],
+    snapshot: Option[Preferences] = None,
+) {
   import form.*
 
   private val id = SystemPages.reviewId(field)
   // Restoring just this row may pick up a locally edited default.
-  private val restored = field.reset(prefs)
+  private val restored = snapshot.getOrElse(field.reset(prefs))
   private val before = field.get(restored)
   private val after = field.get(prefs)
   private val expanded = editor.changeExpanded(field)
@@ -122,7 +126,10 @@ private[preferences] final class ReviewRow(form: Form, field: Field[?]) {
       val tint = if (text.startsWith("+ ")) p.accent else p.muted
       paragraph(text, small, tint, lines = 8, measureAt = Some(width - inset * 2 - 20)).tip(text)
     }
-    val heading = label(words("After reset → Current", "还原后 → 当前"), small, p.muted).height(22)
+    val caption =
+      if (snapshot.isDefined) words("Previous → Current", "原值 → 当前")
+      else words("After reset → Current", "还原后 → 当前")
+    val heading = label(caption, small, p.muted).height(22)
     val start = column(5)((heading +: lines.take(1))*).keyed("details-" + id)
     column(5)((start +: lines.drop(1))*).pad(10, 8).surface(p.base.opacity(.48f), 10)
   }
@@ -133,11 +140,15 @@ private[preferences] final class ReviewRow(form: Form, field: Field[?]) {
     val current =
       if (field.inherited(prefs)) words(s"Following · $value", s"跟随 · $value") else value
     val hint =
-      if (field.inherited(restored))
+      if (snapshot.isDefined) {
+        if (field.inherited(restored))
+          words(s"Previously following · $previous", s"原先跟随默认值 · $previous")
+        else words(s"Previous · $previous", s"原值 · $previous")
+      } else if (field.inherited(restored))
         words(s"Reset to defaults · $previous", s"还原后跟随默认值 · $previous")
       else words(s"Reset to $previous", s"还原为 $previous")
     val iconWidth = if (tiny) 0 else 28
-    val available = width - 2 * inset - 28 - 8 - iconWidth
+    val available = width - 2 * inset - (if (snapshot.isEmpty) 36 else 0) - iconWidth
     val valueFont = Font(if (tiny) 13 else 14, 620)
     val limit = available * .47f
     val complex = after match {
@@ -175,8 +186,10 @@ private[preferences] final class ReviewRow(form: Form, field: Field[?]) {
       paragraph(hint, small, p.muted, lines = 3, measureAt = Some(textWidth)),
     ).wrapHeight.grow()
     // A disabled restore button must still shield this part of the row from navigation.
-    val restore = stack(mark(field)).size(28, 28).pointerAction((_, _) => None)
-    val content = row(8)(captions, valueView, restore).grow()
+    val restore = Option.when(snapshot.isEmpty)(
+      stack(mark(field)).size(28, 28).pointerAction((_, _) => None)
+    )
+    val content = row(8)((Vector(captions, valueView) ++ restore)*).grow()
     val jump = Navigate(Page.containing(field), Some(field.key), field.output)
     val header = widgets
       .button(id, jump, fillRow = true)(

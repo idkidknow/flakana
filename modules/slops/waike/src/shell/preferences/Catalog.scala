@@ -46,7 +46,7 @@ private[waike] object Catalog {
       "色卡 调色板 颜色 accent base surface muted warm danger secondary text",
     ),
     "gui.remember" -> Title("Save changes", "自动保存更改", Icons.edit, "session 会话"),
-    "gui.fixed" -> Title("Setting locks", "设置锁定", Icons.lock, "固定 保护"),
+    "gui.fixed" -> Title("Global locks", "全局锁定", Icons.lock, "固定 保护"),
     "gui.outputs" -> Title("Display locks", "按屏幕锁定", Icons.monitor, "固定 保护"),
     "modules.menu_tab" -> Title("Opening tab", "初始标签页", Icons.overview),
     "modules.window_icon" -> Title("Active window icon", "当前应用图标", Icons.windows),
@@ -233,6 +233,8 @@ private[waike] object Catalog {
   val typography = Title("Fonts & icons", "字体与图标", Icons.edit)
   val integrations = Title("Integrations", "系统集成", Icons.sliders)
   val idle = Title("Idle and sleep", "空闲与睡眠", Icons.moon)
+  val saving = Title("Configuration & saving", "配置与保存", Icons.files)
+  val locks = Title("Setting locks", "设置锁定", Icons.lock)
   val osdDisplay = Title("Appearance", "外观与位置", Icons.sliders, "style 样式")
   val osdSources = Title("Sources", "提示来源", Icons.list, "来源 source")
 
@@ -246,7 +248,8 @@ private[waike] object Catalog {
     case Page.Appearance if Fields.typography.contains(field) => Some(typography)
     case Page.Appearance if field == Fields.palettes => Some(title(Fields.scheme))
     case Page.Services => Some(if (field.key.startsWith("idle.")) idle else integrations)
-    case Page.General if field == Fields.fixedOutputs => Some(title(Fields.fixed))
+    case Page.General if field == Fields.remember => Some(saving)
+    case Page.General if field == Fields.fixed || field == Fields.fixedOutputs => Some(locks)
     case _ => None
   }
 

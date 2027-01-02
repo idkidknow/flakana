@@ -64,7 +64,7 @@ object Page {
 
 enum Pane {
   case Details, Outline, Search, Wallpapers, Folders, Colors, Scenes, Effects, Diagnostics
-  case Profiles
+  case Profiles, Temporary
   case IdleTime(field: Field[Int], seconds: Int)
   case Rule(target: Either[NotificationRule, Int], source: Option[String])
   case Changes(scope: String)
@@ -159,7 +159,7 @@ enum Edit {
   case Input(target: InputTarget)
   case Type(text: String)
   case Command(draft: CommandDraft)
-  case Menu, Search, Back, Close, Retry
+  case Menu, Search, Back, Close, Retry, Reload, ShowTemporary
   case Customize(module: Module)
   case MoveModule(module: Module, group: Option[Group], index: Int = Int.MaxValue)
   case EditPalette, SavePalette, DeletePalette
@@ -632,6 +632,8 @@ final case class Editor(
       case LocateLock(rule) =>
         enter(Pane.Locks(rule.output), focus = Some("lock-" + rule.key))
       case Profiles => enter(Pane.Profiles)
+      case ShowTemporary if isPage(Page.General) && !values.settings.gui.remember =>
+        enter(Pane.Temporary)
       case Locks(n) if pane.isInstanceOf[Pane.Locks] => copy(pane = Pane.Locks(n), reveal = None)
       case Locks(n) => enter(Pane.Locks(n))
       case Inherit(f, follow) =>
@@ -659,7 +661,8 @@ final case class Editor(
       case Restore(field) => commit(field.reset(values))
       case PageReset if blocksPageReset => this
       case PageReset => commit(values.restore(resetFields))
-      case ToggleChange(field) if reviewing && reviewed.exists(_.matches(field)) =>
+      case ToggleChange(field)
+          if pane == Pane.Temporary || (reviewing && reviewed.exists(_.matches(field))) =>
         val id = field.key -> scopeOf(field)
         copy(expandedChanges =
           if (changeExpanded(field)) expandedChanges - id else expandedChanges + id

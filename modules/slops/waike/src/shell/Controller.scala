@@ -22,7 +22,7 @@ private[waike] enum Effect {
   case NetworkRequest(token: Long, command: NetworkCommand)
   case Send(action: BusAction)
   case PlaySound(sound: waike.desktop.NotificationSound)
-  case RetrySave
+  case RetrySave, Reload
   case CopyAddress(output: String, id: String, value: String)
   case CopyText(target: CopyTarget, text: String)
   case Diagnose(token: Long)
@@ -248,6 +248,7 @@ private[waike] object Controller {
           }
           Update(state, text.filter(_.nonEmpty).map(CopyText(target, _)).toList)
         case Edit.Retry if state.saves.error.nonEmpty => Update(state, List(RetrySave))
+        case Edit.Reload if editor.isPage(Page.General) => Update(state, List(Reload))
         case Edit.Close => Update(closed)
         case _ =>
           val current = if (editor.feedback.isDefined) editor.copy(feedback = None) else editor

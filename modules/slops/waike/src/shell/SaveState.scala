@@ -29,9 +29,12 @@ final case class SaveState(
     else copy(saved = disk)
   }
 
+  // Turning off automatic saving freezes the snapshot even while its write is pending.
+  def snapshot: Option[Preferences] = pending.orElse(saved)
+
   def status(field: Field[?], current: Preferences): SaveStatus = {
     import SaveStatus.*
-    if (pending.orElse(saved).exists(field.differs(current, _))) Temporary
+    if (snapshot.exists(field.differs(current, _))) Temporary
     else if (saved.forall(s => !field.differs(current, s))) Saved
     else if (error.nonEmpty) Failed
     else if (slow) Saving

@@ -208,13 +208,13 @@ private[waike] object SettingsPanel {
     }
     previous
       .filter(e =>
-        editor.reviewing && e.visit == editor.visit &&
+        (editor.reviewing || editor.pane == Pane.Temporary) && e.visit == editor.visit &&
           e.expandedChanges != editor.expandedChanges
       )
       .foreach { old =>
-        editor.reviewed
-          .find(f => editor.changeExpanded(f) && !old.changeExpanded(f))
-          .foreach(f => sheet.reveal("details-" + SystemPages.reviewId(f)))
+        (editor.expandedChanges -- old.expandedChanges).foreach { (key, scope) =>
+          sheet.reveal("details-" + SystemPages.reviewId(key, scope))
+        }
       }
     if (editor.isPage(Page.Modules) && editor.moved != previous.flatMap(_.moved))
       editor.moved.foreach { moved =>
@@ -555,6 +555,7 @@ private[waike] final class SettingsPanel(
       case _: Pane.Rule =>
         if (editor.draftRule.nonEmpty) words("New rule", "新规则") else words("App rule", "应用规则")
       case Pane.Diagnostics => words("System diagnostics", "系统诊断")
+      case Pane.Temporary => words("Temporary changes", "临时更改")
       case Pane.Profiles => words("Display profiles", "屏幕配置")
       case Pane.Changes(scope) => reviewName(scope)
       case Pane.Locks(_) => words("Setting locks", "设置锁定")
@@ -598,7 +599,10 @@ private[waike] final class SettingsPanel(
     val pageName = label(name, Font(size.toFloat, 680), p.text)
       .tip(if (editor.reviewScope.isDefined) name else "")
     val headingText =
-      if (!prefs.settings.gui.remember && !narrow && !review)
+      if (
+        !prefs.settings.gui.remember && !narrow && !review &&
+        !editor.isPage(Page.General) && editor.pane != Pane.Temporary
+      )
         row(10)(pageName, label(words("Session only", "仅本次会话"), small, p.muted).grow())
       else pageName
     val title = defaultHint match {
@@ -635,6 +639,7 @@ private[waike] final class SettingsPanel(
       case rule: Pane.Rule => new RuleEditor(form, rule).view
       case Pane.IdleTime(field, seconds) => new ServicesPage(form).custom(field, seconds)
       case Pane.Diagnostics => new DiagnosticsPage(form).view
+      case Pane.Temporary => new SystemPages(form).temporary
       case Pane.Profiles => new ProfilePage(form).profiles
       case Pane.Input(t, text) => new ProfilePage(form).input(t, text)
       case Pane.Command(d) => new ActionPage(form).command(d)
