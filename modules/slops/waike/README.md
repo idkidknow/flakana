@@ -221,7 +221,9 @@ suspend_seconds = 0
 lock_before_sleep = true
 ```
 
-The session menu checks logind for suspend, hibernate, restart and power-off support. Sign out, restart and power off require confirmation. The default `["logind"]` selects the corresponding system D-Bus method. Custom command arrays run directly. An empty array hides an action. Automatic suspend and guarded sleep skip actions that require interactive authorization so the lock screen cannot hide a polkit prompt.
+The top buttons in the session menu lock the screen, suspend or hibernate immediately. Selecting sign out, restart or power off replaces the list with a confirmation prompt. **Cancel** has focus by default. Press **Esc** to return to the list. The gear beside **Settings → Modules → Session** opens the session commands.
+
+Waike checks logind for suspend, hibernate, restart and power-off support. The default `["logind"]` selects the corresponding system D-Bus method. Custom command arrays run directly. An empty array hides an action. Automatic suspend and guarded sleep skip actions that require interactive authorization so the lock screen cannot hide a polkit prompt.
 
 With the shell running and a lock command configured, `loginctl lock-session` for this session requests a lock. Unlock always requires local authentication. With `lock_before_sleep` enabled, Waike cancels its own suspend or hibernate request if the locker has not confirmed the lock. For external sleep requests it holds a [logind delay inhibitor](https://systemd.io/INHIBITOR_LOCKS/) until confirmation, then renews it on resume. **External sleep can still proceed** when permission to delay is denied or logind's deadline expires. Waike retries a failed lock on resume.
 

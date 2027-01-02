@@ -72,6 +72,8 @@ enum Power(val label: String) {
 
   def sleep: Boolean = this == Suspend || this == Hibernate
   def confirm: Boolean = this == Logout || this == Restart || this == Shutdown
+  def available(state: Model): Boolean =
+    command(state.settings).nonEmpty && !(viaLogind(state.settings) && state.unavailable(this))
   def method: String = this match {
     case Restart => "Reboot"
     case Shutdown => "PowerOff"

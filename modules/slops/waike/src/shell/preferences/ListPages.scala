@@ -61,7 +61,7 @@ private[preferences] final class ListPages(form: Form) {
           toggle(display.battery),
           toggle(display.light),
         )
-      case Module.Session => group(toggle(display.sessionOverview))
+      case Module.Session => box(0, 0) // The gear opens global session commands directly.
     }
     val destination = m match {
       case Module.Notifications => Some(Page.Notifications)

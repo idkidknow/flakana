@@ -560,6 +560,8 @@ final case class Editor(
           redo = redo.tail,
           merging = None,
         )
+      case Customize(Module.Session) if page == Page.Modules =>
+        enter(Pane.Details, Page.Actions, focus = Some(Fields.lock.key))
       case Customize(m) if page == Page.Modules =>
         enter(Pane.Customize(m))
       case EditPalette

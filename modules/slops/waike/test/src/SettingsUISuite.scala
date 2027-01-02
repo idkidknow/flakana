@@ -278,6 +278,16 @@ class SettingsUISuite extends FunSuite {
     assert(Fields.output(right).trayLimit.locked(h.editor.values))
   }
 
+  test("the session module gear jumps to the session commands and back") {
+    val h = new Harness()
+    h.click("page-modules")
+    h.click("customize-Session")
+    assert(h.editor.isPage(Page.Actions))
+    assertEquals(h.sheet.focused, Some("edit-commands.lock"))
+    h.key(Key.AltLeft)
+    assert(h.editor.isPage(Page.Modules))
+  }
+
   test("window snapshots can be disabled for just the selected display") {
     val h = new Harness()
     h.click("page-modules")

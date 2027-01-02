@@ -7,7 +7,12 @@ import waike.graphics.Color
 /** One codec validates a field across TOML, saved preferences and the editor. */
 object Fields {
   private[config] val retired =
-    Set("modules.dock_limit", "modules.dock_running", "general.focus_minutes")
+    Set(
+      "modules.dock_limit",
+      "modules.dock_running",
+      "modules.session_overview",
+      "general.focus_minutes",
+    )
   private def lower(a: Any): String = a.toString.toLowerCase(Locale.ROOT)
   private val boolean = Codec[Boolean](ujson.Bool(_), _.bool, _ => true, "true or false")
   private def number(bounds: Range.Inclusive): Codec[Int] =
@@ -501,10 +506,6 @@ object Fields {
       bar("modules.show_network", boolean)(_.showNetwork)((b, a) => b.copy(showNetwork = a))
     val showVolume: Field[Boolean] =
       bar("modules.show_volume", boolean)(_.showVolume)((b, a) => b.copy(showVolume = a))
-    val sessionOverview: Field[Boolean] =
-      bar("modules.session_overview", boolean)(_.sessionOverview)((b, a) =>
-        b.copy(sessionOverview = a)
-      )
     val wallpaperPlaylist: Field[Playlist] =
       bar("wallpaper.playlist", playlistCodec)(_.wallpaperPlaylist)((b, a) =>
         b.copy(wallpaperPlaylist = a)
@@ -543,7 +544,7 @@ object Fields {
       case Module.Tray => Vector(trayLimit, traySize)
       case Module.Notifications => Vector(unreadCount)
       case Module.Status => Vector(showNetwork, showVolume, battery, light)
-      case Module.Session => Vector(sessionOverview)
+      case Module.Session => Vector.empty
     }
     val moduleOptions: Vector[Field[?]] =
       Module.values.toVector.flatMap(options)

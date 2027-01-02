@@ -58,7 +58,6 @@ show_network = true
 show_volume = true
 hide_full_battery = false
 show_light = true # Brightness slider on this output, independent of the OSD
-session_overview = true
 
 [wallpaper]
 # "none" leaves the existing background in place while playback is paused.

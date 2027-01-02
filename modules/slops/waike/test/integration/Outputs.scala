@@ -681,14 +681,15 @@ Exec=${run("which", "touch")} $marker
       move(34, 350)
       val left = frame().rgb(150, 460)
       run(bin, "--toggle", "calendar")
+      // Sample the month card's left padding, clear of the clock tabs and date-dependent content.
       eventually("niri focus takes precedence over pointer")(
-        frame(secondary).near(780, 270, surface)
+        frame(secondary).near(742, 450, surface)
       )
       assert(frame().near(150, 460, left))
       sway(s"output $secondary disable")
       pause(450)
       run(bin, "--toggle", "calendar")
-      eventually("fallback after unplug with open popup")(frame().near(90, 522, surface))
+      eventually("fallback after unplug with open popup")(frame().near(90, 600, surface))
       closePanel()
       sway(s"output $secondary enable")
       eventually("secondary restored")(frame(secondary).near(1121, 103, accent))

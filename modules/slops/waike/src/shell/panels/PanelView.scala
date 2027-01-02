@@ -60,7 +60,8 @@ private[waike] final class PanelView(
   private[panels] val available = attachment.available
   private[panels] val clockHeader = available >= 460
   private val hubHeight = available.min(605)
-  private val verticalPad = if (popup.panel.inHub && available < 480) 12f else 20f
+  private[panels] val shortSession = popup.panel == Panel.Session && available < 340
+  private val verticalPad = if ((popup.panel.inHub && available < 480) || shortSession) 12f else 20f
   private val hubHeader =
     2 * verticalPad + PanelView.tabHeight + PanelView.queryHeight + 2 * PanelView.hubGap
   private[panels] val homeSpace = hubHeight - hubHeader
@@ -91,7 +92,6 @@ private[waike] final class PanelView(
         // Reserve one ordinary card at minimum. Only an explicit expansion can move an open sheet.
         val fit = preferred.h.max(304).min(620)
         previous.fold(fit)(r => if (expandInbox) r.h.max(fit) else r.h)
-      case Panel.Session if popup.confirm.isDefined => 222f
       case Panel.Tray => preferred.h.max(192).min(552)
       case _ => preferred.h
     }
@@ -197,9 +197,9 @@ private[waike] final class PanelView(
       case Panel.Home | Panel.Tools | Panel.Launcher | Panel.Windows | Panel.Notifications |
           Panel.Tray | Panel.Audio | Panel.Network | Panel.Appearance | Panel.Settings =>
         false
-      case Panel.Controls => true
+      case Panel.Controls | Panel.Session => true
       case Panel.Calendar => available < 306
-      case Panel.Media | Panel.Session => available < 496
+      case Panel.Media => available < 496
       case Panel.Performance => false
     }
     val content = if (scroll) {

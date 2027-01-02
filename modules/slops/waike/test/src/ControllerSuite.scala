@@ -50,10 +50,96 @@ class ControllerSuite extends FunSuite {
 
   test("power confirmation does not itself execute a command") {
     val a = act(initial, toggle(Panel.Session)).model
+    assertEquals(act(a, Message.Confirm(Some(Power.Lock))).model, a)
+    assertEquals(act(a, Message.Confirm(Some(Power.Restart)), other).model, a)
     val b = act(a, Message.Confirm(Some(Power.Shutdown)))
     assertEquals(b.effects, Nil)
     assertEquals(act(b.model, Message.Confirm(None)).model, a)
     assertEquals(act(b.model, Message.Close).model.popup, None)
+  }
+
+  test("session actions share one card with confirmation and return focus on cancel") {
+    import waike.ui.{Key, PointerButton}
+    for (
+      (size, hidden) <- List(
+        Size(900, 720) -> Set.empty[Power],
+        Size(320, 320) -> Set.empty[Power],
+        Size(360, 480) -> Set(Power.Hibernate, Power.Restart),
+        Size(320, 400) -> Set(Power.Hibernate, Power.Restart, Power.Shutdown),
+      )
+    ) {
+      val state = act(initial, toggle(Panel.Session)).model.copy(unavailable = hidden)
+      val screen = new Screen(output, state.bar(output), state.theme, Fixed)
+      val sheet = screen.sheet
+      def layout(m: Model): Unit = screen.update(m, size, size, Size(376, 100), 0L)
+      def bounds(id: String) = sheet.bounds(id).getOrElse(fail("missing " + id))
+      def click(id: String): Option[Message] = {
+        val r = bounds(id)
+        sheet.move(Point(r.cx, r.cy))
+        sheet.press(PointerButton.Primary)
+        sheet.release(PointerButton.Primary)
+      }
+      layout(state)
+      val frame = screen.panelBounds
+      val lock = bounds("Lock")
+      val rows = Power.values.filter(p => p.confirm && !hidden(p))
+      val top = bounds(rows.head.toString).y
+      val bottom = bounds(rows.last.toString).bottom
+      assert(bottom <= bounds("viewport").bottom)
+      assert(sheet.bounds("overview").isEmpty)
+      hidden.foreach(power => assert(sheet.bounds(power.toString).isEmpty))
+      for (p <- Power.values if !p.confirm && !hidden(p)) {
+        val rect = bounds(p.toString)
+        assertEquals(rect.y, lock.y)
+        assertEquals(rect.w, lock.w)
+        assert(rect.bottom < top)
+        assertEquals(click(p.toString), Some(Message.Perform(p)))
+      }
+      for (p <- rows) {
+        val ask = click(p.toString)
+        assertEquals(ask, Some(Message.Confirm(Some(p))))
+        val confirmation = act(state, ask.get).model
+        layout(confirmation)
+        assertEquals(screen.panelBounds, frame)
+        assertEquals(bounds("Lock"), lock)
+        assertEquals(sheet.focused, Some("cancel"))
+        assertEquals(sheet.key(Key.Enter), Some(Message.Confirm(None)))
+        assertEquals(click("Lock"), None)
+        assert(bounds("confirm").y >= top && bounds("confirm").bottom <= bottom)
+        assertEquals(click("confirm"), Some(Message.Perform(p)))
+        layout(act(confirmation, click("cancel").get).model)
+        assertEquals(sheet.focused, Some(p.toString))
+        assertEquals(screen.panelBounds, frame)
+        assertEquals(bounds("Lock"), lock)
+      }
+    }
+  }
+
+  test("a double click on the last session row cannot also confirm it") {
+    import waike.ui.PointerButton.Primary
+    val state = act(initial, toggle(Panel.Session)).model
+    val screen = new Screen(output, state.bar(output), state.theme, Fixed)
+    val size = Size(900, 720)
+    val sheet = screen.sheet
+    def layout(m: Model): Unit = screen.update(m, size, size, Size(376, 100), 0L)
+    def click(point: Point, now: Long) = {
+      screen.pointer(sheet, point, now)
+      screen.button(Primary, true, now)
+      screen.button(Primary, false, now)
+    }
+    layout(state)
+    val row = sheet.bounds("Shutdown").get
+    val at = Point(row.right - 46, row.cy)
+    val open = click(at, 0L)
+    assertEquals(open, Some(Message.Confirm(Some(Power.Shutdown))))
+    layout(act(state, open.get).model)
+    val confirm = sheet.bounds("confirm").get
+    assert(confirm.contains(at))
+    assertEquals(click(at.copy(x = at.x + 2), 100000000L), None)
+    assertEquals(sheet.focused, Some("cancel"))
+    val accept = Some(Message.Perform(Power.Shutdown))
+    assertEquals(click(Point(confirm.cx, confirm.cy), 200000000L), accept)
+    assertEquals(click(at, 500000000L), accept)
   }
 
   test("notifications replace in place, expire once and honor transient messages") {

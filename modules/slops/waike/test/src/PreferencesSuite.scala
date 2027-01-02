@@ -484,7 +484,6 @@ class PreferencesSuite extends FunSuite {
       left.unreadCount.set(_, true),
       left.showNetwork.set(_, false),
       left.showVolume.set(_, false),
-      left.sessionOverview.set(_, false),
       left.wallpaperPlaylist.set(
         _,
         Playlist(
@@ -627,6 +626,20 @@ margin = 7
     val cfg = ConfigFile.parse("[general]\nfocus_minutes = 25\nrefresh_seconds = 9\n")
     assertEquals(cfg.settings.services.refresh, 9)
     assert(!Overrides.toml(cfg, full = true).contains("focus_minutes"))
+  }
+
+  test("the retired session shortcut is ignored in defaults, display profiles and locks") {
+    val cfg = ConfigFile.parse("""[modules]
+session_overview = true
+[outputs.DP-1.modules]
+session_overview = false
+show_volume = false
+[gui]
+fixed = ["modules.session_overview", "modules.show_volume"]
+""")
+    assert(!cfg.bar("DP-1").showVolume)
+    assertEquals(cfg.settings.gui.fixed, Set("modules.show_volume"))
+    assert(!Overrides.toml(cfg, full = true).contains("session_overview"))
   }
 
   test("retired modules do not invalidate a saved bar order against its previous baseline") {

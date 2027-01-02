@@ -10,57 +10,106 @@ import waike.desktop.bus.TrayItem
 private final class MenuPanel(ctx: PanelView) {
   import ctx.*
 
-  def session: View[Message] = popup.confirm match {
-    case Some(power) =>
-      val back = widgets
-        .button("cancel", Confirm(None), palette.surface)(
-          label(words.cancel, body, palette.text, Align.Center)
+  private def glyph(power: Power) = power match {
+    case Power.Lock => Icons.lock
+    case Power.Suspend => Icons.moon
+    case Power.Hibernate => Icons.hibernate
+    case Power.Logout => Icons.logout
+    case Power.Restart => Icons.reset
+    case Power.Shutdown => Icons.power
+  }
+
+  private def shortcuts(actions: Vector[Power]): View[Message] = {
+    val gap = if (compact) 8f else 10f
+    val cell = (width - 2 * pad - gap * (actions.size - 1)) / actions.size
+    val font = if (cell < 86) Font(12, 600) else body
+    val buttons = actions.map { power =>
+      val name = if (power == Power.Lock && cell < 94) words("Lock", "锁屏") else words.power(power)
+      widgets
+        .button(power.toString, Perform(power), palette.surface)(
+          column(if (shortSession) 4 else 7)(
+            icon(glyph(power), if (shortSession) 23 else 26, palette.accent),
+            label(name, font, palette.text, Align.Center),
+          ).wrapHeight
         )
         .grow()
-      val yes = widgets
-        .button("confirm", Perform(power), palette.danger)(
-          label(words.power(power), body, palette.danger.foreground, Align.Center)
-        )
-        .grow()
-      column(16)(
-        heading(words.power(power) + words("?", "？"), Icons.power),
-        label(words("Unsaved work may be lost.", "未保存的工作可能会丢失。"), body, palette.muted),
-        space,
-        row(12)(back, yes).height(46),
+    }
+    row(gap)(buttons*).height(if (shortSession) 68 else 84).enabled(popup.confirm.isEmpty)
+  }
+
+  private def warning(inset: Float) =
+    paragraph(
+      words("Unsaved work may be lost.", "未保存的工作可能会丢失。"),
+      Font(13, 500),
+      palette.muted,
+      measureAt = Some(width - 2 * pad - 32 - inset - scrollbarWidth),
+    )
+
+  private def confirmation(power: Power): View[Message] = {
+    val name = words.power(power)
+    val cancel = widgets
+      .button("cancel", Confirm(None), palette.text.opacity(.08f), 10)(
+        label(words.cancel, body, palette.text, Align.Center)
       )
-    case None =>
-      val buttons = Power.values.toVector
-        .filter(p =>
-          p.command(state.settings).nonEmpty && !(p.viaLogind(state.settings) && state
-            .unavailable(p))
-        )
-        .map { power =>
-          val (path, tint) = power match {
-            case Power.Lock => (Icons.lock, palette.accent)
-            case Power.Suspend => (Icons.moon, palette.secondary)
-            case Power.Hibernate => (Icons.moon, palette.muted)
-            case Power.Logout => (Icons.logout, palette.warm)
-            case Power.Restart => (Icons.reset, palette.text)
-            case Power.Shutdown => (Icons.power, palette.danger)
-          }
-          val effect = if (power.confirm) Confirm(Some(power)) else Perform(power)
+      .grow()
+    val accept = widgets
+      .button("confirm", Perform(power), palette.danger, 10)(
+        label(name, body, palette.danger.foreground, Align.Center)
+      )
+      .grow()
+      .enabled(power.available(state))
+    val title = row(10)(
+      icon(glyph(power), 20, palette.danger),
+      label(words(s"$name?", s"确定要${name}吗？"), Font(16, 650), palette.text).grow(),
+    ).height(24)
+    card(
+      column()(
+        column(5)(title, warning(0)),
+        space,
+        row(10)(cancel, accept).height(40),
+      ).pad(16)
+    )
+  }
+
+  private def sessionActions(actions: Vector[Power]): View[Message] = {
+    val content = popup.confirm match {
+      case Some(power) => confirmation(power)
+      case None =>
+        val buttons = actions.map { power =>
+          val tint = if (power == Power.Shutdown) palette.danger else palette.muted
+          val title = label(words.power(power), strong, palette.text)
+          val text =
+            if (actions.size == 1) column(5)(title, warning(19 + 15 + 2 * 12)).wrapHeight else title
           widgets
-            .button(power.toString, effect, palette.surface, 14)(
-              row(14)(
-                icon(path, 19, tint),
-                label(words.power(power), strong, palette.text).grow(),
-                icon(Icons.right, 14, palette.muted),
+            .button(power.toString, Confirm(Some(power)), fillRow = true)(
+              row(12)(
+                icon(glyph(power), 19, tint),
+                text.grow(),
+                icon(Icons.right, 15, palette.muted),
               ).pad(16, 0)
             )
-            .height(46)
+            .grow()
         }
-      column(15)(
-        heading(words.session, Icons.power),
-        column(8)(buttons*).grow(),
-        if (state.bar(popup.output).sessionOverview)
-          keyButton("overview", words.overview, Icons.overview, Overview)
-        else box(0, 0),
-      )
+        widgets.group(16, clipRows = true)(buttons*)
+    }
+    // Reserve the same space for the question even if only one command is configured.
+    stack(content)
+      .height((actions.size * 48f).max(128))
+      .grow()
+      .page(0, if (popup.confirm.isDefined) 1 else 0, vertical = true)
+  }
+
+  def session: View[Message] = {
+    val (actions, quick) = Power.values.toVector.filter(_.available(state)).partition(_.confirm)
+    val sections = Vector(
+      Some(heading(words.session, Icons.power)),
+      Option.when(quick.nonEmpty)(shortcuts(quick)),
+      Option.when(actions.nonEmpty || popup.confirm.nonEmpty)(sessionActions(actions)),
+      Option.when(actions.isEmpty && quick.isEmpty && popup.confirm.isEmpty)(
+        label(words("No actions available", "暂无可用操作"), body, palette.muted, Align.Center).height(64)
+      ),
+    )
+    column(if (shortSession) 10 else 12)(sections.flatten*)
   }
 
   def tray: View[Message] = {

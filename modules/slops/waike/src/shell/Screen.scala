@@ -50,6 +50,7 @@ private[waike] final class Screen(
   private var railShape = Option.empty[Attachment.Shape]
   private def progress = reveal.value
   private var over = Option.empty[Scene[Message]]
+  private var confirmGuard = Option.empty[(Point, Long)]
   private case class Dwell(key: String, showAt: Long, expandAt: Long)
   private var dwell = Option.empty[Dwell]
   private var hintTime = 0L
@@ -251,8 +252,10 @@ private[waike] final class Screen(
           frame.size
         }
         if (anchors.nonEmpty) sheet.restoreAnchor("inbox", anchors)
-        val switching = last.exists(p => p.panel != popup.panel || p.confirm != popup.confirm)
-        if (switching || (settings && state.editor.exists(_.fieldMenu.nonEmpty))) hideHint()
+        val switching = last.exists(_.panel != popup.panel)
+        val confirming = popup.panel == Panel.Session && popup.confirm != last.flatMap(_.confirm)
+        if (switching || confirming || (settings && state.editor.exists(_.fieldMenu.nonEmpty)))
+          hideHint()
         if (!theme.motion || resized || progress != 1) settleFrame()
         else if (switching) {
           val far = (frame.cy - previousFrame.cy).abs > 240
@@ -305,8 +308,10 @@ private[waike] final class Screen(
             )
           ) sheet.requestFocus("query")
           if (changed) panel.selectedKey.foreach(sheet.reveal)
-        } else if (popup.confirm.nonEmpty && last.flatMap(_.confirm) != popup.confirm)
-          sheet.requestFocus("cancel", showRing = true)
+        } else if (confirming) {
+          if (popup.confirm.nonEmpty) sheet.requestFocus("cancel", showRing = true)
+          else last.flatMap(_.confirm).foreach(p => sheet.requestFocus(p.toString, showRing = true))
+        }
       }
     }
     val options = state.settings.services
@@ -467,9 +472,32 @@ private[waike] final class Screen(
     action
   }
 
-  def button(button: PointerButton, down: Boolean): Option[Message] = {
+  def button(
+      button: PointerButton,
+      down: Boolean,
+      now: Long = System.nanoTime(),
+  ): Option[Message] = {
     hideHint()
-    over.flatMap(s => if (down) s.press(button) else s.release(button))
+    over.flatMap { scene =>
+      // The confirmation button can appear under the pointer that opened it.
+      val repeated = down && scene == sheet && sheet.hovered.contains("confirm") &&
+        confirmGuard.exists { (origin, until) =>
+          now < until && sheet.pointerPosition.exists(p =>
+            math.hypot(p.x - origin.x, p.y - origin.y) < 8
+          )
+        }
+      if (repeated) None
+      else if (down) scene.press(button, now)
+      else {
+        val action = scene.release(button, now)
+        action match {
+          case Some(Message.Confirm(Some(_))) =>
+            confirmGuard = scene.pointerPosition.map(_ -> (now + 400000000L))
+          case _ => ()
+        }
+        action
+      }
+    }
   }
   def wheel(delta: Float): Option[Message] = {
     // An active adjustment needs the reading only, until the pointer leaves this control.

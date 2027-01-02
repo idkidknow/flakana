@@ -91,7 +91,6 @@ final case class Bar(
     unreadCount: Boolean = false,
     showNetwork: Boolean = true,
     showVolume: Boolean = true,
-    sessionOverview: Boolean = true,
     wallpaperPlaylist: Playlist = Playlist.default,
     wallpaperOrder: PlayOrder = PlayOrder.Sequential,
     wallpaperPlaying: Boolean = false,

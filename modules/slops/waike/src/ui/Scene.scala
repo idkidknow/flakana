@@ -44,6 +44,7 @@ final class Scene[A](
   def overEditor: Boolean = hot.exists(_.events.editor.nonEmpty)
   def focused: Option[String] = focus.map(_.id)
   def hovered: Option[String] = hot.map(_.id)
+  def pointerPosition: Option[Point] = point
   def overButton: Boolean = hot.exists(n =>
     n.events.click.nonEmpty || n.events.range.nonEmpty ||
       n.events.pointerClick.exists(click => point.exists(p => click(n.shown, p).isDefined))

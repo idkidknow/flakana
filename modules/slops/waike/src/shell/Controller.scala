@@ -345,13 +345,18 @@ private[waike] object Controller {
           p.panel == Panel.Session && p.output == output &&
             (if (power.confirm) p.confirm.contains(power) else p.confirm.isEmpty)
         )
-        if (
-          allowed && power.command(state.settings).nonEmpty &&
-          !(power.viaLogind(state.settings) && state.unavailable(power))
-        )
+        if (allowed && power.available(state))
           Update(closed, List(SessionAction(power)))
         else Update(state)
-      case Confirm(value) => change(_.copy(confirm = value))
+      case Confirm(value) =>
+        change { p =>
+          if (
+            p.panel == Panel.Session && p.output == output &&
+            value.forall(power => power.confirm && power.available(state))
+          )
+            p.copy(confirm = value)
+          else p
+        }
       case ChangeWallpaper(step) =>
         val allowed = state.popup.exists(p =>
           p.output == output && (p.panel == Panel.Appearance || p.panel == Panel.Controls)
