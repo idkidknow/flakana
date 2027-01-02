@@ -6,7 +6,6 @@ import waike.shell.Message.*
 /** Only explicit shell actions and configured commands can be selected by a query. */
 private[shell] final class HubActions(state: Model) {
   private val words = state.labels
-  private val commands = state.settings.commands
 
   final case class Item(
       id: String,
@@ -31,23 +30,7 @@ private[shell] final class HubActions(state: Model) {
     }
   }
 
-  val quickLaunch: Vector[Item] = {
-    val (title, terminal) =
-      if (commands.terminal.isEmpty) (words("Set up terminal", "配置终端"), SetupTerminal)
-      else (words("Terminal", "终端"), Run(commands.terminal))
-    Vector(Item("terminal", title, Icons.terminal, terminal, "terminal 终端")) ++
-      Option.when(commands.files.nonEmpty)(
-        Item(
-          "files",
-          words("Files", "文件管理器"),
-          Icons.files,
-          Run(commands.files),
-          "files file manager 文件管理器",
-        )
-      )
-  }
-
-  lazy val desktop = Vector(
+  val desktop = Vector(
     Item("quiet", words.quiet, Icons.moon, DoNotDisturb, "do not disturb dnd quiet 勿扰模式 免打扰"),
     Item("overview", words.overview, Icons.overview, Overview, "workspace overview niri 工作区概览"),
     Item(
@@ -57,9 +40,9 @@ private[shell] final class HubActions(state: Model) {
       Show(Panel.Appearance),
       "wallpaper appearance background theme 壁纸 外观 背景 主题 配色",
     ),
-  ) ++ quickLaunch
+  )
 
-  lazy val panels = Vector(
+  val panels = Vector(
     Item(
       "calendar",
       words("Clock and calendar", "时钟与日历"),

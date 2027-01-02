@@ -312,14 +312,7 @@ object Doctor {
     lazy val lockerAvailable = builtin || (locker.nonEmpty && executable(lock))
     def command(field: Field[List[String]], args: List[String]): Unit = {
       val name = title(field)
-      if (args.isEmpty && field == Fields.terminal)
-        add(
-          name,
-          Skipped,
-          l("Not set. Choose a terminal when needed.", "尚未设置，可在需要时选择终端。"),
-          Some(field),
-        )
-      else if (args.isEmpty) off(name, field)
+      if (args.isEmpty) off(name, field)
       else if (field == Fields.lock && locker.isEmpty)
         add(
           name,

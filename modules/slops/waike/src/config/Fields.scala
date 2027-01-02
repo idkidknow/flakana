@@ -8,6 +8,8 @@ import waike.graphics.Color
 object Fields {
   private[config] val retired =
     Set(
+      "commands.terminal",
+      "commands.files",
       "modules.dock_limit",
       "modules.dock_running",
       "modules.session_overview",
@@ -224,15 +226,13 @@ object Fields {
     field("commands." + key, argv)(s => get(s.commands))((s, v) =>
       s.copy(commands = put(s.commands, v))
     )
-  val terminal = command("terminal")(_.terminal)((c, v) => c.copy(terminal = v))
-  val files = command("files")(_.files)((c, v) => c.copy(files = v))
   val lock = command("lock")(_.lock)((c, v) => c.copy(lock = v))
   val suspend = command("suspend")(_.suspend)((c, v) => c.copy(suspend = v))
   val hibernate = command("hibernate")(_.hibernate)((c, v) => c.copy(hibernate = v))
   val logout = command("logout")(_.logout)((c, v) => c.copy(logout = v))
   val reboot = command("reboot")(_.reboot)((c, v) => c.copy(reboot = v))
   val poweroff = command("poweroff")(_.poweroff)((c, v) => c.copy(poweroff = v))
-  val commands = Vector(terminal, files, lock, suspend, hibernate, logout, reboot, poweroff)
+  val commands = Vector(lock, suspend, hibernate, logout, reboot, poweroff)
 
   val remember =
     field("gui.remember", boolean)(_.gui.remember)((s, v) => s.copy(gui = s.gui.copy(remember = v)))

@@ -32,7 +32,7 @@ enum Message {
   case SortProcesses(byMemory: Boolean)
   case ToggleWindows(group: String)
   case Launch(id: String)
-  case SetupTerminal
+  case ToggleFavorite(id: String)
   case Run(args: List[String])
   case Perform(power: Power)
   case Confirm(action: Option[Power])
@@ -120,6 +120,7 @@ final case class Popup(
       (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Appearance))
 
   def homeCards: Boolean = panel == Panel.Home && query.isBlank
+  def appList: Boolean = panel == Panel.Launcher && !query.trim.startsWith(">")
   def groupedActions: Boolean = panel == Panel.Tools && query.isBlank
   def results(state: Model): Vector[Result] = Search.results(state, this)
 
@@ -290,13 +291,11 @@ final case class Model(
   }
   private[waike] lazy val labels = new Labels(settings.language)
   private[shell] lazy val shortcuts = Applications.shortcuts(settings.shortcuts)
-  private[shell] lazy val launcher = {
-    if (shortcuts.isEmpty) apps
-    else {
-      val (pins, remaining) = apps.span(a => settings.favorites.contains(a.id))
-      pins ++ shortcuts ++ remaining
-    }
-  }
+  // Apps are already ordered by installed pins. Missing desktop IDs stay in preferences.
+  private[shell] lazy val pinnedCount =
+    apps.segmentLength(a => settings.favorites.contains(a.id), 0)
+  private[shell] lazy val homeEntries =
+    if (shortcuts.isEmpty) apps else apps.patch(pinnedCount, shortcuts, 0)
   // A shared executable (e.g. electron) is not enough to choose a desktop entry.
   def appFor(app: String): Option[Application] = {
     var best = 0

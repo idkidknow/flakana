@@ -149,12 +149,12 @@ class PreferencesSuite extends FunSuite {
     val p = right.width.set(right.margin.set(Fields.motion.set(initial, false), 8), 61)
     val revised = base.copy(
       outputs = Map(right.name -> second.copy(width = 64, showLight = false)),
-      commands = base.commands.copy(terminal = List("some-other-terminal")),
+      commands = base.commands.copy(logout = List("other-logout")),
     )
     val after = load(p, revised)
     assertEquals(after.bar(right.name), revised.display(right.name).copy(margin = 8))
     assert(!after.settings.theme.motion)
-    assertEquals(after.settings.commands.terminal, List("some-other-terminal"))
+    assertEquals(after.settings.commands.logout, List("other-logout"))
     assertEquals(
       after.differences(after.configured).map(_.key),
       Vector("theme.motion", "bar.margin"),
@@ -281,7 +281,7 @@ class PreferencesSuite extends FunSuite {
       Fields.refresh.set(Fields.language.set(left.width.set(initial, 70), Language.Chinese), 12)
     val json = ujson.read(PreferenceStore.encode(file, p))
     json("settings")("general.refresh_seconds")("value") = 1.5
-    json("settings")("commands.terminal") = ujson.Str("wrong")
+    json("settings")("commands.logout") = ujson.Str("wrong")
     json("outputs")(left.name)("wallpaper.source") =
       ujson.Obj("base" -> "landscape", "value" -> "invalid")
     json("outputs")(left.name)("bar.width")("value") = 9999
@@ -624,6 +624,27 @@ margin = 7
     assertEquals(Settings.parse(text), p.settings)
   }
 
+  test("retired app commands and locks are ignored without creating shortcuts") {
+    val cfg = ConfigFile.parse("""[commands]
+terminal = ["foot"]
+files = ["xdg-open", "~"]
+logout = ["quit"]
+[gui]
+fixed = ["commands.files", "commands.terminal", "commands.logout"]
+""")
+    assertEquals(cfg.settings.commands.logout, List("quit"))
+    assertEquals(cfg.settings.gui.fixed, Set("commands.logout"))
+    assertEquals(cfg.settings.shortcuts, Vector.empty)
+    val exported = Overrides.toml(cfg, full = true)
+    assert(!exported.contains("terminal") && !exported.contains("files ="))
+
+    val updated = Fields.shortcuts.set(initial, Vector(Shortcut("Shell", List("my-shell"))))
+    val json = ujson.read(PreferenceStore.encode(file, updated))
+    for (key <- List("commands.terminal", "commands.files"))
+      json("settings")(key) = ujson.Obj("base" -> ujson.Arr(), "value" -> ujson.Arr("old"))
+    assertEquals(PreferenceStore.decode(file, base, ujson.write(json)), updated)
+  }
+
   test("old focus settings are ignored and no longer exported") {
     val cfg = ConfigFile.parse("[general]\nfocus_minutes = 25\nrefresh_seconds = 9\n")
     assertEquals(cfg.settings.services.refresh, 9)
@@ -736,7 +757,7 @@ fixed = ["modules.session_overview", "modules.show_volume"]
 
   test("TOML snippets are minimal, stable, escaped and independent of read-only baselines") {
     val cfg = base.copy(
-      commands = Commands(terminal = List("do-not-copy")),
+      commands = Commands(logout = List("do-not-copy")),
       shortcuts = Vector(Shortcut("personal", List("private-command"))),
       gui = GuiSettings(fixed = Set("services", "bar.side")),
     )

@@ -98,14 +98,20 @@ class SearchSuite extends FunSuite {
     assertEquals(results.last.launch, None)
     val running = windows(title, title.copy(id = 6))
     val unknown = rows(search("term", running))
-    assertEquals(unknown.map(_.count), Vector(2, 0))
+    assertEquals(unknown.map(_.count), Vector(2))
     assertEquals(unknown.head.launch, None)
-    assertEquals(unknown.last.action, Message.SetupTerminal)
-    val configured =
-      base.settings.copy(commands = base.settings.commands.copy(terminal = List("foot")))
-    val resultsWithTerminal = rows(search("term", running.copy(settings = configured)))
-    assertEquals(resultsWithTerminal.head, unknown.head)
-    assertEquals(resultsWithTerminal.last.action, Message.Run(List("foot")))
+  }
+
+  test("terminal and file manager shortcuts only appear when configured") {
+    val items = Vector(Shortcut("Terminal", List("foot")), Shortcut("Files", List("xdg-open", "~")))
+    val configured = base.copy(settings = base.settings.copy(shortcuts = items))
+    for (panel <- List(Panel.Home, Panel.Tools); item <- items) {
+      assert(rows(search(item.name, base, panel)).isEmpty)
+      assertEquals(
+        rows(search(item.name, configured, panel)).map(_.action),
+        Vector(Message.Run(item.command)),
+      )
+    }
   }
 
   test("equal matches prefer other windows, then output, recency and stable id") {
@@ -243,6 +249,91 @@ class SearchSuite extends FunSuite {
       sheet.press(button)
       sheet.release(button)
     }
+  }
+
+  test("all four tabs share the search field and keep the query when changing pages") {
+    for (size <- List(Size(1024, 720), Size(354, 418)); text <- List("", "fire")) {
+      val h = new Hub(search(text), size)
+      def field = h.sheet.bounds("query").get.offset(h.screen.panelBounds.x, h.screen.panelBounds.y)
+      val original = field
+      for (panel <- Panel.tabs.tail :+ Panel.Home) {
+        h.send(Message.Show(panel))
+        assertEquals(field, original)
+        assertEquals(h.sheet.focused, Some("query"))
+        assertEquals(h.state.popup.get.query, text)
+        for (id <- List("terminal", "files", "settings")) assertEquals(h.sheet.bounds(id), None)
+      }
+    }
+  }
+
+  test("Apps keeps installed favorites in order, skips headings and mounts only visible rows") {
+    val pins = Vector("termi.desktop", "missing.desktop", "firefox.desktop")
+    val state = Preview.sample(base.settings.copy(favorites = pins), output, None)
+    val h = new Hub(search("", state, Panel.Launcher), Size(354, 418))
+    val apps = rows(h.state)
+    assertEquals(apps.map(_.id), state.apps.map(_.id))
+    assertEquals(apps.take(2).map(_.id), Vector(pins.head, pins.last))
+    assertEquals(apps.map(_.id).distinct.size, apps.size)
+    assert(h.sheet.bounds("heading-Favorites").nonEmpty)
+    assert(h.sheet.bounds("heading-All apps").nonEmpty)
+    assertEquals(h.sheet.bounds(apps.last.key), None)
+    for (app <- apps) {
+      assertEquals(h.key(Key.Enter), Some(app.action))
+      assertEquals(h.key(Key.ShiftEnter), Some(app.action))
+      h.send(h.key(Key.Down).get)
+    }
+    assertEquals(h.sheet.scrollOffset("results"), 0f)
+    assertEquals(h.key(Key.Enter), Some(apps.head.action))
+    h.send(Message.Query("files"))
+    assertEquals(h.sheet.bounds("heading-Favorites"), None)
+    assertEquals(h.sheet.bounds("heading-All apps"), None)
+    assertEquals(h.key(Key.Enter), Some(Message.Launch("org.gnome.Nautilus.desktop")))
+  }
+
+  test("right-click pins and unpins the selected app without executing or losing search focus") {
+    val pins = Vector("missing.desktop", "termi.desktop")
+    val state = Preview.sample(base.settings.copy(favorites = pins), output, None)
+    val h = new Hub(search("", state, Panel.Launcher), Size(354, 418))
+    val app = rows(h.state).last
+    h.sheet.reveal(app.key)
+    def toggle(): Unit = {
+      val change = h.click(app.key, PointerButton.Secondary)
+      assertEquals(change, Some(Message.ToggleFavorite(app.id)))
+      assertEquals(act(h.state, change.get).effects, Nil)
+      h.send(change.get)
+      assertEquals(h.sheet.focused, Some("query"))
+      assertEquals(h.key(Key.Enter), Some(app.action))
+    }
+    toggle()
+    assertEquals(h.state.settings.favorites, pins :+ app.id)
+    assertEquals(rows(h.state)(1).id, app.id)
+    assertEquals(h.state.preferences.base.favorites, pins)
+    h.send(Message.Query(app.name))
+    toggle()
+    assertEquals(h.state.settings.favorites, pins)
+    assertEquals(h.state.popup.get.query, app.name)
+    assertEquals(h.click(app.key, PointerButton.Middle), Some(app.action))
+    h.send(Message.Query(""))
+    assertEquals(rows(h.state).last.id, app.id)
+  }
+
+  test("favorites honor GUI locks and reject missing apps and shortcut results") {
+    val locked =
+      base.settings.copy(gui = waike.config.GuiSettings(fixed = Set("launcher.favorites")))
+    val h = new Hub(search("", base.copy(settings = locked), Panel.Launcher))
+    assertEquals(h.click(rows(h.state).head.key, PointerButton.Secondary), None)
+    val configured = base.settings.copy(shortcuts = Vector(Shortcut("Test", List("test"))))
+    val shortcut = new Hub(search(">", base.copy(settings = configured), Panel.Launcher))
+    assertEquals(shortcut.click(rows(shortcut.state).head.key, PointerButton.Secondary), None)
+    assertEquals(shortcut.key(Key.Enter), Some(Message.Run(List("test"))))
+    for (
+      state <- List(
+        h.state,
+        shortcut.state,
+        search("", base.copy(apps = Vector.empty), Panel.Launcher),
+      )
+    )
+      assertEquals(act(state, Message.ToggleFavorite(firefox.id)).model, state)
   }
 
   test("Actions skips section headings, scrolls to the selection and filters in place") {

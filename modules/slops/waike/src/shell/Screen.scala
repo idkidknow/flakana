@@ -118,7 +118,8 @@ private[waike] final class Screen(
         }
       case Key.PageUp | Key.PageDown if sheet.editing =>
         val direction = if (key == Key.PageDown) 1 else -1
-        val page = sheet.bounds("results").fold(1)(r => (r.h / PanelView.resultStride).round.max(1))
+        val page =
+          sheet.bounds("results").fold(1)(r => (r.h / PanelView.resultStride(popup)).round.max(1))
         Some(Select((popup.selected + page * direction).min(rows.size - 1).max(0)))
       case Key.Up if sheet.editing => Some(Select(popup.selected.max(0) - 1))
       case Key.Down if sheet.editing => Some(Select(popup.selected + 1))
@@ -359,15 +360,18 @@ private[waike] final class Screen(
         )
           popup.noticeMenu.foreach(id => sheet.reveal("notice-menu-" + id))
         else if (popup.searchable) {
+          val repinned =
+            popup.appList && before.exists(_.settings.favorites != state.settings.favorites)
           if (
-            last.forall(p =>
+            repinned || last.forall(p =>
               p.panel != popup.panel || p.query != popup.query || p.openGroup != popup.openGroup ||
                 (p.selected >= 0 && popup.selected < 0)
             )
           ) sheet.requestFocus("query")
-          if (changed && popup.groupedActions && popup.selected == 0)
-            sheet.scrollTo("results", 0)
-          else if (changed) panel.selectedKey.foreach(sheet.reveal)
+          if (changed || repinned) {
+            if (popup.selected == 0) sheet.scrollTo("results", 0)
+            panel.selectedKey.foreach(sheet.reveal)
+          }
         } else if (confirming) {
           if (popup.confirm.nonEmpty) sheet.requestFocus("cancel", showRing = true)
           else last.flatMap(_.confirm).foreach(p => sheet.requestFocus(p.toString, showRing = true))

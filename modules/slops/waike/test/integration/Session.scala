@@ -27,8 +27,6 @@ refresh_seconds = 30
 brightness = false
 network = false
 [commands]
-terminal = []
-files = []
 lock = []
 suspend = []
 hibernate = []

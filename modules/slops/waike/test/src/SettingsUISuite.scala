@@ -68,7 +68,7 @@ class SettingsUISuite extends FunSuite {
     import waike.shell.preferences.CopyTarget
     val report = Report(
       Vector(
-        Check(Status.Warning, "Terminal", "Program unavailable", Some(Fields.terminal)),
+        Check(Status.Warning, "Sign out", "Program unavailable", Some(Fields.logout)),
         Check(Status.Disabled, "Audio", "Off", Some(Fields.audio)),
         Check(Status.Skipped, "Backlight", "No device"),
       ) ++ Vector.fill(15)(Check(Status.Ok, "Fonts", "Available"))
@@ -98,13 +98,13 @@ class SettingsUISuite extends FunSuite {
       h.bounds("checks-OK-0")
       h.click("checks-WARN-0")
       assert(h.editor.isPage(Page.Actions))
-      assertEquals(h.sheet.focused, Some("edit-commands.terminal"))
+      assertEquals(h.sheet.focused, Some("edit-commands.logout"))
       h.key(Key.AltLeft)
       assertEquals(h.editor.pane, Pane.Diagnostics)
       assertEquals(h.effects, Nil)
       h.bounds("checks-OK-0")
       h.click("checks-WARN-0")
-      h.edit(Edit.Change(Fields.terminal, List("foot")))
+      h.edit(Edit.Change(Fields.logout, List("custom-logout")))
       h.key(Key.AltLeft)
       val again = h.editor.diagnosis.pending.get
       assertEquals(h.effects, List(Effect.Diagnose(again)))
@@ -1136,7 +1136,7 @@ class SettingsUISuite extends FunSuite {
     val next = playing.committed(changed, server = true)
     assertEquals(next.inbox, playing.inbox)
     assertEquals(next.time, playing.time)
-    assertEquals(next.launcher.head.id, "termi.desktop")
+    assertEquals(next.apps.head.id, "termi.desktop")
     assertEquals(next.desktop, playing.desktop)
     assertEquals(next.info, playing.info)
     assert(next.popup.isEmpty)
@@ -1619,14 +1619,14 @@ class SettingsUISuite extends FunSuite {
   test("command and shortcut controls own their clicks independently of the row") {
     val items = Vector(Shortcut("One", List("one")), Shortcut("Two", List("two")))
     val h = new Harness(cfg =
-      base.copy(shortcuts = items, gui = GuiSettings(fixed = Set("commands.files")))
+      base.copy(shortcuts = items, gui = GuiSettings(fixed = Set("commands.suspend")))
     )
     h.edit(Edit.Section(Page.Actions))
-    h.edit(Edit.Change(Fields.terminal, List("foot")))
-    assertEquals(h.bounds("edit-commands.terminal"), h.bounds("commands.terminal"))
-    h.click("reset-commands.terminal")
-    assertEquals(h.state.settings.commands.terminal, Nil)
-    h.click("edit-commands.files")
+    h.edit(Edit.Change(Fields.lock, List("swaylock")))
+    assertEquals(h.bounds("edit-commands.lock"), h.bounds("commands.lock"))
+    h.click("reset-commands.lock")
+    assertEquals(h.state.settings.commands.lock, base.commands.lock)
+    h.click("edit-commands.suspend")
     assert(h.editor.isPage(Page.Actions))
     h.click("up-shortcut-0")
     h.click("down-shortcut-1")
@@ -1635,85 +1635,32 @@ class SettingsUISuite extends FunSuite {
     h.click("delete-shortcut-0")
     assertEquals(h.state.settings.shortcuts, items.tail)
     assert(h.editor.isPage(Page.Actions))
-    h.click("locked-commands.files")
+    h.click("locked-commands.suspend")
     assert(h.editor.pane.isInstanceOf[Pane.Locks])
   }
 
-  test("empty terminal buttons lead directly to setup and never launch on save") {
-    assertEquals(base.commands.terminal, Nil)
-    for ((panel, prefix) <- List(Panel.Launcher -> "", Panel.Tools -> "tool-")) {
-      val h = new Harness(cfg = base.copy(commands = Commands(files = Nil)))
-      h.emit(Message.Show(panel))
-      assertEquals(h.sheet.bounds(prefix + "files"), None)
-      h.click(prefix + "terminal")
-      assertEquals(h.effects, List(Effect.RefreshApps))
-      assertEquals(h.editor.page, Page.Actions)
-      assertEquals(h.sheet.focused, Some("argument-0"))
-      h.key(Key.Text("foot"))
-      h.click("save-draft")
-      assert(h.effects.isEmpty)
-      assert(h.editor.isPage(Page.Actions))
-      assertEquals(h.state.settings.commands.terminal, List("foot"))
-      h.emit(Message.Show(panel))
-      h.click(prefix + "terminal")
-      assertEquals(h.effects, List(Effect.Niri(waike.desktop.Action.Spawn(List("foot")))))
-      assertEquals(h.state.popup, None)
-    }
-  }
-
-  test("a locked empty terminal points to the lock without opening an editable draft") {
-    val h = new Harness(cfg = base.copy(gui = GuiSettings(fixed = Set("commands.terminal"))))
-    h.emit(Message.Show(Panel.Launcher))
-    h.click("terminal")
-    assert(h.editor.isPage(Page.Actions))
-    assertEquals(h.sheet.focused, Some("locked-commands.terminal"))
-    assertEquals(h.sheet.bounds("argument-0"), None)
-    assertEquals(h.state.settings.commands.terminal, Nil)
-  }
-
-  test("clearing a terminal on a small screen leaves setup available and cancel keeps it empty") {
-    val h = new Harness(
-      Size(420, 480),
-      cfg = base.copy(commands = Commands(terminal = List("foot", "-s"))),
-    )
-    h.find("commands.terminal")
-    h.key(Key.Enter)
-    h.click("remove-argument-0")
-    h.click("save-draft")
-    assert(h.editor.pane.isInstanceOf[Pane.Command])
-    h.click("remove-argument-1")
-    h.click("save-draft")
-    assertEquals(h.state.settings.commands.terminal, Nil)
-    h.emit(Message.Show(Panel.Launcher))
-    h.click("terminal")
-    h.key(Key.Text("other"))
-    h.key(Key.AltLeft)
-    assert(h.editor.isPage(Page.Actions))
-    assertEquals(h.state.settings.commands.terminal, Nil)
-    assert(h.effects.isEmpty)
-  }
-
   test("command drafts preserve literal arguments, cancel, clear and undo without execution") {
-    val h = new Harness()
-    h.find("commands.terminal")
+    val h =
+      new Harness(cfg = base.copy(commands = Commands(suspend = Nil, logout = List("quit", "now"))))
+    h.find("commands.suspend")
     h.key(Key.Enter)
     h.click("argument-0")
     h.key(Key.SelectAll)
-    h.key(Key.Text("my terminal"))
+    h.key(Key.Text("my command"))
     h.click("add-argument")
     h.key(Key.Text("a b"))
     h.click("add-argument")
-    assertEquals(h.state.settings.commands.terminal, Nil)
+    assertEquals(h.state.settings.commands.suspend, Nil)
     h.click("save-draft")
-    assertEquals(h.state.settings.commands.terminal, List("my terminal", "a b", ""))
+    assertEquals(h.state.settings.commands.suspend, List("my command", "a b", ""))
     assert(h.effects.isEmpty)
     h.key(Key.Undo)
-    assertEquals(h.state.settings.commands.terminal, Nil)
-    h.click("edit-commands.files")
+    assertEquals(h.state.settings.commands.suspend, Nil)
+    h.click("edit-commands.logout")
     h.click("remove-argument-1")
     h.click("remove-argument-0")
     h.click("save-draft")
-    assert(h.state.settings.commands.files.isEmpty)
+    assert(h.state.settings.commands.logout.isEmpty)
     h.click("edit-commands.lock")
     h.click("remove-argument-0")
     h.key(Key.Escape)

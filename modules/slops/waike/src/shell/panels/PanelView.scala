@@ -9,7 +9,7 @@ import waike.ui.*
 import waike.ui.View.*
 
 private[waike] object PanelView {
-  val resultStride = 58f
+  def resultStride(popup: Popup): Float = if (popup.appList) 44f else 58f
   val tabHeight = 40f
   val queryHeight = 50f
   val hubGap = 14f
@@ -60,13 +60,11 @@ private[waike] final class PanelView(
   private[panels] val results = popup.results(state)
   def selectedKey: Option[String] = results.lift(popup.selected).map(_.key)
 
-  private[panels] val stackSearch = width - pad * 2 < 310
-  private val stackButtons =
-    stackSearch && (popup.panel == Panel.Launcher || popup.panel == Panel.Windows)
-  private val searchChrome =
-    hubHeader - 3 + (if (stackButtons) 44f else 0f) + (if (popup.selected < 0) 24f else 0f)
-  private val listRows = ((available - searchChrome) / PanelView.resultStride).toInt.max(1).min(7)
-  private val searchHeight = searchChrome + PanelView.resultStride * listRows
+  private[panels] val narrowSearch = width - pad * 2 < 310
+  private[panels] val stride = PanelView.resultStride(popup)
+  private val searchChrome = hubHeader - 3 + (if (popup.selected < 0) 24f else 0f)
+  private val listRows = ((hubHeight - searchChrome) / stride).toInt.max(1)
+  private val searchHeight = searchChrome + stride * listRows
 
   def frame(preferred: Size, anchor: Float): Rect = {
     val rail = Chrome.rail(screen, bar)

@@ -281,13 +281,16 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     move(1120, 500)
     showSettings()
     click(140, 644)
-    click(825, 419)
+    click(825, 362)
     eventually("copy TOML path")(clipboard() == profile.toString)
-    click(825, 485)
+    click(825, 428)
     eventually("copy state path")(clipboard() == saved.toString)
-    click(790, 544)
+    click(790, 489)
     val contents = copied("copy full TOML", "[commands]")
     val exported = toml(contents)
+    assert(
+      !exported("commands").obj.contains("terminal") && !exported("commands").obj.contains("files")
+    )
     assert(exported("commands")("poweroff") == Arr())
     assert(exported("theme")("opacity").num == 96)
     assert(exported("gui")("fixed").arr.map(_.str).toSet == Set("services.network", "bar.side"))
@@ -304,14 +307,15 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     eventually("reset clears overrides")(read(saved)("outputs") == Obj())
     assert(read(saved)("settings") == Obj())
     eventually("reset applied on both outputs")(ready && visible())
-    find("commands.files")
+    find("commands.logout")
     // Hover the last few pixels of Lock screen, beyond the chevron.
-    move(852, 458)
+    val lockRow = 318
+    move(852, lockRow)
     eventually("command hover reaches both edges and stops at the next row") {
       val image = frame()
-      val fill = image.rgb(600, 458)
-      image.near(300, 458, fill, 2) && image.near(852, 458, fill, 2) &&
-      !image.near(600, 504, fill, 10)
+      val fill = image.rgb(600, lockRow)
+      image.near(300, lockRow, fill, 2) && image.near(852, lockRow, fill, 2) &&
+      !image.near(600, lockRow + 46, fill, 10)
     }
     snap("command-hover")
     key("Return")
@@ -324,7 +328,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     pause(180)
     click(821, 774)
     eventually("long literal argument saved") {
-      value(read(saved)("settings"), "commands.files").contains(Arr("open", literal))
+      value(read(saved)("settings"), "commands.logout").contains(Arr("open", literal))
     }
     ctrl("z")
     eventually("command restored")(read(saved)("settings") == Obj())
@@ -628,8 +632,8 @@ duration_ms = 2500
         ctrl("c")
         false
       } else
-        report.contains("[N/A] Terminal") && report.contains("[OFF] NetworkManager") &&
-          !report.contains(root.toString)
+        report.contains("[OFF] Sign out") && report.contains("[OFF] NetworkManager") &&
+        !report.contains(root.toString)
     }
     snap("diagnostics")
     key("Escape")

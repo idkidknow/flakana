@@ -181,8 +181,6 @@ final case class Shortcut(
 )
 
 final case class Commands(
-    terminal: List[String] = Nil,
-    files: List[String] = List("xdg-open", "~"),
     lock: List[String] = List("waike", "--lock"),
     suspend: List[String] = List("logind"),
     hibernate: List[String] = List("logind"),
@@ -229,6 +227,8 @@ final case class Settings(
     (Background.defaults ++ display(name).wallpaperPlaylist.items :+ display(
       name
     ).wallpaper).distinct
+  def toggledFavorite(id: String): Vector[String] =
+    if (favorites.contains(id)) favorites.filterNot(_ == id) else favorites :+ id
   def display(name: String): Bar = outputs.getOrElse(name, bar)
 }
 

@@ -44,13 +44,13 @@ class DoctorSuite extends FunSuite {
   }
 
   test(
-    "an unset terminal, absent backlight, native logind and the built-in locker need no executable lookup"
+    "absent backlight, native logind and the built-in locker need no executable lookup"
   ) {
-    val report = check(available = Set("xdg-open", "wpctl", "pw-dump", "niri"))
+    val report = check(available = Set("wpctl", "pw-dump", "niri"))
     assertEquals(report.checks.filter(_.status.attention), Vector.empty)
     assertEquals(
       report.checks.filter(_.status == Skipped).flatMap(_.target).toSet,
-      Set[Field[?] | preferences.Page](Fields.brightness, Fields.terminal),
+      Set[Field[?] | preferences.Page](Fields.brightness),
     )
     assert(!report.text.contains("private"))
   }
@@ -73,7 +73,7 @@ class DoctorSuite extends FunSuite {
       backlight = Some(true),
       wayland = Some(Set("wl_compositor", "zwlr_layer_shell_v1")),
     )
-    val report = check(s, facts, Set("niri", "xdg-open"))
+    val report = check(s, facts, Set("niri"))
     assertEquals(report.checks.filter(_.status.attention), Vector.empty)
     assert(report.checks.exists(c => c.status == Disabled && c.target.contains(Fields.audio)))
   }
@@ -82,7 +82,7 @@ class DoctorSuite extends FunSuite {
     "report separates uncertain checks, actionable problems and optional services without leaking commands"
   ) {
     val s =
-      defaults.copy(commands = Commands(terminal = List("/private/program", "private argument")))
+      defaults.copy(commands = Commands(logout = List("/private/program", "private argument")))
     val facts = healthy.copy(
       source = Source.ReloadFailed,
       system = None,
@@ -95,7 +95,7 @@ class DoctorSuite extends FunSuite {
     assert(targets.contains(preferences.Page.General))
     assert(targets.contains(Fields.notifications))
     assert(targets.contains(Fields.brightness))
-    assert(targets.contains(Fields.terminal))
+    assert(targets.contains(Fields.logout))
     assert(report.text.startsWith("[WARN]"))
     assert(report.text.contains("[UNKNOWN] NetworkManager"))
     assert(!report.text.contains("private"))

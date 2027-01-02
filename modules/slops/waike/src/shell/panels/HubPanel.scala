@@ -61,17 +61,13 @@ private final class HubPanel(ctx: PanelView) {
   def view: View[Message] = {
     val page = popup.panel match {
       case Panel.Home =>
-        // Keep the editor and caret fixed when the cards give way to search results.
         val body = if (popup.homeCards) new HomePanel(ctx).view.keyed("cards") else search.matches
         val section = if (popup.homeCards) 0 else if (results.nonEmpty) 1 else 2
-        column(PanelView.hubGap)(
-          search.search,
-          stack(body).page(0, section, vertical = true).grow(),
-        )
-      case Panel.Tools => column(PanelView.hubGap)(search.search, search.matches)
-      case _ => search.launcher
+        stack(body).page(0, section, vertical = true)
+      case _ => stack(search.matches)
     }
     val content = stack(page.keyed(popup.panel.toString)).page(0, Panel.tabs.indexOf(popup.panel))
-    column(PanelView.hubGap)(tabs, content.grow())
+    // Keep the same editor and caret mounted while only the results change tabs.
+    column(PanelView.hubGap)(tabs, search.search, content.grow())
   }
 }

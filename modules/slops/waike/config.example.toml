@@ -89,7 +89,7 @@ transitions = ["ink"]
 [launcher]
 favorites = [] # Desktop IDs such as ["termi.desktop", "firefox.desktop"]
 
-# Shortcuts follow favorites. Start a query with > to search only shortcuts.
+# Search shortcuts in Home and Actions, or prefix a query with > in Apps.
 # [[launcher.shortcuts]]
 # name = "Project folder"
 # description = "Open in the file manager"
@@ -105,12 +105,10 @@ suspend_seconds = 0
 lock_before_sleep = true
 
 # Use one array element per argument. No shell expansion except ~ and ~/.
-# [] opens setup for the terminal and hides other actions.
+# Set a session command to [] to hide its action.
 # ["logind"] selects the corresponding login1 power method.
 # To keep swaylock, set lock = ["swaylock"] and let Waike supply its ready fd.
 [commands]
-terminal = [] # e.g. ["foot"]
-files = ["xdg-open", "~"]
 lock = ["waike", "--lock"]
 suspend = ["logind"]
 hibernate = ["logind"]

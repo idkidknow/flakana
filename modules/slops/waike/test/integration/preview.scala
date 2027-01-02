@@ -17,8 +17,8 @@ object Preview {
       s"""[general]
 language = "en"
 [commands]
-terminal = ["missing-private-program", "secret-argument"]
-files = ["touch", "$marker"]
+logout = ["missing-private-program", "secret-argument"]
+reboot = ["touch", "$marker"]
 [services]
 network = false
 """,
@@ -35,8 +35,9 @@ network = false
       )
     val checked = diagnose()
     val report = checked.out.text()
-    assert(checked.exitCode == 0 && report.contains("[WARN] Terminal"))
-    assert(report.contains("[OK] File manager") && !os.exists(marker))
+    assert(checked.exitCode == 0 && report.contains("[WARN] Sign out"))
+    assert(report.contains("[OK] Restart") && !os.exists(marker))
+    assert(!report.contains("Terminal") && !report.contains("File manager"))
     assert(report.contains("[OFF] NetworkManager") && report.contains("[N/A] Wayland"))
     assert(
       !report.contains("private-program") && !report.contains("secret-argument") && !report

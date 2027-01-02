@@ -743,7 +743,7 @@ class ControllerSuite extends FunSuite {
     assertEquals(c.withResults(Vector.empty, initial.desktop).popup.map(_.selected), Some(-1))
   }
 
-  test("shortcuts rank after favorites and never run arbitrary search text") {
+  test("Apps keeps shortcuts behind the explicit prefix and Home still finds them by keyword") {
     val shortcut =
       waike.config.Shortcut("Work folder", List("xdg-open", "/tmp/a b"), keywords = Vector("项目"))
     val state = initial.copy(settings =
@@ -751,9 +751,14 @@ class ControllerSuite extends FunSuite {
     )
     val panel = Popup(output, Panel.Launcher)
     val action = Message.Run(shortcut.command)
-    assertEquals(panel.results(state)(1).action, action)
+    assertEquals(panel.results(state).map(_.id), initial.apps.map(_.id))
     assertEquals(panel.copy(query = ">").results(state).map(_.action), Vector(action))
-    assertEquals(panel.copy(query = "项目").results(state).map(_.action), Vector(action))
+    assert(panel.copy(query = "项目").results(state).isEmpty)
+    assertEquals(panel.copy(query = ">项目").results(state).map(_.action), Vector(action))
+    assertEquals(
+      panel.copy(panel = Panel.Home, query = "项目").results(state).map(_.action),
+      Vector(action),
+    )
     assert(panel.copy(query = "> echo hi").results(state).isEmpty)
     assertEquals(act(state, action).effects, List(Effect.Niri(Action.Spawn(shortcut.command))))
   }

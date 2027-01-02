@@ -27,7 +27,6 @@
         wireplumber
         brightnessctl
         pipewire
-        xdg-utils
         swaylock
       ];
       integrationTools = [

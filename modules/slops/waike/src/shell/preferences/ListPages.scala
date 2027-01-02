@@ -11,10 +11,8 @@ import waike.shell.preferences.Edit.*
 private[preferences] object ListPages {
   def rowKey(app: Application): String = "favorite-" + app.id
 
-  def pin(id: String, editor: Editor): Edit = {
-    val pins = Fields.favorites.get(editor.values)
-    Change(Fields.favorites, if (pins.contains(id)) pins.filterNot(_ == id) else pins :+ id)
-  }
+  def pin(id: String, editor: Editor): Edit =
+    Change(Fields.favorites, editor.values.settings.toggledFavorite(id))
 }
 
 private[preferences] final class ListPages(form: Form) {

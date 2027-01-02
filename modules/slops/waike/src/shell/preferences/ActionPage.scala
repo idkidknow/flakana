@@ -18,12 +18,11 @@ private[preferences] final class ActionPage(form: Form) {
   private def entry(f: Field[List[String]]): View[Edit] = {
     val empty = f.get(prefs).isEmpty
     val locked = f.locked(prefs)
-    val setup = empty && f == Fields.terminal
     val summary = Catalog.format(f, prefs, words)
     val value = label(
       summary,
       if (empty) small else Font(13, 500, mono = true),
-      if (setup && !locked) p.accent else p.muted,
+      p.muted,
       if (compactTitle) Align.Start else Align.End,
       keepEnd = true,
     )
@@ -99,29 +98,12 @@ private[preferences] final class ActionPage(form: Form) {
       .height(44)
       .enabled(!field.locked(prefs))
     val shortcuts = buttonGroup((items.zipWithIndex.map(shortcut) :+ add)*)
-    val locked = Fields.terminal.locked(prefs) && Fields.terminal.get(prefs).isEmpty
-    val prompt = Option.when(locked)(
-      paragraph(
-        words(
-          "Terminal is locked. Set commands.terminal in your configuration.",
-          "终端未设置且已锁定，请在配置文件中填写 commands.terminal。",
-        ),
-        small,
-        p.warm,
-      )
-    )
-    val defaults =
-      Vector(
-        section(words("Default apps", "默认应用")),
-        buttonGroup(Fields.commands.take(2).map(entry)*),
-      )
     scroll(
       column(gap)(
-        column(8)((defaults ++ prompt)*),
         column(8)(heading, shortcuts).keyed(field.key),
         column(8)(
-          section(words("Session", "会话操作")),
-          buttonGroup(Fields.commands.drop(2).map(entry)*),
+          section(words("Session commands", "会话命令")),
+          buttonGroup(Fields.commands.map(entry)*),
         ),
       )
     )
@@ -129,7 +111,6 @@ private[preferences] final class ActionPage(form: Form) {
 
   def command(draft: CommandDraft): View[Edit] = {
     val item = draft.item
-    val terminal = draft.target == Destination.Action(Fields.terminal)
     def update(next: Shortcut) = Command(draft.copy(item = next))
     def input(id: String, text: String, hint: String)(change: String => Shortcut) =
       lineInput(id, text, hint)(v => update(change(v)))
@@ -170,7 +151,6 @@ private[preferences] final class ActionPage(form: Form) {
         val program = command && i == 0
         val placeholder =
           if (!command) words("Keyword", "关键词")
-          else if (program && terminal) words("e.g. foot or kitty", "例如 foot 或 kitty")
           else if (program) words("Program name or path", "程序名或路径")
           else words("Argument", "参数") + " " + i
         val remove = Option.unless(program && text.isEmpty) {
@@ -199,19 +179,8 @@ private[preferences] final class ActionPage(form: Form) {
         words("Add keyword", "添加关键词"),
       )(v => item.copy(keywords = v))
     )
-    val setup = terminal && Fields.terminal.get(prefs).isEmpty
     val hint =
-      if (setup && item.command.isEmpty)
-        words(
-          "No terminal is set. Enter a program name or path to get started.",
-          "尚未设置终端，请填写程序名或路径。",
-        )
-      else if (terminal)
-        words(
-          "One argument per row. Clear the command to prompt on next launch.",
-          "每行一个参数。清空后，下次打开终端时会提示设置。",
-        )
-      else if (draft.launcher)
+      if (draft.launcher)
         words("One argument per row. Spaces are preserved.", "每行一个参数，空格会保留。")
       else
         words("One argument per row. Clear the command to hide this action.", "每行一个参数。清空命令可隐藏此入口。")
@@ -229,7 +198,7 @@ private[preferences] final class ActionPage(form: Form) {
         else words("Check the text in each row.", "请检查每行内容。")
       paragraph(message, small, p.danger)
     }
-    val save = draft.valid && !(setup && item.command.isEmpty)
-    column(10)((Vector(scroll(column(gap)(content*))) ++ warning :+ draftFooter(save))*).grow()
+    column(10)((Vector(scroll(column(gap)(content*))) ++ warning :+ draftFooter(draft.valid))*)
+      .grow()
   }
 }

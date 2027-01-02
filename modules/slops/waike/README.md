@@ -33,7 +33,7 @@ programs.waike = {
   settings = {
     theme.preset = "fjord";
     outputs.eDP-1.bar.side = "right";
-    commands.terminal = [ "foot" ];
+    launcher.favorites = [ "firefox.desktop" ];
   };
 };
 ```
@@ -198,6 +198,8 @@ Keep `kind="hide"` to avoid blacking out the entire output. Viewers see the desk
 
 Home opens with the search field focused. When the field is empty, click the time on the wallpaper card to open the calendar, or click CPU or RAM to see performance history. Typing replaces the cards with results. Clear the field to bring the cards back.
 
+**Apps** lists installed applications. Right-click an app to pin or unpin it. Drag to reorder pins in **Settings → Favorites**. Pinned apps appear once at the top. Typing ranks matches across the entire list, with a star marking each favorite. Find custom shortcuts in Home and Actions, or type `>` in Apps to search just your shortcuts.
+
 **Actions** lists custom shortcuts first, followed by desktop actions and panel links. Typing ranks matches across all three groups. In either Actions or Home, search for `volume` to open Audio devices, `wallpaper` to open Appearance, or `dnd` to toggle Do not disturb. Use **↑** and **↓** to select a row and **Enter** to activate it. A chevron opens a panel, a switch shows the current state, and a return arrow runs an action immediately. Search only matches existing entries and never executes the query as a command.
 
 Run `waike --toggle tools` to open Actions directly. Set `menu_tab = "tools"` under `[modules]` to make it the default tab for the sidebar menu.
@@ -256,13 +258,15 @@ side = "right"
 [outputs.eDP-1.wallpaper]
 source = "aurora"
 
-[commands]
-terminal = ["foot"]
+[[launcher.shortcuts]]
+name = "Terminal"
+icon = "terminal"
+command = ["foot"]
 ```
 
 - **Monitors** inherit `bar`, `modules` and `wallpaper` values until you override them. Quote names containing dots, as in `[outputs."HDMI.1".bar]`. Set all three module lists together, with at least one module overall and no duplicates.
 - **Tray apps** share one policy across monitors. Under `[modules]`, set `tray_apps = { priority = ["Fcitx5", "Chat"], hidden = ["Sync"] }`. Hover over an app name in tray settings to see its ID. Icons with the same app ID share a rule. For generic IDs like `chrome_status_icon_1`, Waike tries to identify the app by its executable name. Apps without a stable ID stay on Auto. Rules and priority order survive app restarts. Each monitor can set its own `tray_limit` and `tray_size`.
-- **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. The terminal command defaults to `[]`. While it is empty, the Terminal button opens its settings. For other actions, `[]` hides the button.
+- **Commands** take one array entry per argument. Waike expands `~` and `~/` and passes other arguments literally. `[commands]` controls session actions. Set an action to `[]` to hide it. Waike ignores the retired `commands.terminal` and `commands.files` keys. To keep either shortcut, add it under `[[launcher.shortcuts]]` as shown above.
 - **Notifications** use the first matching rule. `quiet` keeps a message in the center, `block` drops it and `priority` bypasses Do Not Disturb.
 - **Banner position** defaults to `toast_position = "auto"` under `[notifications]`. Banners start in the upper corner opposite the bar. To avoid a panel, workspace map, bar tooltip or OSD, the stack looks for space farther down that edge, then on the other side. If neither side has room, it stays in its preferred corner. Hovering over a banner or holding down a button on it pauses repositioning. Choosing a specific corner disables automatic placement.
 - **Reload** reads the path used at startup. Validate a file with `waike --check-config -c PATH` before running `waike --reload`. If pending changes cannot be saved or the TOML is invalid, the command returns an error and keeps the current settings and panels open. **General → Files** shows the error until the next successful reload, which closes panels and retains notification IDs.

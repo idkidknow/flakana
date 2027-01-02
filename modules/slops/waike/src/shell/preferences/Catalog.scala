@@ -15,7 +15,7 @@ private[waike] object Catalog {
     case Page.Bar => Title("Sidebar", "侧栏", Icons.rail, "竖栏 side bar status bar")
     case Page.Modules => Title("Modules", "模块", Icons.overview, "组件 顺序 reorder")
     case Page.Favorites => Title("Favorites", "常用应用", Icons.star, "收藏 pin")
-    case Page.Actions => Title("Commands", "命令与快捷方式", Icons.terminal)
+    case Page.Actions => Title("Commands", "命令与快捷方式", Icons.bolt)
     case Page.Services => Title("Services", "桌面服务", Icons.sliders)
     case Page.General => Title("General", "通用", Icons.gear)
     case Page.Wallpaper => Title("Wallpaper", "壁纸", Icons.picture)
@@ -25,9 +25,7 @@ private[waike] object Catalog {
   }
 
   private val titles = Map(
-    "launcher.shortcuts" -> Title("Shortcuts", "快捷方式", Icons.star, "command 启动器 参数 关键词"),
-    "commands.terminal" -> Title("Terminal", "终端", Icons.terminal),
-    "commands.files" -> Title("File manager", "文件管理器", Icons.files),
+    "launcher.shortcuts" -> Title("Custom shortcuts", "自定义快捷方式", Icons.star, "command 启动器 参数 关键词"),
     "commands.lock" -> Title("Lock screen", "锁屏", Icons.lock),
     "commands.suspend" -> Title("Suspend", "睡眠", Icons.moon),
     "commands.hibernate" -> Title("Hibernate", "休眠", Icons.hibernate),
@@ -407,7 +405,6 @@ private[waike] object Catalog {
     case _: Vector[?] if field == Fields.shortcuts =>
       val n = p.settings.shortcuts.size
       words(s"$n shortcuts", s"$n 个快捷方式")
-    case Nil if field == Fields.terminal => words("Not set", "未设置")
     case xs: List[?] => xs.headOption.fold(words("Hidden", "隐藏"))(_.toString)
     case xs: Set[?] => words(s"${xs.size} locked", s"锁定 ${xs.size} 项")
     case xs: Map[?, ?] => words(s"${xs.size} displays", s"${xs.size} 块屏幕")

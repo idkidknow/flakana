@@ -1,7 +1,7 @@
 package waike.shell
 
 import waike.config.{Preferences, Fields, Module, Overrides}
-import waike.shell.preferences.{CommandDraft, CopyTarget, Edit, Editor, Page}
+import waike.shell.preferences.{CopyTarget, Edit, Editor, Page}
 import waike.desktop.{
   Action,
   AudioDevice,
@@ -325,18 +325,18 @@ private[waike] object Controller {
           p.copy(selected = if (count == 0) 0 else Math.floorMod(i, count))
         }
       case Launch(id) => Update(closed, List(Activate(id)))
-      case SetupTerminal =>
-        val editor = Editor.start(state.preferences, output, Page.Actions)
-        val field = Fields.terminal
-        val next =
-          if (field.locked(state.preferences)) editor.copy(reveal = Some(field.key))
-          else
-            editor.update(
-              Edit.Command(CommandDraft.action(field, state.preferences)),
-              state.connected,
-              now,
-            )
-        openSettings(state, next)
+      case ToggleFavorite(id) =>
+        state.popup.filter(p => p.output == output && p.appList).fold(Update(state)) { p =>
+          val prefs = state.preferences
+          val updated = Fields.favorites.set(prefs, state.settings.toggledFavorite(id))
+          if (updated == prefs || !state.apps.exists(_.id == id)) Update(state)
+          else {
+            val next = state.committed(updated, state.notificationServer)
+            val selected = p.results(next).indexWhere(_.id == id)
+            if (selected < 0) Update(state)
+            else Update(next.withPopup(p.copy(selected = selected)))
+          }
+        }
       case Run(Nil) => Update(state)
       case Run(args) => act(Action.Spawn(PowerManager.expanded(args)))
       case Perform(power) =>

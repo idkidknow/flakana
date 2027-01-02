@@ -54,7 +54,7 @@ private[shell] object Search {
       case Panel.Home if popup.homeCards => Vector.empty
       case Panel.Launcher | Panel.Home | Panel.Tools if text.startsWith(">") =>
         Applications.filter(state.shortcuts, text.tail).map(entry)
-      case Panel.Launcher => Applications.filter(state.launcher, text).map(entry)
+      case Panel.Launcher => Applications.filter(state.apps, text).map(entry)
       case Panel.Tools if popup.groupedActions => grouped(state)
       case Panel.Home | Panel.Windows | Panel.Tools => new Search(state, popup, text).rows
       case _ => Vector.empty
@@ -220,7 +220,7 @@ private[shell] final class Search(state: Model, popup: Popup, text: String) {
     groups.foreach { (id, members) => hits ++= groupHits(id, members) }
     if (popup.panel != Panel.Windows) {
       val home = popup.panel == Panel.Home
-      val entries = if (home) state.launcher else state.shortcuts
+      val entries = if (home) state.homeEntries else state.shortcuts
       entries.foreach { a =>
         if (!groups.contains(a.id)) {
           val score = a.score(words)
