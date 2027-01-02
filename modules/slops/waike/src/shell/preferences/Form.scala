@@ -458,20 +458,7 @@ private[preferences] final class Form(
             .tip(name(n))
         }*).height(34)
     val extra =
-      if (wallpaper && editor.isPage(Page.Appearance) && !tiny)
-        row(2)(
-          mark(display.wallpaper, false),
-          symbol(
-            "wallpaper-settings",
-            Icons.gear,
-            Navigate(Page.Wallpaper),
-            words("Wallpaper settings", "壁纸设置"),
-            31,
-            p.muted,
-            p.surface,
-          ),
-        ).wrapWidth
-      else if (wallpaper) mark(display.wallpaper, false)
+      if (wallpaper) mark(display.wallpaper, false)
       else if (state.connected.exists(_ != output)) {
         val copy = editor.pane match {
           case Pane.Customize(_) => words("Copy module settings to other displays", "复制模块设置到其他屏幕")

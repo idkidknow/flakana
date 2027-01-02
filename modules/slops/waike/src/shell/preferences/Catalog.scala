@@ -11,14 +11,14 @@ private[waike] object Catalog {
   }
 
   def page(p: Page): Title = p match {
-    case Page.Appearance => Title("Appearance", "外观", Icons.picture)
+    case Page.Appearance => Title("Appearance", "外观", Icons.palette)
+    case Page.Wallpaper => Title("Wallpaper", "壁纸", Icons.picture)
     case Page.Bar => Title("Sidebar", "侧栏", Icons.rail, "竖栏 side bar status bar")
     case Page.Modules => Title("Modules", "模块", Icons.overview, "组件 顺序 reorder")
     case Page.Favorites => Title("Favorites", "常用应用", Icons.star, "收藏 pin")
     case Page.Actions => Title("Commands", "命令与快捷方式", Icons.bolt)
     case Page.Services => Title("Services", "桌面服务", Icons.sliders)
     case Page.General => Title("General", "通用", Icons.gear)
-    case Page.Wallpaper => Title("Wallpaper", "壁纸", Icons.picture)
     case Page.Notifications => Title("Notifications", "通知", Icons.bell)
     case Page.Osd => Title("OSD", "屏显提示", Icons.monitor, "浮层 屏幕显示 on-screen indicators")
     case Page.Review => Title("Local changes", "本地更改", Icons.list)

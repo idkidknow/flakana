@@ -341,8 +341,18 @@ class SettingsUISuite extends FunSuite {
 
   test("appearance is global but the wallpaper selector and bar are per display") {
     val h = new Harness()
+    assertEquals(h.sheet.bounds("display-profiles"), None)
+    assertEquals(h.sheet.bounds("output-" + left), None)
+    assertEquals(h.sheet.bounds("browse-wallpapers"), None)
+    h.edit(Edit.BrowseWallpapers)
+    h.edit(Edit.Step(1))
+    assert(h.editor.isPage(Page.Appearance) && h.editor.overrides.isEmpty)
+    h.key(Key.SwitchTab)
+    assert(h.editor.isPage(Page.Wallpaper))
     h.click("output-" + right)
     h.click("wallpaper-next")
+    assertEquals(h.editor.changedPages, Set(Page.Wallpaper))
+    h.click("page-appearance")
     h.click("color-dawn")
     assertEquals(h.state.theme.colors, Scheme.Dawn.colors)
     assertEquals(h.state.wallpaper(left), Background.External)
@@ -358,6 +368,24 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.theme.colors, Scheme.Dawn.colors)
     assertEquals(h.state.wallpaper(right), Background.Landscape)
     assert(h.effects.isEmpty)
+  }
+
+  test("resetting Appearance and Wallpaper affects only the settings owned by that page") {
+    val h = new Harness()
+    h.click("color-dawn")
+    h.click("page-wallpaper")
+    h.click("wallpaper-next")
+    h.click("wallpaper.order-Shuffle")
+    h.click("page-appearance")
+    h.click("reset-page")
+    assertEquals(h.state.theme, base.theme)
+    assertEquals(h.state.wallpaper(left), Background.Landscape)
+    assertEquals(h.state.bar(left).wallpaperOrder, PlayOrder.Shuffle)
+    h.key(Key.Undo)
+    h.click("page-wallpaper")
+    h.click("reset-page")
+    assertEquals(h.state.theme.colors, Scheme.Dawn.colors)
+    assertEquals(h.state.bar(left), base.bar)
   }
 
   test("custom palette previews locally, applies once, and is reusable in settings") {
@@ -501,6 +529,7 @@ class SettingsUISuite extends FunSuite {
   test("review can restore one override and navigate to the right output") {
     val h = new Harness()
     h.click("color-plum")
+    h.click("page-wallpaper")
     h.click("output-" + right)
     h.click("wallpaper-next")
     h.click("output-" + left)
@@ -509,16 +538,17 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.theme.colors, base.theme.colors)
     assertEquals(h.editor.overrides.map(_.key), Vector("wallpaper.source"))
     h.click("review-wallpaper.source/" + right)
-    assert(h.editor.isPage(Page.Appearance))
+    assert(h.editor.isPage(Page.Wallpaper))
     assertEquals(h.editor.output, right)
-    assertEquals(h.sheet.focused, Some("wallpaper-next"))
+    assertEquals(h.sheet.focused, Some("browse-wallpapers"))
   }
 
   test("locked settings reject pointer, keyboard and stale wallpaper messages") {
     val cfg = base.copy(gui = GuiSettings(fixed = Set("theme", "wallpaper.source")))
     val h = new Harness(full, cfg)
-    h.click("wallpaper-next")
     h.click("color-plum")
+    h.click("page-wallpaper")
+    h.click("wallpaper-next")
     h.find("theme.radius")
     h.key(Key.Right)
     assert(h.editor.overrides.isEmpty)
@@ -1159,11 +1189,12 @@ class SettingsUISuite extends FunSuite {
 
   test("wallpaper grid follows the chosen display, Esc steps back and a selection is undoable") {
     val h = new Harness()
+    h.click("page-wallpaper")
     h.click("browse-wallpapers")
     assert(h.editor.browsing)
     assertEquals(h.sheet.focused, Some("background-0"))
     h.key(Key.Escape)
-    assert(!h.editor.browsing)
+    assert(h.editor.isPage(Page.Wallpaper))
     assertEquals(h.sheet.focused, Some("browse-wallpapers"))
     h.key(Key.Enter)
     h.click("output-" + right)
@@ -1171,13 +1202,38 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.wallpaper(right), Background.Aurora)
     assertEquals(h.state.wallpaper(left), Background.External)
     assertEquals(h.editor.overrides.map(_.output), Vector(Some(right)))
-    assert(!h.editor.browsing)
+    assert(h.editor.isPage(Page.Wallpaper))
+    assertEquals(h.sheet.focused, Some("browse-wallpapers"))
     h.key(Key.Undo)
     assert(h.editor.overrides.isEmpty)
     val locked = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("wallpaper.source"))))
+    locked.click("page-wallpaper")
     locked.click("browse-wallpapers")
     locked.edit(Edit.BrowseWallpapers)
     assert(!locked.editor.browsing)
+  }
+
+  test("wallpaper search opens the picker even without a playlist and restores preview focus") {
+    for (size <- List(full, Size(410, 525))) {
+      val h = new Harness(size, base.copy(bar = Bar(wallpaperPlaylist = Playlist(Vector.empty))))
+      h.find("wallpaper.source")
+      assert(h.editor.isPage(Page.Wallpaper))
+      assertEquals(h.sheet.focused, Some("browse-wallpapers"))
+      h.click("wallpaper-next")
+      assert(h.editor.isPage(Page.Wallpaper))
+      h.sheet.requestFocus("browse-wallpapers")
+      h.key(Key.Enter)
+      assert(h.editor.browsing)
+      h.sheet.requestFocus("custom-source")
+      h.key(Key.Enter)
+      h.key(Key.SelectAll)
+      h.key(Key.Text("#184c71"))
+      h.key(Key.Enter)
+      assert(h.editor.isPage(Page.Wallpaper))
+      assertEquals(h.state.wallpaper(left), Background.Solid(0x184c71))
+      assertEquals(h.sheet.focused, Some("browse-wallpapers"))
+      assert(h.state.bar(left).wallpaperPlaylist.items.isEmpty)
+    }
   }
 
   test("search arrows keep the input caret and reveal the selected control on a compact layout") {
@@ -1388,6 +1444,7 @@ class SettingsUISuite extends FunSuite {
   test("wallpaper grid selects a paused custom playlist entry directly") {
     val list = Playlist(Vector(Background.Dunes, Background.Solid(0x751948)))
     val h = new Harness(full, base.copy(bar = base.bar.copy(wallpaperPlaylist = list)))
+    h.click("page-wallpaper")
     h.click("wallpaper-next")
     assertEquals(h.state.wallpaper(left), Background.Dunes)
     h.emit(Message.Toggle(Panel.Wallpaper))
@@ -1400,6 +1457,7 @@ class SettingsUISuite extends FunSuite {
   test("a wallpaper lock follows the connector in both settings and the wallpaper grid") {
     val cfg = base.copy(gui = GuiSettings(outputs = Map(right -> Set("wallpaper.source"))))
     val h = new Harness(full, cfg)
+    h.click("page-wallpaper")
     h.click("output-" + right)
     h.click("browse-wallpapers")
     assert(!h.editor.browsing)

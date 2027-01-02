@@ -247,11 +247,7 @@ private[waike] object Controller {
           val name = editor.output
           val step = edit match {
             case Edit.Step(delta)
-                if (current.isPage(Page.Wallpaper) || current.isPage(Page.Appearance)) && state
-                  .bar(name)
-                  .wallpaperPlaylist
-                  .items
-                  .nonEmpty && !Fields.output(name).wallpaper.locked(current.values) =>
+                if current.isPage(Page.Wallpaper) && state.canStepWallpaper(name) =>
               Some(state.player(name, now).step(delta, now))
             case _ => None
           }
@@ -265,7 +261,7 @@ private[waike] object Controller {
             .map(ScanFolder(next.folderText, _))
           val changed = edit match {
             case Edit.Change(field, _) if field.key == "wallpaper.source" => true
-            case Edit.PickWallpaper(_) => true
+            case Edit.PickWallpaper(_) => current.browsing && next.isPage(Page.Wallpaper)
             case _ => false
           }
           val model = step match {

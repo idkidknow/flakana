@@ -73,7 +73,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       ctrl("comma")
       eventually("open settings from launcher")(visible())
       snap("open")
-      click(810, 436)
+      click(810, 184)
       run("wtype", "-s", "100", "FFBC73")
       snap("palette")
       assert(ready, "draft colors escaped the preview")
@@ -90,7 +90,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       eventually("undo palette")(ready)
       // Sample bare background on both sides of the join before releasing the slider.
       val initialColor = frame().rgb(65, 275)
-      move(720, 700)
+      move(720, 448)
       pause(80)
       dragPointer(
         -90,
@@ -144,7 +144,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       run(bin, "--reload")
       eventually("live changes survived reload")(ready)
       showSettings()
-      click(135, 302)
+      click(135, 346)
       move(616, 390)
       pause(80)
       dragPointer(40, 0)
@@ -169,10 +169,10 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       key("Right")
       find("bar.side")
       key("Left")
-      click(135, 351)
+      click(135, 395)
       drag(356, 270, 412)
       snap("modules")
-      click(140, 382)
+      click(140, 426)
       click(406, 191)
       for (query <- List("Probe", "Fixture")) {
         run("wtype", "-s", "90", query, "-s", "80", "-k", "Return")
@@ -500,6 +500,8 @@ duration_ms = 2500
       eventually("mixed settings rails")(ready)
       click(34, 261, 3)
       eventually("right click on blank rail")(visible())
+      click(140, 294)
+      pause(250)
       click(440, 298)
       pause(150)
       snap("gallery")
@@ -821,10 +823,10 @@ HEADLESS-2 = ["bar.margin"]
     shell("settings-clipboard", file) {
       eventually("large profile")(frame().near(34, 21, accent))
       showSettings()
-      click(140, 382)
-      eventually("favorites page")((frame().rgb(98, 382) >> 8 & 255) >= 64)
+      click(140, 426)
+      eventually("favorites page")((frame().rgb(98, 426) >> 8 & 255) >= 64)
       run("wtype", "-s", "90", "Probe", "-s", "80", "-k", "Return")
-      eventually("favorite changed")((frame().rgb(247, 382) >> 16) > 180)
+      eventually("favorite changed")((frame().rgb(247, 426) >> 16) > 180)
       click(140, 757)
       eventually("review page")((frame().rgb(98, 747) >> 8 & 255) >= 64)
       click(666, 134)
@@ -843,7 +845,7 @@ HEADLESS-2 = ["bar.margin"]
       }
       VirtualInput.pausedSelection(session) { stalled =>
         ctrl("z")
-        eventually("undo with stalled paste")((frame().rgb(247, 382) >> 16) < 180)
+        eventually("undo with stalled paste")((frame().rgb(247, 426) >> 16) < 180)
         stalled.awaitHangup()
         val prefix = stalled.read()
         assert(prefix.nonEmpty && prefix.length < payload.length && payload.startsWith(prefix))

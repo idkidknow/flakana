@@ -120,12 +120,12 @@ end = []
     println("PASS  rail selection, launcher exception and compact status group")
     val pages = List(
       "appearance",
+      "wallpaper",
       "bar",
       "modules",
       "favorites",
       "services",
       "general",
-      "wallpaper",
       "notifications",
       "osd",
       "actions",

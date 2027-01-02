@@ -18,18 +18,20 @@ import waike.config.{
 }
 
 enum Page {
-  case Appearance, Bar, Modules, Favorites, Actions, Wallpaper, Notifications, Osd, Services,
+  case Appearance, Wallpaper, Bar, Modules, Favorites, Actions, Notifications, Osd, Services,
     General, Review
 
   def fields(name: String): Vector[Field[?]] = {
     import Fields.*
     this match {
-      case Appearance => Fields.output(name).wallpaper +: appearanceFields
+      case Appearance => appearanceFields
+      case Wallpaper =>
+        val display = Fields.output(name)
+        display.wallpaper +: display.slideshow
       case Bar => Fields.output(name).layout
       case Modules =>
         val display = Fields.output(name)
         display.groups +: Module.values.toVector.flatMap(Page.moduleFields(display, _))
-      case Wallpaper => Fields.output(name).slideshow
       case Notifications => notificationFields
       case Favorites => Vector(favorites)
       case Services => serviceFields
@@ -39,7 +41,7 @@ enum Page {
       case Review => Vector.empty
     }
   }
-  def scoped: Boolean = this == Appearance || this == Bar || this == Modules || this == Wallpaper
+  def scoped: Boolean = this == Wallpaper || this == Bar || this == Modules
   def id: String = toString.toLowerCase(Locale.ROOT)
 }
 
@@ -366,7 +368,6 @@ final case class Editor(
   def tab: Page = Page.values((page.ordinal + 1) % Page.values.length)
   def resetFields: Vector[Field[?]] = pane match {
     case Pane.Customize(m) => Page.moduleFields(Fields.output(output), m)
-    case _ if page == Page.Wallpaper => page.fields(output) :+ Fields.output(output).wallpaper
     case _ => page.fields(output)
   }
 
@@ -435,6 +436,16 @@ final case class Editor(
       val next = playlist.add(images)
       applyList(next, next.items.lift(playlist.items.size))
     }
+    def pickWallpaper(browser: Editor, image: Background): Editor =
+      if (!browser.browsing || fields.wallpaper.locked(values)) this
+      else {
+        val picked = fields.wallpaper.set(values, image)
+        val next =
+          if (playlist.items.contains(image)) picked else fields.wallpaperPlaying.set(picked, false)
+        browser.back
+          .remember(next, None, now)
+          .copy(output = output, reveal = Some(fields.wallpaper.key))
+      }
     def preview(editor: Editor): Editor = {
       val pool = editor.values.bar(editor.output).wallpaperTransitions
       val added = pool.selected -- b.wallpaperTransitions.selected
@@ -473,13 +484,7 @@ final case class Editor(
             None,
             now,
           )
-        case InputTarget.Source =>
-          val selected = Background.parse(text).get
-          val pick = fields.wallpaper.set(values, selected)
-          val next =
-            if (playlist.items.contains(selected)) pick
-            else fields.wallpaperPlaying.set(pick, false)
-          ready.back.remember(next, None, now).copy(output = output)
+        case InputTarget.Source => pickWallpaper(ready, Background.parse(text).get)
         case InputTarget.Track =>
           append(Vector(Background.parse(text).get))
         case InputTarget.RuleApp(i) =>
@@ -628,17 +633,9 @@ final case class Editor(
       case Screen(n) if n.isEmpty || names(connected).contains(n) =>
         val ready = if (pane == Pane.Profiles) back else this
         ready.copy(output = n, reveal = None, merging = None)
-      case BrowseWallpapers
-          if (isPage(Page.Appearance) || isPage(Page.Wallpaper)) && !Fields
-            .output(output)
-            .wallpaper
-            .locked(values) =>
+      case BrowseWallpapers if isPage(Page.Wallpaper) && !fields.wallpaper.locked(values) =>
         enter(Pane.Wallpapers)
-      case PickWallpaper(image) if browsing =>
-        val picked = fields.wallpaper.set(values, image)
-        val next =
-          if (playlist.items.contains(image)) picked else fields.wallpaperPlaying.set(picked, false)
-        back.remember(next, None, now).copy(output = output, reveal = Some("wallpaper.source"))
+      case PickWallpaper(image) => pickWallpaper(this, image)
       case Menu => if (menu) back else enter(Pane.Outline)
       case Search => if (searching) this else enter(Pane.Search)
       case Highlight(row) => copy(highlighted = Some(row))

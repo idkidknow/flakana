@@ -34,15 +34,35 @@ private[preferences] final class PlaylistPage(form: Form) {
       .button(id, event, p.accent, 12)(label(caption, body, p.ink, Align.Center).pad(12, 0))
       .height(38)
 
+  def wallpapers: View[Edit] = {
+    val choices = prefs.settings.backgrounds(output)
+    val columns = if (tiny) 1 else if (width > 530 && choices.size > 6) 3 else 2
+    val cell = (width - (columns - 1) * 12) / columns
+    val h = (cell * .55f).min(165).max(88)
+    val rows = preview.wallpaperRows(output, choices, current, columns, h)(PickWallpaper.apply)
+    scopedPage(
+      words("Display", "屏幕"),
+      column(12)(
+        (rows :+ link(
+          "custom-source",
+          Icons.edit,
+          words("Enter a path or color", "输入路径或颜色"),
+          Input(InputTarget.Source),
+        ).enabled(!display.wallpaper.locked(prefs)))*
+      ),
+      wallpaper = true,
+    )
+  }
+
   private def player: View[Edit] = {
     val h = if (short) 116f else (width * .31f).max(128).min(178)
     val index = items.indexOf(current)
     val playing = bar.wallpaperPlaying
     val plate = Color.Black.opacity(.38f)
-    val backdrop = paint(0, h) { (c, r, _) =>
+    val backdrop = paint(0, h) { (c, r, s) =>
       c.saved {
         c.roundClip(r, widgets.radius)
-        preview.photo(c, r, current, bar.side)
+        preview.photo(c, r, current, bar.side, -10)
         c.gradient(
           Point(r.x, if (tiny) r.y else r.y + r.h * .22f),
           Point(r.x, r.bottom),
@@ -51,8 +71,16 @@ private[preferences] final class PlaylistPage(form: Form) {
         ) {
           c.rect(r, Color.White)
         }
+        val badge = Rect(r.right - 42, r.y + 12, 30, 30)
+        c.rect(badge, Color.Black.opacity(.46f), 15)
+        c.icon(if (fixedImage) Icons.lock else Icons.apps, badge.center(16, 16), Color.White)
+        c.rect(r.inset(1), Color.White.opacity(s.hover * .5f), widgets.radius, 1.7f)
+        if (s.focusVisible) c.rect(r.inset(2), p.accent, widgets.radius, 2)
       }
-    }
+    }.keyed("browse-wallpapers")
+      .onClick(BrowseWallpapers)
+      .tip(words("Browse wallpapers", "浏览壁纸"))
+      .readOnly(fixedImage)
     def step(previous: Boolean) = symbol(
       if (previous) "wallpaper-prev" else "wallpaper-next",
       if (previous) Icons.previous else Icons.next,
@@ -61,7 +89,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       34,
       Color.White,
       plate,
-    ).enabled(!fixedImage && items.nonEmpty && (items.size > 1 || index < 0))
+    ).enabled(state.canStepWallpaper(output))
     val play = symbol(
       "edit-wallpaper.playing",
       if (playing) Icons.pause else Icons.play,
@@ -75,16 +103,25 @@ private[preferences] final class PlaylistPage(form: Form) {
       if (items.isEmpty && playing) words("Autoplay on", "已开启自动播放")
       else if (index >= 0) s"${index + 1} / ${items.size}"
       else count(items.size)
+    val detail =
+      if (narrow && !prefs.settings.gui.remember) status + words(" · Session only", " · 仅本次")
+      else status
     val caption = column(1)(
-      label(status, small, Color.White.opacity(.8f)),
+      label(detail, small, Color.White.opacity(.8f)),
       label(name(current), Font(16, 650), Color.White, keepEnd = true),
     ).wrapHeight.grow()
-    val controls = row(6)(step(true), play, step(false)).size(120, 40)
+    val controls = context(
+      display.wallpaperPlaying,
+      row(6)(step(true), play, step(false))
+        .size(120, 40)
+        .keyed(display.wallpaperPlaying.key)
+        .tip(words("Playback controls", "播放控制")),
+    )
     val footer =
       if (tiny) column(7)(caption, controls).height(86)
       else row(12)(caption, controls).height(43)
-    val controlsView = stack(backdrop, column()(space, footer).pad(14, 12)).height(h)
-    context(display.wallpaperPlaying, controlsView.keyed(display.wallpaperPlaying.key))
+    val image = context(display.wallpaper, backdrop)
+    stack(image, column()(space, footer).pad(14, 12)).height(h).keyed(display.wallpaper.key)
   }
 
   private def options: View[Edit] = {

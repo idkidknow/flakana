@@ -89,7 +89,9 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Quick settings. In Media, **Audio settings** opens Audio devices directly. Middle-click the network icon to copy the primary IPv4 address. |
 | Change the wallpaper | In Quick settings, click the arrows, scroll over the wallpaper row or focus it and press **Left** or **Right**. Click the thumbnail or run `waike --toggle wallpaper` to open the grid and pick a wallpaper. |
 
-The wallpaper grid follows this monitor’s playlist. The reset button restores only this monitor’s wallpaper. Open **Wallpaper settings** at the bottom to manage the playlist and rotation. Change the global palette in **Settings → Appearance**. The old `waike --toggle appearance` command still opens the wallpaper grid.
+The wallpaper grid follows this monitor’s playlist. The reset button restores only this monitor’s wallpaper. The old `waike --toggle appearance` command still opens the wallpaper grid.
+
+In **Settings → Wallpaper**, select a monitor and click the large preview to browse wallpapers or enter an image path or solid color. Manage the playlist, rotation and transitions below the preview. **Settings → Appearance** applies the color scheme, corner radius, opacity, animations, fonts and icon theme to all monitors.
 
 From Audio devices, the Network overview or Wallpaper, click the bottom-left arrow or press **Backspace** to return to Quick settings.
 

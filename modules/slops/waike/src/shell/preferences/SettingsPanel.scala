@@ -220,8 +220,6 @@ private[waike] object SettingsPanel {
       editor.reveal.isEmpty
     ) {
       sheet.requestFocus("customize-palette", showRing = true)
-    } else if (previous.exists(p => p.browsing) && editor.isPage(Page.Appearance)) {
-      sheet.requestFocus("browse-wallpapers", showRing = true)
     } else if (editor.reveal != previous.flatMap(_.reveal))
       editor.reveal.foreach(reveal(sheet, editor, _))
   }
@@ -230,7 +228,7 @@ private[waike] object SettingsPanel {
     val prefs = editor.values
     val focus = name match {
       case key if key.startsWith("lock-") => key
-      case "wallpaper.source" => "wallpaper-next"
+      case "wallpaper.source" => "browse-wallpapers"
       case "theme.palettes" => "customize-palette"
       case "theme.preset" =>
         "color-" + prefs.settings.theme.preset
@@ -452,7 +450,7 @@ private[waike] final class SettingsPanel(
       case Pane.Scenes => words("Built-in scenes", "内置壁纸")
       case Pane.Effects => words("Transitions", "转场效果")
       case Pane.Customize(m) => Catalog.name(m)(words)
-      case Pane.Wallpapers => words("Wallpaper", "壁纸")
+      case Pane.Wallpapers => words("Browse wallpapers", "浏览壁纸")
       case Pane.Search => words("Search", "搜索设置")
       case Pane.Outline => words("Settings", "设置")
       case Pane.Details =>
@@ -517,7 +515,7 @@ private[waike] final class SettingsPanel(
 
   private def pageBody: View[Edit] =
     if (editor.searching) new SystemPages(form).search
-    else if (editor.browsing) new DisplayPages(form).wallpapers
+    else if (editor.browsing) new PlaylistPage(form).wallpapers
     else if (editor.pane == Pane.Folders) new PlaylistPage(form).files
     else if (editor.pane == Pane.Scenes) new PlaylistPage(form).scenes
     else if (editor.pane == Pane.Colors) new PlaylistPage(form).colors

@@ -3,7 +3,7 @@ package waike.shell.preferences
 import waike.config.{Limits, Fields, Side}
 import waike.graphics.*
 import waike.shell.Icons
-import waike.ui.{Insets, View}
+import waike.ui.View
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
 
@@ -11,82 +11,6 @@ private[preferences] final class DisplayPages(form: Form) {
   import form.*
 
   private val bar = prefs.bar(output)
-  private val wallpaper = state.wallpaper(output)
-  private val temporary = !prefs.settings.gui.remember
-
-  private def gallery: View[Edit] = {
-    val choices = bar.wallpaperPlaylist.items
-    val current = choices.indexOf(wallpaper)
-    val locked = display.wallpaper.locked(prefs)
-    val h = (height - 425f).min(192).min(width * .5f).max(98)
-    val name = Catalog.background(wallpaper, words)
-    val caption = if (current < 0) choices.size.toString else s"${current + 1} / ${choices.size}"
-    val plate = Color.Black.opacity(.46f)
-    def arrow(id: String, path: String, title: String, delta: Int) =
-      symbol("wallpaper-" + id, path, Step(delta), title, 34, Color.White, plate).enabled(
-        !locked && choices.nonEmpty && (current < 0 || choices.size > 1)
-      )
-
-    val image = paint(0, h) { (c, r, s) =>
-      c.saved {
-        c.roundClip(r, widgets.radius)
-        val move = (s.value - current).abs.min(1)
-        preview.photo(c, r.inset(-move * 8), wallpaper, bar.side, -12)
-        c.rect(r, p.surface.opacity(move * .35f))
-        c.gradient(
-          Point(r.x, r.bottom - 82),
-          Point(r.x, r.bottom),
-          Color.Transparent,
-          Color.Black.opacity(.8f),
-        ) {
-          c.rect(r, Color.White)
-        }
-        val badge = Rect(r.right - 94, r.y + 12, 82, 26)
-        c.rect(badge, plate, 13)
-        c.icon(
-          if (locked) Icons.lock else Icons.apps,
-          Rect(badge.x + 10, badge.cy - 7, 14, 14),
-          Color.White,
-        )
-        c.text(caption, badge.copy(x = badge.x + 25, w = 51), small, Color.White, Align.Center)
-        c.rect(r.inset(1), Color.White.opacity(s.hover * .5f), widgets.radius, 1.7f)
-        if (s.focusVisible) c.rect(r.inset(2), p.accent, widgets.radius, 2)
-      }
-    }.value(current.toFloat)
-      .keyed("browse-wallpapers")
-      .onClick(BrowseWallpapers)
-      .tip(words("Browse wallpapers", "浏览壁纸"))
-      .readOnly(locked)
-    val controls = column()(
-      space,
-      row(8)(
-        label(name, Font(if (tiny) 14 else 17, 650), Color.White).grow(),
-        arrow("prev", Icons.left, words("Previous wallpaper", "上一张壁纸"), -1),
-        arrow("next", Icons.right, words("Next wallpaper", "下一张壁纸"), 1),
-      ).height(34),
-    ).pad(Insets(17, 0, 12, 12))
-    context(display.wallpaper, stack(image, controls).height(h).keyed(display.wallpaper.key))
-  }
-
-  def wallpapers: View[Edit] = {
-    val choices = prefs.settings.backgrounds(output)
-    val columns = if (tiny) 1 else if (width > 530 && choices.size > 6) 3 else 2
-    val cell = (width - (columns - 1) * 12) / columns
-    val h = (cell * .55f).min(165).max(88)
-    val rows = preview.wallpaperRows(output, choices, wallpaper, columns, h)(PickWallpaper.apply)
-    scopedPage(
-      words("Display", "屏幕"),
-      column(12)(
-        (rows :+ link(
-          "custom-source",
-          Icons.edit,
-          words("Enter a path or color", "输入路径或颜色"),
-          Input(InputTarget.Source),
-        ).enabled(!display.wallpaper.locked(prefs)))*
-      ),
-      wallpaper = true,
-    )
-  }
 
   private def colors: View[Edit] = {
     val field = Fields.scheme
@@ -103,9 +27,9 @@ private[preferences] final class DisplayPages(form: Form) {
       .height(28)
     column(6)(
       row(8)(
-        label(words("Colors", "配色方案"), body, p.text),
+        label(words("Colors", "配色方案"), strong, p.text),
         label(
-          if (temporary) words("All displays · Session only", "所有屏幕 · 仅本次")
+          if (narrow && !prefs.settings.gui.remember) words("Session only", "仅本次会话")
           else words("All displays", "所有屏幕"),
           small,
           p.muted,
@@ -118,10 +42,8 @@ private[preferences] final class DisplayPages(form: Form) {
     ).keyed(field.key)
   }
 
-  def appearance: View[Edit] = scopedPage(
-    if (temporary) words("Wallpaper · Session only", "壁纸 · 仅本次") else words("Wallpaper", "壁纸"),
+  def appearance: View[Edit] = scroll(
     column(gap)(
-      gallery,
       colors,
       group(
         number(Fields.radius, Limits.radius),
@@ -129,14 +51,13 @@ private[preferences] final class DisplayPages(form: Form) {
         toggle(Fields.motion),
       ),
       column(8)(section(words("Fonts & icons", "字体与图标")), group(Fields.typography.map(editText)*)),
-    ),
-    wallpaper = true,
+    )
   )
 
   private def diagram: View[Nothing] = paint(0, 131) { (c, r, _) =>
     c.saved {
       c.roundClip(r, widgets.radius)
-      preview.photo(c, r, wallpaper, bar.side)
+      preview.photo(c, r, state.wallpaper(output), bar.side)
       val factor = r.h / 460
       val margin = bar.margin * factor
       val w = bar.width * factor
