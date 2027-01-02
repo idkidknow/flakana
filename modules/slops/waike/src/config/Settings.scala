@@ -239,7 +239,9 @@ private[waike] object Limits {
   val width = 44 to 84
   val margin = 0 to 40
   val refresh = 2 to 120
-  val idleSeconds = 0 to 7200
+  // Idle timeouts and countdowns share a two-digit hour wheel.
+  val durationHourCount = 100
+  val durationSeconds = 0 to (durationHourCount * 3600 - 1)
   val trayLimit = 0 to 8
   val traySize = 14 to 24
   val wallpaperMinutes = 1 to 180

@@ -102,6 +102,28 @@ private[preferences] final class SettingsPopup(form: Form, menu: SettingsMenu) {
       .tip(displayName(name))
   }
 
+  private def idleTimes(field: Field[Int]): Vector[View[Edit]] = {
+    val current = field.get(prefs)
+    val choices = ServicesPage.presets.map { seconds =>
+      val active = current == seconds
+      option(
+        "idle-option-" + seconds,
+        Catalog.idleDuration(seconds, words),
+        "",
+        if (active) DismissMenu else Change(field, seconds),
+        active,
+      )
+    }
+    val custom = !ServicesPage.presets.contains(current)
+    choices :+ option(
+      "idle-custom",
+      words("Custom…", "自定义…"),
+      if (custom) Catalog.idleDuration(current, words) else "",
+      CustomIdle(field),
+      custom,
+    )
+  }
+
   private def more: Vector[View[Edit]] = {
     def item(id: String, glyph: String, caption: String, edit: Edit) =
       widgets
@@ -135,6 +157,9 @@ private[preferences] final class SettingsPopup(form: Form, menu: SettingsMenu) {
       case SettingsMenu.Inheritance(field, _) =>
         val entries = inheritance(field)
         (entries, 294f, if (entries.size > 4) 192f else 148f)
+      case SettingsMenu.IdleTime(field, _) =>
+        val entries = idleTimes(field)
+        (entries, 198f, entries.size * 40f + 11)
       case SettingsMenu.Placement(module, _) => (placement(module), 182f, 202f)
       case SettingsMenu.Displays(_) => (screensMenu, 243f, screens.size * 40f + 11)
       case SettingsMenu.More(_) =>
@@ -148,13 +173,27 @@ private[preferences] final class SettingsPopup(form: Form, menu: SettingsMenu) {
       !menu.isInstanceOf[SettingsMenu.Inheritance] || menu.anchor.keyboardFocus.nonEmpty
     val gap = if (anchored) 6 else 18
     val below = area.h - at.y - gap - 8
-    val limit = if (menu.isInstanceOf[SettingsMenu.Displays] && below >= 131) below else area.h - 16
+    val limit = menu match {
+      case _: SettingsMenu.Displays if below >= 131 => below
+      case _: SettingsMenu.IdleTime => below.max(at.y - 34 - gap - 8).max(171).min(area.h - 16)
+      case _ => area.h - 16
+    }
     val h = limit.max(1).min(preferredHeight)
     val above = at.y - h - gap - (if (anchored) 34 else 0)
     val y =
       (if (h <= below) at.y + gap else above).max(8).min(area.h - h - 8)
-    val list = column(3)(items*)
-    val contents = if (h < preferredHeight) list.scroll("popup-options").fadeEdges else list
+    val contents =
+      if (h >= preferredHeight) column(3)(items*)
+      else if (menu.isInstanceOf[SettingsMenu.IdleTime]) {
+        // Keep custom durations within reach even if only three presets fit.
+        val presets = column(3)(items.init*).scroll("popup-options").fadeEdges.grow()
+        column(3)(
+          presets,
+          items.last.behind { (c, r, _) =>
+            c.line(r.x + 6, r.y - 1, r.right - 6, r.y - 1, p.line, 1)
+          },
+        )
+      } else column(3)(items*).scroll("popup-options").fadeEdges
     val menuView = contents
       .pad(7)
       .behind { (c, r, _) =>

@@ -89,6 +89,49 @@ final class Widgets(val colors: Palette, val radius: Float = 14) {
       if (s.focusVisible) c.rect(track.inset(-2), accent, 14, 1)
     }.size(42, 30).elasticValue(if (enabled) 1 else 0)
 
+  def timeWheels[A](inset: Float, dense: Boolean)(columns: View[A]*): View[A] = {
+    val separator = paint(12, 32) { (c, r, _) =>
+      c.circle(r.cx, r.cy - 5, 1.8f, muted)
+      c.circle(r.cx, r.cy + 5, 1.8f, muted)
+    }.width(12)
+    val items = columns.toVector.flatMap(col => Vector(separator, col)).tail
+    row(6)(items*)
+      .pad(inset, 4)
+      .height(if (dense) 102 else 110)
+      .behind { (c, r, _) =>
+        c.rect(r.center(r.w - 16, NumberWheel.band), accent.opacity(.16f), 10)
+      }
+      .surface(surface, radius)
+  }
+
+  def durationPicker[A](
+      seconds: Int,
+      hours: Int,
+      size: Float,
+      dense: Boolean,
+      units: (String, String, String),
+      font: Font,
+  )(change: Int => A): View[A] = {
+    def digits(id: String, step: Int, limit: Int): View[A] = {
+      val current = seconds / step % limit
+      numberWheel(id, current, limit, size)(n => change(seconds + (n - current) * step)).grow()
+    }
+    val picker = timeWheels(8, dense)(
+      digits("hour", 3600, hours),
+      digits("minute", 60, 60),
+      digits("second", 1, 60),
+    )
+    def caption(text: String) = label(text, font, muted, Align.Center).grow()
+    val labels = row(6)(
+      caption(units._1),
+      box(12, 0),
+      caption(units._2),
+      box(12, 0),
+      caption(units._3),
+    ).pad(8, 0)
+    column(5)(labels, picker)
+  }
+
   def numberWheel[A](id: String, value: Int, limit: Int, size: Float)(change: Int => A): View[A] = {
     val dial = paint(64, 102) { (c, r, s) =>
       val band = r.center(r.w.min(78), NumberWheel.band)

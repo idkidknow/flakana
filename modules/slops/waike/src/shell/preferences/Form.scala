@@ -121,12 +121,10 @@ private[preferences] final class Form(
     setting(field, if (narrow) button else button.width((width * .48f).min(300)), stacked = narrow)
   }
 
-  def tabBar[A](
+  def tabStrip[A](
       id: String,
       current: A,
       tabs: Vector[(A, String, String)],
-      field: Field[Boolean],
-      warning: String = "",
   )(select: A => Edit): View[Edit] = {
     val options = tabs.map { (value, path, caption) =>
       val active = current == value
@@ -142,7 +140,17 @@ private[preferences] final class Form(
         )(face)
         .grow()
     }
-    val strip = row(3)(options*).pad(4).height(42).surface(p.surface, 13)
+    row(3)(options*).pad(4).height(42).surface(p.surface, 13)
+  }
+
+  def tabBar[A](
+      id: String,
+      current: A,
+      tabs: Vector[(A, String, String)],
+      field: Field[Boolean],
+      warning: String = "",
+  )(select: A => Edit): View[Edit] = {
+    val strip = tabStrip(id, current, tabs)(select)
     val on = field.get(prefs)
     val track = widgets.switchTrack(on)
     val info = new FieldInfo(field, prefs, words).tooltip(title(field))

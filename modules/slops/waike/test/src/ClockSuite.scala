@@ -74,6 +74,19 @@ class ClockSuite extends FunSuite {
     assertEquals(again.time.timer.until, Some(end + 3 * second))
   }
 
+  test("multi-day countdowns keep their full hours and reject durations outside the wheels") {
+    val initial = open(model, ClockPage.Timer)
+    val maximum = act(initial, Message.Time(Duration(359999)))
+    for (seconds <- List(-1, 360000))
+      assertEquals(act(maximum, Message.Time(Duration(seconds))).time.timer, Countdown(359999))
+    val active = act(maximum, Message.Time(ToggleTimer))
+    val timer = active.time.timer
+    assertEquals(timer.show(0L), "99:59:59")
+    assertEquals(timer.show(86400 * second), "75:59:59")
+    assertEquals(timer.until, Some(359999 * second))
+    assertEquals(tick(active, 359999 * second).model.toasts.visible.head.body, "99:59:59")
+  }
+
   test("stopwatch samples only when visible, records splits and excludes pauses") {
     val w = Stopwatch().toggle(0).lap(second).toggle(2 * second)
     assertEquals(w.laps, Vector(second))
@@ -245,14 +258,14 @@ class ClockSuite extends FunSuite {
     assertEquals(state.time.book.alarms.head.minute, 450)
     send(Message.OpenClock(ClockPage.Timer))
     selectHours()
-    typeTime("235959")
-    assertEquals(state.time.timer.seconds, 86399)
+    typeTime("995959")
+    assertEquals(state.time.timer.seconds, 359999)
     key(Key.Up)
-    assertEquals(state.time.timer.seconds, 86340)
+    assertEquals(state.time.timer.seconds, 359940)
     key(Key.Down)
     key(Key.Enter)
     assert(!sheet.editingNumber)
-    assertEquals(state.time.timer.seconds, 86399)
+    assertEquals(state.time.timer.seconds, 359999)
   }
 
   test(

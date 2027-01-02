@@ -27,6 +27,9 @@ private[waike] object SettingsPanel {
       before.desktop.connected != state.desktop.connected ||
         before.desktop.layouts.names.size != state.desktop.layouts.names.size ||
         before.keyboardBacklightAvailable != state.keyboardBacklightAvailable
+    val serviceChanged = before.unavailableIntegrations != state.unavailableIntegrations ||
+      before.desktop.connected != state.desktop.connected
+    (serviceChanged && state.editor.exists(_.isPage(Page.Services))) ||
     before.inbox != state.inbox || before.slides != state.slides ||
     before.connected != state.connected ||
     (state.editor.exists(_.showingNotifications) && (before.toasts != state.toasts ||
@@ -46,6 +49,10 @@ private[waike] object SettingsPanel {
     case Key.Escape | Key.AltLeft | Key.ContextMenu if editor.popupMenu.nonEmpty =>
       Some(DismissMenu)
     case _ if editor.popupMenu.nonEmpty && key != Key.Undo && key != Key.Redo => None
+    case Key.Enter
+        if editor.pane.isInstanceOf[Pane.IdleTime] && focused.exists(ServicesPage.wheels) =>
+      Some(Submit)
+    case Key.Undo | Key.Redo if editor.pane.isInstanceOf[Pane.IdleTime] => None
     case Key.Enter if editing && editor.pane.isInstanceOf[Pane.Input] => Some(Submit)
     case Key.Undo | Key.Redo
         if editor.pane.isInstanceOf[Pane.Input] || editor.pane.isInstanceOf[Pane.Command] =>
@@ -167,6 +174,10 @@ private[waike] object SettingsPanel {
               ListPages.rowKey(module) + "-" + zone.fold("off")(_.toString)
             case SettingsMenu.Inheritance(field, _) =>
               if (field.inherited(prefs)) "field-follow" else "field-pin"
+            case SettingsMenu.IdleTime(field, _) =>
+              val current = field.get(prefs)
+              if (ServicesPage.presets.contains(current)) "idle-option-" + current
+              else "idle-custom"
             case SettingsMenu.More(_) => "display-profiles"
             case SettingsMenu.Displays(_) =>
               "pick-display-" + editor.output
@@ -212,11 +223,16 @@ private[waike] object SettingsPanel {
         if (sheet.focused.isEmpty) sheet.requestFocus("move-" + row)
       }
     val previousRule = previous.flatMap(_.selectedRule)
+    val previousTimer = previous.map(_.pane).collect { case Pane.IdleTime(field, _) =>
+      "edit-" + field.key
+    }
     position match {
       case Some(saved) if editor.reveal.isEmpty =>
         if (editor.searching) {
           sheet.restore(saved.copy(focus = Some("settings-filter")))
           editor.highlighted.foreach(sheet.reveal)
+        } else if (editor.showingIdle && previousTimer.nonEmpty) {
+          sheet.restore(saved.copy(focus = previousTimer))
         } else if (editor.showingRules && previousRule.isDefined) {
           val last = prefs.settings.services.notificationRules.size - 1
           val row = "open-rule-" + previousRule.get.min(last)
@@ -252,7 +268,10 @@ private[waike] object SettingsPanel {
         sheet.scrollTo("scroll-notifications-Details", 0)
       }
     }
-    if (editor.pane.isInstanceOf[Pane.Input]) {
+    if (editor.pane.isInstanceOf[Pane.IdleTime]) {
+      if (previous.forall(!_.pane.isInstanceOf[Pane.IdleTime]))
+        sheet.requestFocus("minute", showRing = true)
+    } else if (editor.pane.isInstanceOf[Pane.Input]) {
       if (previous.forall(!_.pane.isInstanceOf[Pane.Input])) {
         sheet.requestFocus("draft-value")
         sheet.key(Key.SelectAll)
@@ -539,6 +558,7 @@ private[waike] final class SettingsPanel(
       case Pane.Profiles => words("Display profiles", "屏幕配置")
       case Pane.Changes(scope) => reviewName(scope)
       case Pane.Locks(_) => words("Setting locks", "设置锁定")
+      case Pane.IdleTime(field, _) => form.title(field)
       case Pane.Input(t, _) => new ProfilePage(form).caption(t)
       case Pane.Command(d) =>
         d.target match {
@@ -613,6 +633,7 @@ private[waike] final class SettingsPanel(
   private def pageContent: View[Edit] =
     editor.pane match {
       case rule: Pane.Rule => new RuleEditor(form, rule).view
+      case Pane.IdleTime(field, seconds) => new ServicesPage(form).custom(field, seconds)
       case Pane.Diagnostics => new DiagnosticsPage(form).view
       case Pane.Profiles => new ProfilePage(form).profiles
       case Pane.Input(t, text) => new ProfilePage(form).input(t, text)
@@ -643,7 +664,7 @@ private[waike] final class SettingsPanel(
         case Page.Notifications => new NotificationPage(form).view
         case Page.Osd => new OsdPage(form, metrics).view
         case Page.Favorites => new ListPages(form).favorites
-        case Page.Services => new SystemPages(form).services
+        case Page.Services => new ServicesPage(form).view
         case Page.Actions => new ActionPage(form).view
         case Page.General => new SystemPages(form).general
         case Page.Review => new SystemPages(form).review

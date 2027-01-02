@@ -64,7 +64,7 @@ waike --reload
 
 Without `--output`, `--toggle` follows niri's focused monitor, then the last bar you used, then the first available bar. Use `niri msg outputs` for connector names and `waike --help` for panel and preview page names.
 
-Open **Settings → Services → System diagnostics** to check the running session. Expand a group for details, follow a row with an arrow to its setting, and use **Alt+←** to return. **Ctrl+C** copies the complete report, including collapsed groups, without personal paths or command arguments. Checks run on demand and never start configured programs or change services.
+**Settings → Services → Integrations** shows detected audio, backlight and network issues under each switch. Choose **System diagnostics** to check the running session. Expand a group for details, follow a row with an arrow to its setting, and use **Alt+←** to return. **Ctrl+C** copies the complete report, including collapsed groups, without personal paths or command arguments. Checks run on demand and never start configured programs or change services.
 
 Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and available dependencies, even before starting Waike. An invalid configuration fails the command. Unavailable services and skipped checks are reported without changing the exit code.
 
@@ -79,7 +79,7 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Alarms | Add a time and optional label. Select weekdays to repeat, or leave them empty for a single alarm. Click an alarm to edit or delete it. Alarms follow local time and cannot wake the computer. On resume or startup, alarms up to ten minutes late ring, older ones show a missed alert. |
 | World clock | Add a city by name or time zone. Each row shows the time there and how its date and time compare with yours. Hover for the time zone and UTC offset. Alarms and the city list are saved separately from GUI preferences under `$XDG_STATE_HOME/waike/` for each config path. |
 | Setting a time | Drag an alarm or timer column vertically and release to let it coast. Press again to stop it. Scroll or click an adjacent number to step by one. Click the center to type two digits per column, advancing automatically. Use ↑/↓ to adjust, Tab or Shift+Tab to move between columns, Enter to confirm and Esc to undo the current column. |
-| Stopwatch and timer | Record laps while the stopwatch runs. For countdowns, pick a preset or set a duration. Both keep running with the panel closed and reset when Waike exits. |
+| Stopwatch and timer | Record laps while the stopwatch runs. For countdowns, pick a preset or set a duration up to `99:59:59`. Both keep running with the panel closed and reset when Waike exits. |
 | System tray | Click **+N** for the N apps hidden on this monitor. Run `waike --toggle tray` for all apps, with those already on the bar listed last. Set **Visible icons** to 0 to open the full list from the tray button. |
 | Tray icon order | Right-click **+N** or the tray button, or open **Settings → Modules → System tray**. Drag **Priority** apps or use the arrows to reorder them. **Auto** apps fill spare slots in registration order. **Hide** keeps icons in the list only. |
 | Tray menus | Right-click a tray icon or select an app in the tray list and press **→**. Use **↑/↓** to select, **→** to enter a submenu and **Enter** to activate an item. Checkboxes and radio buttons keep the menu open. Press **←** or **Esc** to go back one level or close the menu. |
@@ -229,7 +229,9 @@ Run `waike --lock` to start a standalone foreground locker, even without the she
 
 Test unlocking before enabling sleep on a new PAM stack. Reloading or quitting the shell leaves the locker running. A crashed locker leaves niri locked. [The example binding](examples/niri.kdl) lets **Super+Alt+L** start a replacement while locked. You can also run `waike --lock` as the same user from a TTY with the original `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`. The replacement still requires authentication.
 
-The defaults below are editable in **Settings → Services**. Each timeout measures seconds since the last input, from 0 to 7200. Zero disables that timer. [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) respects compositor idle inhibitors. Display-off and wake use niri IPC. Automatic suspend is off by default.
+Under **Settings → Services → Idle and sleep**, select a preset or choose **Custom** to set a duration to the second. Drag, scroll or type two digits per wheel. Presets apply immediately. Custom times apply when saved. The timeline groups simultaneous actions and shows the order they trigger. An empty lock or suspend command disables the corresponding timer. Select the warning to open the command setting.
+
+Each timeout measures seconds since the last input, from 0 to 359999 (`99:59:59`). Zero disables that timer. [ext-idle-notify-v1](https://wayland.app/protocols/ext-idle-notify-v1) respects compositor idle inhibitors. Display-off and wake use niri IPC. Automatic suspend is off by default.
 
 ```toml
 [idle]

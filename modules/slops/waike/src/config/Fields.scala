@@ -431,13 +431,15 @@ object Fields {
   private def idle[A](key: String, codec: Codec[A])(get: IdleSettings => A)(
       put: (IdleSettings, A) => IdleSettings
   ) = service("idle." + key, codec)(s => get(s.idle))((s, v) => s.copy(idle = put(s.idle, v)))
-  val idleLock = idle("lock_seconds", number(Limits.idleSeconds))(_.lockSeconds)((s, v) =>
+  val idleLock = idle("lock_seconds", number(Limits.durationSeconds))(_.lockSeconds)((s, v) =>
     s.copy(lockSeconds = v)
   )
   val idleOff =
-    idle("off_seconds", number(Limits.idleSeconds))(_.offSeconds)((s, v) => s.copy(offSeconds = v))
-  val idleSuspend = idle("suspend_seconds", number(Limits.idleSeconds))(_.suspendSeconds)((s, v) =>
-    s.copy(suspendSeconds = v)
+    idle("off_seconds", number(Limits.durationSeconds))(_.offSeconds)((s, v) =>
+      s.copy(offSeconds = v)
+    )
+  val idleSuspend = idle("suspend_seconds", number(Limits.durationSeconds))(_.suspendSeconds)(
+    (s, v) => s.copy(suspendSeconds = v)
   )
   val lockBeforeSleep =
     idle("lock_before_sleep", boolean)(_.lockBeforeSleep)((s, v) => s.copy(lockBeforeSleep = v))

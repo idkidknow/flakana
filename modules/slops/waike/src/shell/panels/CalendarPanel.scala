@@ -1,5 +1,6 @@
 package waike.shell.panels
 
+import waike.config.Limits
 import waike.shell.*
 import waike.shell.Message.*
 import waike.shell.ClockAction.*
@@ -220,26 +221,6 @@ private final class CalendarPanel(ctx: PanelView) {
     )
   }
 
-  private def digits(id: String, value: Int, max: Int)(
-      update: Int => ClockAction
-  ): View[Message] =
-    widgets.numberWheel(id, value, max, if (narrow) 25 else 31)(n => Time(update(n))).grow()
-
-  private def wheels(columns: View[Message]*): View[Message] = {
-    val inset = if (columns.size == 2) ((width - 2 * pad - 224) / 2).max(8) else 8f
-    val items = columns.toVector.flatMap(col => Vector(separator, col)).tail
-    card(
-      row(6)(items*).pad(inset, 4).height(if (dense) 102 else 110).behind { (c, r, _) =>
-        c.rect(r.center(r.w - 16, NumberWheel.band), p.accent.opacity(.16f), 10)
-      }
-    )
-  }
-
-  private def separator = paint(12, 32) { (c, r, _) =>
-    c.circle(r.cx, r.cy - 5, 1.8f, p.muted)
-    c.circle(r.cx, r.cy + 5, 1.8f, p.muted)
-  }.width(12)
-
   private def field(id: String, value: String, hint: String, limit: Int)(
       update: String => ClockAction
   ): View[Message] =
@@ -255,9 +236,10 @@ private final class CalendarPanel(ctx: PanelView) {
   private def alarmEditor(a: Alarm): View[Message] = {
     val hour = a.minute / 60
     val minute = a.minute % 60
-    val picker = wheels(
-      digits("hour", hour, 24)(h => AlarmTime(h * 60 + minute)),
-      digits("minute", minute, 60)(m => AlarmTime(hour * 60 + m)),
+    val size = if (narrow) 25f else 31f
+    val picker = widgets.timeWheels(((width - 2 * pad - 224) / 2).max(8), dense)(
+      widgets.numberWheel("hour", hour, 24, size)(h => Time(AlarmTime(h * 60 + minute))).grow(),
+      widgets.numberWheel("minute", minute, 60, size)(m => Time(AlarmTime(hour * 60 + m))).grow(),
     )
     val next = a.schedule(state.clock).next.get
     val day = words.relativeDay(next / 1440, state.clock)
@@ -423,21 +405,14 @@ private final class CalendarPanel(ctx: PanelView) {
     val left = t.left(time.sampled)
     val presets = Vector(1, 3, 5, 10, 15, 30)
     val controls = if (t.idle) {
-      val h = t.seconds / 3600
-      val m = t.seconds / 60 % 60
-      val s = t.seconds % 60
-      val picker = wheels(
-        digits("hour", h, 24)(v => Duration(t.seconds + (v - h) * 3600)),
-        digits("minute", m, 60)(v => Duration(t.seconds + (v - m) * 60)),
-        digits("second", s, 60)(v => Duration(t.seconds + v - s)),
-      )
-      val units = row(6)(
-        label(words("Hours", "时"), small, p.muted, Align.Center).grow(),
-        box(12, 0),
-        label(words("Minutes", "分"), small, p.muted, Align.Center).grow(),
-        box(12, 0),
-        label(words("Seconds", "秒"), small, p.muted, Align.Center).grow(),
-      ).pad(8, 0)
+      val picker = widgets.durationPicker(
+        t.seconds,
+        Limits.durationHourCount,
+        if (narrow) 25 else 31,
+        dense,
+        (words("Hours", "时"), words("Minutes", "分"), words("Seconds", "秒")),
+        small,
+      )(v => Time(Duration(v)))
       val shortcuts = row(4)(presets.map { n =>
         val active = t.seconds == n * 60
         widgets
@@ -453,7 +428,7 @@ private final class CalendarPanel(ctx: PanelView) {
       }*).height(34)
       column(10)(
         space,
-        column(5)(units, picker),
+        picker,
         shortcuts,
         space,
       )
@@ -468,7 +443,10 @@ private final class CalendarPanel(ctx: PanelView) {
         val at = finish.clock
         val caption =
           if (finish.date == state.clock.date) words(s"Ends $at", s"$at 结束")
-          else words(s"Tomorrow $at", s"明天 $at 结束")
+          else {
+            val day = words.relativeDay(finish.date.toEpochDay, state.clock)
+            words(s"$day $at", s"$day $at 结束")
+          }
         label(caption, small, p.muted, Align.Center)
       }
       val face = Vector(

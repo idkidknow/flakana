@@ -98,7 +98,7 @@ favorites = [] # Desktop IDs such as ["termi.desktop", "firefox.desktop"]
 # keywords = ["project", "work"]
 
 [idle]
-# Per-seat inactivity in seconds, 0 disables a timer (0..7200).
+# Per-seat inactivity in seconds (0..359999, up to 99:59:59). Zero disables a timer.
 lock_seconds = 300
 off_seconds = 600
 suspend_seconds = 0

@@ -138,6 +138,24 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       snap("rule")
       ctrl("z")
       eventually("undo creation removes the rule")(!local.obj.contains("notifications.rules"))
+      find("idle.lock_seconds")
+      snap("idle")
+      key("Return")
+      snap("idle-presets")
+      // Move from 5 minutes through the remaining presets to the custom picker.
+      for (_ <- 1 to 6) key("Down")
+      key("Return")
+      pause(300)
+      key("Left")
+      run("wtype", "-s", "90", "995959")
+      snap("idle-custom")
+      assert(!local.obj.contains("idle.lock_seconds"))
+      key("Return")
+      eventually("custom idle timeout applies on save") {
+        value(local, "idle.lock_seconds").contains(ujson.Num(359999))
+      }
+      ctrl("z")
+      eventually("one undo restores the original timeout")(!local.obj.contains("idle.lock_seconds"))
       checkImages()
       eventually("selecting the same transition explicitly keeps it independent") {
         outputs.obj.get(primary).flatMap(value(_, "wallpaper.transitions")).contains(Arr("ink"))
@@ -666,7 +684,8 @@ duration_ms = 2500
     assert(disk.contains("[OK] Wayland") && disk.contains("[OK] Notification server"))
     showSettings()
     click(140, 600)
-    click(410, 290)
+    snap("services")
+    click(410, 555)
     // A fresh Ctrl+C can replace the selection while wl-paste is still requesting it.
     // Read the previous attempt before asking for another copy.
     eventually("diagnostic report includes folded rows and notification ownership") {

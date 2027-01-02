@@ -59,14 +59,17 @@ class PowerSuite extends FunSuite {
     val s = Settings.parse("""[idle]
 lock_seconds = 1
 off_seconds = 0
-suspend_seconds = 7200
+suspend_seconds = 359999
 lock_before_sleep = false
 """)
     assert(!s.services.idle.lockBeforeSleep)
-    assertEquals(IdleAction.timers(s), List(IdleAction.Lock -> 1, IdleAction.Suspend -> 7200))
+    assertEquals(IdleAction.timers(s), List(IdleAction.Lock -> 1, IdleAction.Suspend -> 359999))
     assertEquals(IdleAction.timers(s.copy(commands = Commands(lock = Nil, suspend = Nil))), Nil)
-    for (n <- List("-1", "7201", "1.2", "true"))
-      intercept[IllegalArgumentException](Settings.parse(s"[idle]\nlock_seconds = $n"))
+    for {
+      field <- List("lock_seconds", "off_seconds", "suspend_seconds")
+      n <- List("-1", "360000", "1.2", "true")
+    }
+      intercept[IllegalArgumentException](Settings.parse(s"[idle]\n$field = $n"))
     assert(Settings().services.idle.lockBeforeSleep)
     assertEquals(Settings().services.idle.suspendSeconds, 0)
     assertEquals(

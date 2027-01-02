@@ -8,7 +8,7 @@ import fs2.concurrent.SignallingRef
 import java.nio.file.Path
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
-import waike.config.{PreferenceStore, Preferences, Services, Settings}
+import waike.config.{Fields, PreferenceStore, Preferences, Services, Settings}
 import waike.desktop.{
   Action,
   Applications,
@@ -483,12 +483,18 @@ private[waike] final class Session private (
       case Event.Capabilities(unavailable) => IO { state = state.copy(unavailable = unavailable) }
       case Event.Failed(title, error) => failure(title, error)
       case Event.Time(clock) => IO { state = state.copy(clock = clock) }
-      case Event.Sample(machine) =>
+      case Event.Sample(machine, sampledLight) =>
         IO {
+          if (sampledLight)
+            state = state.integrationSample(Fields.brightness, machine.light.nonEmpty)
           report(observed.copy(machine = machine))
           state = state.copy(history = (state.history :+ machine).takeRight(Machine.historyLimit))
         }
-      case Event.Sound(audio) => IO(report(observed.copy(audio = audio)))
+      case Event.Sound(audio) =>
+        IO {
+          state = state.integrationSample(Fields.audio, audio.devices.nonEmpty)
+          report(observed.copy(audio = audio))
+        }
       case Event.Ranking(ranking) =>
         IO {
           state.popup.filter(_.panel == Panel.Performance).foreach { popup =>
@@ -496,7 +502,10 @@ private[waike] final class Session private (
           }
         }
       case Event.Light(level) =>
-        IO(report(observed.copy(machine = observed.machine.copy(light = level))))
+        IO {
+          state = state.integrationSample(Fields.brightness, level.nonEmpty)
+          report(observed.copy(machine = observed.machine.copy(light = level)))
+        }
       case Event.NetworkRequest(token, problem) =>
         state.popup.filter(_.network.pending.exists(_._1 == token)) match {
           case Some(p) =>
@@ -513,7 +522,11 @@ private[waike] final class Session private (
               )
           case None => IO.unit
         }
-      case Event.Network(network) => IO(report(observed.copy(network = network)))
+      case Event.Network(network) =>
+        IO {
+          state = state.integrationSample(Fields.network, network.nonEmpty)
+          report(observed.copy(network = network))
+        }
       case Event.Applied(seq) => IO(feedback.applied(seq, System.nanoTime()))
       case Event.Apps(apps) =>
         IO {
@@ -593,7 +606,7 @@ private[waike] object Session {
     case Time(clock: LocalClock)
     case Windows(desktop: Desktop)
     case KeyboardLight(event: KeyboardBacklight.Event)
-    case Sample(machine: Machine)
+    case Sample(machine: Machine, sampledLight: Boolean)
     case Ranking(ranking: Processes.Ranking)
     case Sound(audio: Audio)
     case Network(network: Option[NetworkInfo])
@@ -679,7 +692,7 @@ private[waike] object Session {
   private def sample(options: Services, box: Mailbox): IO[Unit] = {
     val sampler = new SystemInfo.Sampler(options)
     val update = sampler.machine
-      .flatMap(m => box.publish(Event.Sample(m)))
+      .flatMap(m => box.publish(Event.Sample(m, options.brightness)))
       .handleErrorWith(e => box.publish(Event.Failed("System monitor unavailable", e)))
     (update *> IO.sleep(options.refresh.seconds)).foreverM
   }

@@ -20,47 +20,6 @@ private[preferences] object SystemPages {
 private[preferences] final class SystemPages(form: Form) {
   import form.*
 
-  def services: View[Edit] = {
-    scroll(
-      column(gap)(
-        group(
-          link(
-            "notifications-settings",
-            Icons.bell,
-            words("Notifications", "通知"),
-            Navigate(Page.Notifications),
-          ),
-          link(
-            "osd-settings",
-            Icons.monitor,
-            words("On-screen display", "屏显提示"),
-            Navigate(Page.Osd),
-          ),
-          link("diagnostics", Icons.pulse, words("System diagnostics", "系统诊断"), Diagnose),
-        ),
-        column(8)(
-          section(Catalog.integrations(words)),
-          group(
-            toggle(Fields.tray),
-            toggle(Fields.audio),
-            toggle(Fields.brightness),
-            toggle(Fields.network),
-            toggle(Fields.media),
-          ),
-        ),
-        column(8)(
-          section(Catalog.idle(words)),
-          group(
-            toggle(Fields.lockBeforeSleep),
-            number(Fields.idleLock, Limits.idleSeconds, step = 30),
-            number(Fields.idleOff, Limits.idleSeconds, step = 30),
-            number(Fields.idleSuspend, Limits.idleSeconds, step = 30),
-          ),
-        ),
-      )
-    )
-  }
-
   private def lockWarning: Option[View[Edit]] = Option.when(editor.affectedDisplays.nonEmpty) {
     val names = editor.affectedDisplays.mkString(", ")
     val hint = words(

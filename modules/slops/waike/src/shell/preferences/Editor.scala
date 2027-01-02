@@ -65,6 +65,7 @@ object Page {
 enum Pane {
   case Details, Outline, Search, Wallpapers, Folders, Colors, Scenes, Effects, Diagnostics
   case Profiles
+  case IdleTime(field: Field[Int], seconds: Int)
   case Rule(target: Either[NotificationRule, Int], source: Option[String])
   case Changes(scope: String)
   case Locks(display: Option[String])
@@ -74,7 +75,7 @@ enum Pane {
   case Palette(draft: PaletteDraft)
 
   def isDraft: Boolean = this match {
-    case Input(_, _) | Command(_) | Palette(_) | Colors | Scenes | Folders => true
+    case Input(_, _) | IdleTime(_, _) | Command(_) | Palette(_) | Colors | Scenes | Folders => true
     case _ => false
   }
 }
@@ -84,6 +85,11 @@ final class Visit
 enum NoticeTab { case General, Rules }
 object NoticeTab {
   val ruleKeys = Set(Fields.notificationRules.key, Fields.mutedApps.key)
+}
+enum ServiceTab { case Integrations, Idle }
+object ServiceTab {
+  val timers = Vector(Fields.idleLock, Fields.idleOff, Fields.idleSuspend)
+  val idleKeys = timers.map(_.key).toSet + Fields.lockBeforeSleep.key
 }
 enum OsdTab { case Display, Sources, Custom }
 
@@ -98,6 +104,7 @@ final case class Location(
     ruleQuery: String = "",
     noticeTab: NoticeTab = NoticeTab.General,
     pickingRule: Boolean = false,
+    serviceTab: ServiceTab = ServiceTab.Integrations,
     osdTab: OsdTab = OsdTab.Display,
 )
 
@@ -118,6 +125,7 @@ enum Diagnosis {
 
 final case class CopyFeedback(target: CopyTarget, ok: Boolean, until: Long)
 enum SettingsMenu(val anchor: MenuAnchor) {
+  case IdleTime(field: Field[Int], at: MenuAnchor) extends SettingsMenu(at)
   case Inheritance(field: Field[?], at: MenuAnchor) extends SettingsMenu(at)
   case Placement(module: Module, at: MenuAnchor) extends SettingsMenu(at)
   case Displays(at: MenuAnchor) extends SettingsMenu(at)
@@ -166,6 +174,9 @@ enum Edit {
   case RemoveTrack(image: Background)
   case Step(delta: Int)
   case ReplayTransition
+  case ShowServiceTab(tab: ServiceTab)
+  case CustomIdle(field: Field[Int])
+  case SetIdleTime(seconds: Int)
   case ShowOsdTab(tab: OsdTab)
   case SelectOsdSample(source: BuiltinSource)
   case PreviewOsd(source: BuiltinSource)
@@ -231,6 +242,7 @@ final case class Editor(
     previewAt: Long = 0L,
     previewStyle: Option[Transition] = None,
     previewSeed: Float = .37f,
+    serviceTab: ServiceTab = ServiceTab.Integrations,
     osdTab: OsdTab = OsdTab.Display,
     osdSample: BuiltinSource = LevelSource.Speaker,
     composer: OsdComposer = OsdComposer(),
@@ -327,6 +339,7 @@ final case class Editor(
     if (!diagnosis.pending.contains(token)) this
     else
       copy(diagnosis = result.fold[Diagnosis](Diagnosis.Failed)(Diagnosis.Complete(_, Set.empty)))
+  def showingIdle: Boolean = isPage(Page.Services) && serviceTab == ServiceTab.Idle
   def showingRules: Boolean = isPage(Page.Notifications) && noticeTab == NoticeTab.Rules
   def showingNotifications: Boolean = isPage(Page.Notifications) && noticeTab == NoticeTab.General
   def selectedRule: Option[Int] = pane match {
@@ -359,6 +372,9 @@ final case class Editor(
       filter = to.filter,
       highlighted = to.highlighted,
       appFilter = to.appFilter,
+      serviceTab =
+        if (to.page == Page.Services && focus.exists(ServiceTab.idleKeys)) ServiceTab.Idle
+        else to.serviceTab,
       osdTab =
         if (to.page == Page.Osd && Fields.osdSources.exists(f => focus.contains(f.key)))
           OsdTab.Sources
@@ -400,6 +416,7 @@ final case class Editor(
             ruleQuery,
             noticeTab,
             pickingRule,
+            serviceTab,
             osdTab,
           )
         (trail :+ here).takeRight(64)
@@ -421,6 +438,8 @@ final case class Editor(
 
   def tab: Page = Page.values((page.ordinal + 1) % Page.values.length)
   def resetFields: Vector[Field[?]] = pane match {
+    case Pane.Details if page == Page.Services =>
+      page.fields(output).filter(f => ServiceTab.idleKeys(f.key) == showingIdle)
     case Pane.Details if page == Page.Notifications =>
       page.fields(output).filter(f => NoticeTab.ruleKeys(f.key) == showingRules)
     case Pane.Customize(m) => Page.moduleFields(Fields.output(output), m)
@@ -573,7 +592,18 @@ final case class Editor(
           )
       }
     }
+    def editableTimer(f: Field[Int]) =
+      showingIdle && ServiceTab.timers.contains(f) && !f.locked(values)
     val updated = event match {
+      case ShowServiceTab(tab) if isPage(Page.Services) && serviceTab != tab =>
+        copy(serviceTab = tab, reveal = None, merging = None)
+      case CustomIdle(field) if editableTimer(field) =>
+        enter(Pane.IdleTime(field, field.get(values)))
+      case SetIdleTime(seconds) =>
+        pane match {
+          case Pane.IdleTime(f, _) if f.accepts(seconds) => copy(pane = Pane.IdleTime(f, seconds))
+          case _ => this
+        }
       case ShowOsdTab(tab) if isPage(Page.Osd) =>
         copy(osdTab = tab, reveal = None, merging = None)
       case SelectOsdSample(source) if isPage(Page.Osd) => copy(osdSample = source)
@@ -591,6 +621,7 @@ final case class Editor(
         }
       case OpenMenu(menu) =>
         val allowed = menu match {
+          case SettingsMenu.IdleTime(field, _) => editableTimer(field)
           case SettingsMenu.Placement(_, _) =>
             isPage(Page.Modules) && !fields.groups.locked(values)
           case SettingsMenu.Inheritance(field, _) =>
@@ -616,6 +647,8 @@ final case class Editor(
       case Submit =>
         pane match {
           case Pane.Input(t, s) if t.valid(s, values, output) => submit(t, s)
+          case Pane.IdleTime(f, seconds) if !f.locked(values) =>
+            back.remember(f.set(values, seconds), None, now)
           case Pane.Command(d) if d.valid => back.remember(d.commit(values), None, now)
           case _ => this
         }

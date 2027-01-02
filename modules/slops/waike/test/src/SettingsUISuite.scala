@@ -127,6 +127,190 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
+  test("service tabs keep their own reset scope and route settings search to the right controls") {
+    val h = new Harness(cfg = base.copy(gui = GuiSettings(fixed = Set("idle.off_seconds"))))
+    h.click("page-services")
+    assert(h.sheet.bounds("notifications-settings").isEmpty)
+    h.click("edit-services.media")
+    h.click("services-tab-Idle")
+    assert(h.editor.showingIdle)
+    assert(h.sheet.bounds("diagnostics").isEmpty)
+    h.click("edit-idle.off_seconds")
+    assert(h.editor.popupMenu.isEmpty)
+    h.edit(Edit.CustomIdle(Fields.idleOff))
+    assert(h.editor.showingIdle)
+    h.click("edit-idle.lock_seconds")
+    h.sheet.reveal("idle-option-900")
+    h.click("idle-option-900")
+    assertEquals(h.state.settings.services.idle.lockSeconds, 900)
+    h.click("reset-page")
+    assertEquals(h.state.settings.services.idle.lockSeconds, 300)
+    assert(!h.state.settings.services.media)
+    h.key(Key.Undo)
+    h.click("services-tab-Integrations")
+    h.click("reset-page")
+    assert(h.state.settings.services.media)
+    assertEquals(h.state.settings.services.idle.lockSeconds, 900)
+    h.find("idle.lock_before_sleep")
+    assert(h.editor.showingIdle)
+    assertEquals(h.sheet.focused, Some("edit-idle.lock_before_sleep"))
+    h.find("services.network")
+    assertEquals(h.sheet.focused, Some("edit-services.network"))
+    h.key(Key.AltLeft)
+    h.key(Key.AltLeft)
+    assert(h.editor.showingIdle)
+    assertEquals(h.sheet.focused, Some("edit-idle.lock_before_sleep"))
+  }
+
+  test("idle timers sort by duration, combine simultaneous actions and turn off independently") {
+    val h = new Harness()
+    h.click("page-services")
+    h.click("services-tab-Idle")
+    def choose(f: Field[Int], n: Int) = {
+      h.click("edit-" + f.key)
+      h.sheet.reveal("idle-option-" + n)
+      h.click("idle-option-" + n)
+    }
+    assert(h.bounds("idle-stop-300").x < h.bounds("idle-stop-600").x)
+    choose(Fields.idleOff, 30)
+    assert(h.bounds("idle-stop-30").x < h.bounds("idle-stop-300").x)
+    val joint = h.bounds("idle-stop-300")
+    choose(Fields.idleSuspend, 300)
+    assertEquals(h.state.settings.services.idle, IdleSettings(300, 30, 300))
+    assertEquals(h.bounds("idle-stop-300"), joint)
+    for (f <- Vector(Fields.idleLock, Fields.idleOff, Fields.idleSuspend)) choose(f, 0)
+    h.bounds("idle-empty")
+    assert(h.state.settings.services.idle.lockBeforeSleep)
+  }
+
+  test("idle presets and custom times support keyboard entry on short and wide screens") {
+    for (size <- Vector(Size(320, 360), Size(420, 560), full)) {
+      val h = new Harness(size)
+      h.find("idle.lock_seconds")
+      val field = "edit-idle.lock_seconds"
+      assertEquals(h.sheet.focused, Some(field))
+      h.key(Key.Enter)
+      assertEquals(h.sheet.focused, Some("idle-option-300"))
+      h.key(Key.Down)
+      h.key(Key.Enter)
+      assertEquals(h.sheet.focused, Some(field))
+      assertEquals(h.state.settings.services.idle.lockSeconds, 600)
+      h.key(Key.Enter)
+      h.sheet.reveal("idle-custom")
+      val item = h.bounds("idle-custom")
+      assert(item.y >= 0 && item.bottom <= h.screen.panelBounds.h, s"$size: $item")
+      h.click("idle-custom")
+      assertEquals(h.sheet.focused, Some("minute"))
+      h.key(Key.Text("0"))
+      h.key(Key.Text("3"))
+      assertEquals(h.sheet.focused, Some("second"))
+      h.key(Key.Text("1"))
+      h.key(Key.Text("7"))
+      assertEquals(h.editor.pane, Pane.IdleTime(Fields.idleLock, 197))
+      assertEquals(h.state.settings.services.idle.lockSeconds, 600)
+      h.key(Key.Enter)
+      assert(h.editor.showingIdle)
+      assertEquals(h.sheet.focused, Some(field))
+      assertEquals(h.state.settings.services.idle.lockSeconds, 197)
+      h.key(Key.Enter)
+      assertEquals(h.sheet.focused, Some("idle-custom"))
+      h.key(Key.Enter)
+      h.sheet.requestFocus("hour", showRing = true)
+      h.key(Key.Down)
+      assertEquals(h.editor.pane, Pane.IdleTime(Fields.idleLock, 99 * 3600 + 197))
+      h.click("cancel-draft")
+      assertEquals(h.state.settings.services.idle.lockSeconds, 197)
+      h.key(Key.Enter)
+      h.key(Key.Enter)
+      h.key(Key.Left)
+      "995959".foreach(c => h.key(Key.Text(c.toString)))
+      assertEquals(h.editor.pane, Pane.IdleTime(Fields.idleLock, 359999))
+      h.edit(Edit.SetIdleTime(360000))
+      assertEquals(h.editor.pane, Pane.IdleTime(Fields.idleLock, 359999))
+      h.key(Key.Enter)
+      assertEquals(h.state.settings.services.idle.lockSeconds, 359999)
+      h.key(Key.Undo)
+      assertEquals(h.state.settings.services.idle.lockSeconds, 197)
+      h.key(Key.Undo)
+      assertEquals(h.state.settings.services.idle.lockSeconds, 600)
+    }
+  }
+
+  test("a fling changes the idle draft after release without applying intermediate values") {
+    val h = new Harness()
+    h.find("idle.suspend_seconds")
+    h.edit(Edit.CustomIdle(Fields.idleSuspend))
+    val r = h.bounds("second")
+    val start = h.time
+    h.sheet.move(Point(r.cx, r.cy), start)
+    h.sheet.press(PointerButton.Primary, start).foreach(h.emit)
+    h.sheet.move(Point(r.cx, r.cy + 35), start + 40000000L).foreach(h.emit)
+    h.sheet.release(PointerButton.Primary, start + 41000000L).foreach(h.emit)
+    assertEquals(h.editor.pane, Pane.IdleTime(Fields.idleSuspend, 1))
+    h.sheet.advanceWheel(start + 700000000L).foreach(h.emit)
+    val duration = h.editor.pane.asInstanceOf[Pane.IdleTime].seconds
+    assert(duration > 1)
+    assert(h.editor.undo.isEmpty)
+    h.click("save-draft")
+    assertEquals(h.state.settings.services.idle.suspendSeconds, duration)
+    h.key(Key.Undo)
+    assertEquals(h.state.settings.services.idle.suspendSeconds, 0)
+  }
+
+  test(
+    "idle warnings link to missing commands and reflect lock readiness without changing timers"
+  ) {
+    val cfg = base.copy(
+      commands = Commands(lock = Nil, suspend = Nil),
+      services = Services(idle = IdleSettings(300, 0, 600)),
+    )
+    val h = new Harness(cfg = cfg)
+    h.find("idle.lock_seconds")
+    h.bounds("idle-empty")
+    h.click("idle-suspend-warning")
+    assert(h.editor.isPage(Page.Actions))
+    assertEquals(h.sheet.focused, Some("edit-commands.suspend"))
+    h.key(Key.AltLeft)
+    h.click("idle-lock-warning")
+    assertEquals(h.sheet.focused, Some("edit-commands.lock"))
+    h.edit(Edit.Change(Fields.lock, List("custom-lock")))
+    h.key(Key.AltLeft)
+    assert(h.editor.showingIdle)
+    h.bounds("idle-lock-warning")
+    h.bounds("idle-stop-300")
+    h.click("edit-idle.lock_before_sleep")
+    assertEquals(h.sheet.bounds("idle-lock-warning"), None)
+    h.edit(Edit.Change(Fields.suspend, List("logind")))
+    assertEquals(h.sheet.bounds("idle-suspend-warning"), None)
+    h.bounds("idle-stop-600")
+    h.edit(Edit.Change(Fields.lock, List("swaylock")))
+    h.click("edit-idle.lock_before_sleep")
+    assertEquals(h.state.settings.services.idle, cfg.services.idle)
+    assertEquals(h.sheet.bounds("idle-lock-warning"), None)
+  }
+
+  test("service hints require a reading, disappear on recovery and never trigger diagnostics") {
+    val h = new Harness()
+    h.click("page-services")
+    for (f <- Vector(Fields.network, Fields.audio, Fields.brightness)) {
+      val normal = h.bounds(f.key).h
+      h.state = h.state.integrationSample(f, false)
+      h.layout()
+      assert(h.bounds(f.key).h > normal)
+      h.state = h.state.integrationSample(f, true)
+      h.layout()
+      assertEquals(h.bounds(f.key).h, normal)
+      h.state = h.state.integrationSample(f, false)
+      h.layout()
+      h.click("edit-" + f.key)
+      assert(!h.state.unavailableIntegrations(f))
+      h.state = h.state.integrationSample(f, false)
+      h.click("edit-" + f.key)
+      assertEquals(h.bounds(f.key).h, normal)
+      assertEquals(h.effects, Nil)
+    }
+  }
+
   test("each page fits the keyboard-grabbing sheet on compact, wide and fractional outputs") {
     for (
       size <- Vector(Size(320, 360), Size(420, 480), Size(680, 940), Size(780, 620), full);
@@ -1009,8 +1193,7 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Enter)
     assertEquals(h.editor.values.settings.favorites, Vector("firefox.desktop"))
     assert(h.effects.isEmpty)
-    h.click("page-services")
-    h.click("osd-settings")
+    h.click("page-osd")
     h.click("edit-osd.enabled")
     assert(!h.editor.values.settings.services.osd)
     assert(h.effects.isEmpty)
@@ -1288,7 +1471,7 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
-  test("compact OSD settings reveal sliders, respect locks and share the services switch") {
+  test("compact OSD settings reveal sliders, respect locks and keep their own switch") {
     val cfg = base.copy(gui = GuiSettings(fixed = Set("osd.width")))
     val h = new Harness(Size(420, 480), cfg)
     h.find("osd.duration_ms")
@@ -1305,7 +1488,8 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Enter)
     assert(!h.state.settings.services.osd)
     h.edit(Edit.Navigate(Page.Services))
-    h.click("osd-settings")
+    assertEquals(h.sheet.bounds("osd-settings"), None)
+    h.key(Key.AltLeft)
     h.click("edit-osd.enabled")
     assert(h.state.settings.services.osd)
   }

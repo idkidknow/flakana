@@ -431,6 +431,14 @@ private[waike] object Catalog {
     }
   }
 
+  def idleDuration(n: Int, words: Labels): String =
+    if (n == 0) words("Off", "关闭")
+    else if (n % 3600 == 0) words.hoursMinutes(n / 60)
+    else if (n >= 3600) waike.shell.ClockTools.duration(n)
+    else if (n % 60 == 0) words(s"${n / 60} min", s"${n / 60} 分钟")
+    else if (n < 60) words(s"$n s", s"$n 秒")
+    else words(s"${n / 60}m ${n % 60}s", s"${n / 60}分${n % 60}秒")
+
   def format(field: Field[?], p: Preferences, words: Labels): String = field.get(p) match {
     case v: Choice => valueName(v, words)
     case pool: Transitions =>
@@ -444,10 +452,7 @@ private[waike] object Catalog {
     case b: Boolean => if (b) words("On", "开启") else words("Off", "关闭")
     case n: Int =>
       field.key match {
-        case key if key.startsWith("idle.") =>
-          if (n == 0) words("Off", "关闭")
-          else if (n % 60 == 0) words(s"${n / 60} min", s"${n / 60} 分钟")
-          else words(s"$n s", s"$n 秒")
+        case key if key.startsWith("idle.") => idleDuration(n, words)
         case "theme.opacity" => s"$n%"
         case "osd.duration_ms" => s"$n ms"
         case "general.refresh_seconds" | "notifications.toast_seconds" => words(s"$n s", s"$n 秒")

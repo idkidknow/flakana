@@ -393,7 +393,7 @@ private final class Monitor(
       _ <- layers.traverse_(_.updateLayout(bar))
       _ <- IO { if (rail.size.h > 0) session.capacity(name, rail.size.h); layout() }
       _ <-
-        if (active.exists(_.panel == Panel.Calendar)) emit(screen.sheet.advanceWheel(now))
+        if (active.nonEmpty) emit(screen.sheet.advanceWheel(now))
         else IO.unit
       animate = backdrop.update(
         next,

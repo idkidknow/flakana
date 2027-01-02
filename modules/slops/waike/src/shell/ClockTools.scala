@@ -1,5 +1,6 @@
 package waike.shell
 
+import waike.config.Limits
 import waike.desktop.{LocalClock, NotificationSound}
 
 enum ClockPage {
@@ -204,7 +205,8 @@ private[waike] object ClockController {
         case Lap if view.page == WatchPage => watch(time.watch.lap(now))
         case ResetWatch if view.page == WatchPage && time.watch.start.isEmpty =>
           watch(Stopwatch())
-        case Duration(n) if view.page == Timer && time.timer.idle && n >= 0 && n < 86400 =>
+        case Duration(n)
+            if view.page == Timer && time.timer.idle && Limits.durationSeconds.contains(n) =>
           countdown(Countdown(n))
         case ToggleTimer if view.page == Timer => countdown(time.timer.toggle(now))
         case ResetTimer if view.page == Timer => countdown(Countdown(time.timer.seconds))

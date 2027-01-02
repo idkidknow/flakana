@@ -1,7 +1,7 @@
 package waike.shell
 
 import java.util.Locale
-import waike.config.{Background, Bar, Playlist, PlayOrder, Preferences, Settings, Theme}
+import waike.config.{Background, Bar, Field, Playlist, PlayOrder, Preferences, Settings, Theme}
 import waike.desktop.*
 import waike.shell.preferences.{Edit, Editor}
 import waike.desktop.bus.*
@@ -244,6 +244,7 @@ final case class Model(
     configPath: Option[String] = None,
     statePath: Option[String] = None,
     unavailable: Set[Power] = Set.empty,
+    unavailableIntegrations: Set[Field[Boolean]] = Set.empty,
     slides: Map[String, Slide] = Map.empty,
 ) {
   lazy val preferences: Preferences =
@@ -337,6 +338,16 @@ final case class Model(
     committed(saves.reload(preferences, loaded), notificationServer)
       .copy(saves = SaveState(Some(loaded)), reloadError = None)
 
+  // Only report a missing device or service after its own monitor has responded.
+  private[shell] def integrationSample(field: Field[Boolean], available: Boolean): Model = {
+    val missing = !available && field.get(preferences)
+    if (missing == unavailableIntegrations(field)) this
+    else
+      copy(unavailableIntegrations =
+        if (missing) unavailableIntegrations + field else unavailableIntegrations - field
+      )
+  }
+
   private[waike] def committed(prefs: Preferences, server: Boolean): Model = {
     val options = prefs.settings.services
     val muted =
@@ -357,6 +368,7 @@ final case class Model(
         else Inbox(quiet = inbox.quiet),
       items = if (options.tray) items else Vector.empty,
       info = info.enabled(options),
+      unavailableIntegrations = unavailableIntegrations.filter(_.get(prefs)),
       missingSink = missingSink.filter(_ => options.audio),
       missingSource = missingSource.filter(_ => options.audio),
       keyboardBacklightAvailable =
