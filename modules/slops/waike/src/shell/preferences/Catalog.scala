@@ -58,6 +58,7 @@ private[waike] object Catalog {
     "modules.tray_limit" -> Title("Visible icons", "常驻图标上限", Icons.apps),
     "modules.tray_size" -> Title("Icon size", "图标大小", Icons.apps),
     "modules.unread_count" -> Title("Unread count", "显示未读数", Icons.bell),
+    "modules.network_address" -> Title("Show IPv4 on hover", "悬停时显示 IPv4 地址", Icons.ethernet),
     "modules.show_network" -> Title("Network icon", "网络图标", Icons.wifi),
     "modules.show_volume" -> Title("Volume icon", "音量图标", Icons.speaker),
     "wallpaper.playlist" -> Title(
@@ -207,7 +208,12 @@ private[waike] object Catalog {
       "声音 音量 扬声器 麦克风 sound volume mic",
     ),
     "services.brightness" -> Title("Backlight controls", "背光控制", Icons.sun, "亮度 brightness"),
-    "services.network" -> Title("Network status", "网络状态", Icons.wifi, "无线 有线 wifi wi-fi ethernet"),
+    "services.network" -> Title(
+      "Network",
+      "网络",
+      Icons.ethernet,
+      "无线 有线 wifi wi-fi ethernet vpn ip",
+    ),
     "services.media" -> Title("Media controls", "媒体控制", Icons.music, "音乐 播放器 music mpris"),
     "general.language" -> Title("Language", "界面语言", Icons.globe, "中文 英文 English locale"),
     "general.refresh_seconds" -> Title(

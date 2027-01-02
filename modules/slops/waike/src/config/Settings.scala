@@ -90,6 +90,7 @@ final case class Bar(
     traySize: Int = 18,
     unreadCount: Boolean = false,
     showNetwork: Boolean = true,
+    networkAddress: Boolean = false,
     showVolume: Boolean = true,
     wallpaperPlaylist: Playlist = Playlist.default,
     wallpaperOrder: PlayOrder = PlayOrder.Sequential,

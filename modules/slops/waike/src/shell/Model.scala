@@ -44,7 +44,9 @@ enum Message {
   case OpenClock(page: ClockPage)
   case Time(action: ClockAction)
   case Adjust(control: Control)
-  case Wifi(edit: WifiEdit)
+  case Network(edit: NetworkEdit)
+  case CopyNetwork(id: String, value: String)
+  case CopyPrimaryIPv4
   case Playback(transport: Transport)
   case DoNotDisturb, Clear, LatestNotifications, NotificationSettings
   case ToggleGroup(group: String)
@@ -107,7 +109,7 @@ final case class Popup(
     inboxJump: Int = 0,
     noticeMenu: Option[Int] = None,
     editor: Option[Editor] = None,
-    wifi: WifiPicker = WifiPicker(),
+    network: NetworkPicker = NetworkPicker(),
     focus: Option[WindowFocus] = None,
     openGroup: Option[String] = None,
     processes: Option[Processes.Ranking] = None,
@@ -204,6 +206,8 @@ object Slide {
   }
 }
 
+final case class NetworkCopy(output: String, id: String, ok: Boolean, until: Long)
+
 final case class Model(
     settings: Settings,
     clock: LocalClock,
@@ -219,6 +223,7 @@ final case class Model(
     lastSound: Option[Long] = None,
     toastCapacity: Map[String, Int] = Map.empty,
     indicator: Option[Indicator] = None,
+    networkCopy: Option[NetworkCopy] = None,
     // A PipeWire default can briefly have no matching node during a device switch.
     missingSink: Option[String] = None,
     missingSource: Option[String] = None,

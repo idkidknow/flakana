@@ -57,6 +57,7 @@ private[preferences] final class ListPages(form: Form) {
       case Module.Status =>
         group(
           toggle(display.showNetwork),
+          toggle(display.networkAddress),
           toggle(display.showVolume),
           toggle(display.battery),
           toggle(display.light),

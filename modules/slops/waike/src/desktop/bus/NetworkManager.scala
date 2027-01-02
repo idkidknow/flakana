@@ -39,8 +39,8 @@ private[waike] object NetworkManager {
     result.get
   }
 
-  private def scan(bus: Bus, devices: Vector[WifiDevice]): IO[Unit] = {
-    def last(d: WifiDevice) = property(bus, d.path, wirelessApi, "LastScan")(_.long())
+  private def scan(bus: Bus, devices: Vector[InterfaceRef]): IO[Unit] = {
+    def last(d: InterfaceRef) = property(bus, d.path, wirelessApi, "LastScan")(_.long())
     val start = IO.blocking {
       require(devices.nonEmpty)
       devices.map { d =>
@@ -52,7 +52,7 @@ private[waike] object NetworkManager {
       }
     }
     // A successful RequestScan only means the request was accepted.
-    def waitFor(pending: Vector[(WifiDevice, Long)]): IO[Unit] =
+    def waitFor(pending: Vector[(InterfaceRef, Long)]): IO[Unit] =
       IO.sleep(400.millis) *> IO.blocking(pending.filter((d, t) => last(d) == t)).flatMap { rest =>
         if (rest.isEmpty) IO.unit else waitFor(rest)
       }
@@ -66,7 +66,7 @@ private[waike] object NetworkManager {
   private def join(bus: Bus, request: WifiJoin): (String, String) = {
     require(request.valid)
     request.point.foreach { p =>
-      require(WifiDiscovery.accessPoint(bus, p.device, p.path).exists(_.sameNetwork(p)))
+      require(NetworkDiscovery.accessPoint(bus, p.device, p.path).exists(_.sameNetwork(p)))
     }
     val username = fromCString(Gio.g_get_user_name())
     require(username.nonEmpty && !username.contains(':'))
@@ -105,13 +105,27 @@ private[waike] object NetworkManager {
   /** GetSettings omits secrets. Keep the other settings and their exact variant signatures,
    *  including IP routes, permissions and any agent ownership flags.
    */
-  private def update(bus: Bus, saved: WifiSaved, section: String, key: String, signature: String)(
+  private def update(
+      bus: Bus,
+      saved: WifiSaved | NetworkProfile,
+      section: String,
+      key: String,
+      signature: String,
+  )(
       value: Message => Unit
   ): Unit = {
-    bus.query(api, saved.path, connectionApi, "GetSettings")(_ => ()) { source =>
-      require(WifiDiscovery.readSettings(saved.path, source).contains(saved))
+    val path = saved match {
+      case w: WifiSaved => w.path
+      case p: NetworkProfile => p.path
+    }
+    bus.query(api, path, connectionApi, "GetSettings")(_ => ()) { source =>
+      val current = NetworkDiscovery.readSettings(path, source)
+      require(saved match {
+        case w: WifiSaved => current.wireless.contains(w)
+        case p: NetworkProfile => p.kind == LinkKind.Ethernet && p.uuid.nonEmpty && current == p
+      })
       source.rewind()
-      bus.call(api, saved.path, connectionApi, "Update") { target =>
+      bus.call(api, path, connectionApi, "Update") { target =>
         var changed = false
         target.group('a', "{sa{sv}}") {
           source.array {
@@ -148,6 +162,19 @@ private[waike] object NetworkManager {
     }
   }
 
+  private def activate(bus: Bus, profile: String, device: String): String =
+    bus.query(api, path, api, "ActivateConnection") { m =>
+      m.putString(profile, 'o')
+      m.putString(device, 'o')
+      m.putString("/", 'o')
+    }(_.read('o'))
+
+  private def ethernet(bus: Bus, ref: InterfaceRef): NetworkDevice = {
+    val current = NetworkDiscovery.device(bus, ref.path)
+    require(current.ref == ref && current.managed && current.kind == LinkKind.Ethernet)
+    current
+  }
+
   private def activated(bus: Bus, active: String): IO[Unit] = {
     def check: IO[Unit] =
       IO.blocking(property(bus, active, activeApi, "State")(_.unsigned())).flatMap {
@@ -159,19 +186,46 @@ private[waike] object NetworkManager {
   }
 
   // Never propagate D-Bus error text from a request containing credentials to logs or toasts.
-  def execute(command: WifiCommand): IO[Option[WifiError]] = {
-    import WifiCommand.*
+  def execute(command: NetworkCommand): IO[Option[NetworkError]] = {
+    import NetworkCommand.*
     val task = Bus.system.use { bus =>
       val operation = command match {
         case Scan(devices) => scan(bus, devices)
+        case Activate(p, device) =>
+          IO.blocking {
+            require(p.uuid.nonEmpty && NetworkDiscovery.settings(bus, p.path) == p)
+            device match {
+              case Some(ref) =>
+                val port = ethernet(bus, ref)
+                require(
+                  p.kind == LinkKind.Ethernet && port.carrier && port.available.contains(p.path)
+                )
+              case None => require(p.kind.tunnel)
+            }
+            activate(bus, p.path, device.fold("/")(_.path))
+          }.flatMap(activated(bus, _))
+        case Deactivate(ref, device) =>
+          IO.blocking {
+            val link = NetworkDiscovery.active(bus, ref.path, false, false).get
+            require(ref.uuid.nonEmpty && link.ref == ref)
+            device match {
+              case Some(port) =>
+                require(link.kind == LinkKind.Ethernet && ethernet(bus, port).active == ref.path)
+                // Suppress immediate automatic reconnection until the next manual activation.
+                bus.call(api, port.path, api + ".Device", "Disconnect")(_ => ())
+              case None =>
+                require(link.kind.tunnel)
+                bus.call(api, path, api, "DeactivateConnection")(_.putString(ref.path, 'o'))
+            }
+          }
+        case WiredAuto(p, enabled) =>
+          IO.blocking(update(bus, p, "connection", "autoconnect", "b")(_.putBool(enabled)))
         case Connect(p) =>
           IO.blocking {
-            require(WifiDiscovery.settings(bus, p.saved.path).exists(_.sameProfile(p.saved)))
-            bus.query(api, path, api, "ActivateConnection") { m =>
-              m.putString(p.saved.path, 'o')
-              m.putString(p.device.path, 'o')
-              m.putString("/", 'o')
-            }(_.read('o'))
+            require(
+              NetworkDiscovery.settings(bus, p.saved.path).wireless.exists(_.sameProfile(p.saved))
+            )
+            activate(bus, p.saved.path, p.device.path)
           }.flatMap(activated(bus, _))
         case Join(request) =>
           IO.blocking(join(bus, request)).flatMap { (profile, active) =>
@@ -193,26 +247,27 @@ private[waike] object NetworkManager {
           }
         case Forget(s) =>
           IO.blocking {
-            require(WifiDiscovery.settings(bus, s.path).contains(s))
+            require(NetworkDiscovery.settings(bus, s.path).wireless.contains(s))
             bus.call(api, s.path, connectionApi, "Delete")(_ => ())
           }
       }
-      operation.as(Option.empty[WifiError])
+      operation.as(Option.empty[NetworkError])
     }
     task.handleError { error =>
       val message = Option(error.getMessage).getOrElse("").toLowerCase(java.util.Locale.ROOT)
       Some(error match {
-        case SaveFailed => WifiError.Save
-        case _: java.util.concurrent.TimeoutException => WifiError.Timeout
+        case SaveFailed => NetworkError.Save
+        case _: java.util.concurrent.TimeoutException => NetworkError.Timeout
         case _ if message.contains("denied") || message.contains("not authorized") =>
-          WifiError.Denied
+          NetworkError.Denied
         case _ =>
           command match {
-            case Scan(_) => WifiError.Scan
-            case Disconnect(_) => WifiError.Disconnect
-            case Forget(_) => WifiError.Forget
-            case SetAuto(_, _) | SetPassword(_, _) => WifiError.Update
-            case _ => WifiError.Connection
+            case Scan(_) => NetworkError.Scan
+            case Disconnect(_) | Deactivate(_, _) => NetworkError.Disconnect
+            case Activate(_, _) => NetworkError.Activation
+            case Forget(_) => NetworkError.Forget
+            case SetAuto(_, _) | SetPassword(_, _) | WiredAuto(_, _) => NetworkError.Update
+            case _ => NetworkError.Connection
           }
       })
     }
@@ -220,27 +275,28 @@ private[waike] object NetworkManager {
 
   private case object SaveFailed extends RuntimeException
 
-  private def snapshot(bus: Bus, discovery: Option[WifiDiscovery]): IO[NetworkInfo] = IO.blocking {
-    var current = "/"
-    var wifi = false
-    var radio = false
-    var blocked = false
-    bus.query(api, path, properties, "GetAll")(_.put(api)) { m =>
-      m.fields {
-        case ("WirelessEnabled", "b") => radio = m.bool()
-        case ("WirelessHardwareEnabled", "b") => blocked = !m.bool()
-        case ("PrimaryConnection", "o") => current = m.read('o')
-        case ("PrimaryConnectionType", "s") => wifi = m.read() == wireless
+  private def snapshot(bus: Bus, discovery: Option[NetworkDiscovery]): IO[NetworkInfo] =
+    IO.blocking {
+      var current = "/"
+      var paths = Vector.empty[String]
+      var radio = false
+      var blocked = false
+      bus.query(api, path, properties, "GetAll")(_.put(api)) { m =>
+        m.fields {
+          case ("WirelessEnabled", "b") => radio = m.bool()
+          case ("WirelessHardwareEnabled", "b") => blocked = !m.bool()
+          case ("PrimaryConnection", "o") => current = m.read('o')
+          case ("ActiveConnections", "ao") => paths = m.strings('o')
+        }
       }
+      val links = (current +: paths).distinct.filterNot(_ == "/").flatMap { p =>
+        Try(NetworkDiscovery.active(bus, p, p == current, discovery.isDefined)).toOption.flatten
+      }
+      val inventory = discovery.map(_.snapshot(links, radio && !blocked))
+      NetworkInfo(radio, blocked, current, links, inventory)
     }
-    val label =
-      if (current == "/") ""
-      else Try(property(bus, current, activeApi, "Id")(_.read().take(128))).getOrElse("")
-    val choices = discovery.filter(_ => radio && !blocked).map(_.snapshot())
-    NetworkInfo(label, wifi, radio, blocked, choices)
-  }
 
-  private def changes(bus: Bus, fd: Readiness, discovery: Option[WifiDiscovery]): IO[Unit] = {
+  private def changes(bus: Bus, fd: Readiness, discovery: Option[NetworkDiscovery]): IO[Unit] = {
     def drain = IO {
       var dirty = false
       var left = 64
@@ -267,13 +323,21 @@ private[waike] object NetworkManager {
       ready <- bus.watch
     } yield (bus, ready)
     val stream = Stream.resource(connection).flatMap { (bus, ready) =>
-      val discovery = Option.when(details)(new WifiDiscovery(bus))
+      val discovery = Option.when(details)(new NetworkDiscovery(bus))
       val subscribe = IO.blocking {
         val signal = s"type='signal',sender='$api'"
         val changed = s"$signal,interface='$properties',member='PropertiesChanged'"
         bus.subscribe(s"$changed,path='$path'")
+        List(activeApi, api + ".IP4Config")
+          .foreach(iface => bus.subscribe(s"$changed,arg0='$iface'"))
         if (details) {
-          List(api + ".Device", wirelessApi, activeApi, api + ".AccessPoint", api + ".IP4Config")
+          List(
+            api + ".Device",
+            api + ".Device.Wired",
+            wirelessApi,
+            api + ".AccessPoint",
+            api + ".IP6Config",
+          )
             .foreach(iface => bus.subscribe(s"$changed,arg0='$iface'"))
           List(wirelessApi, api + ".Settings", connectionApi, api)
             .foreach(iface => bus.subscribe(s"$signal,interface='$iface'"))

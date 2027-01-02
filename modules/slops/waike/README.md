@@ -83,10 +83,14 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Browse the notification center | Click the count beside an app to expand its group. **×** dismisses one notification. **Clear group** appears below the expanded list. While reading older messages, click the new notification count in the header to jump to the top. |
 | Control playback | In Quick settings, playback controls take the place of the input device when a player is available. Click the cover to open Media. On the bar, right-click the media icon to play or pause and scroll to change tracks. |
 | Adjust volume | Scroll over the speaker on the bar to adjust volume. Middle-click to mute or unmute. |
-| Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Quick settings. In Media, **Audio settings** opens Audio devices directly. Scanning for Wi-Fi requires an explicit refresh. |
+| Change devices | Right-click the speaker or network icon on the bar, or click the device or network name in Quick settings. In Media, **Audio settings** opens Audio devices directly. Middle-click the network icon to copy the primary IPv4 address. |
 | Change the wallpaper | In Quick settings, click the wallpaper arrows or focus the row and press **Left** or **Right** to cycle through this monitor’s playlist. Click the thumbnail or run `waike --toggle appearance` to open Appearance. Palette changes apply to all monitors. |
 
-From Audio devices, the nearby Wi-Fi list or Appearance, click the bottom-left arrow or press **Backspace** to return to Quick settings.
+From Audio devices, the Network overview or Appearance, click the bottom-left arrow or press **Backspace** to return to Quick settings.
+
+**Network** shows the primary connection and its local addresses first. Click an address row to copy it without the prefix length. Open a connection to see all addresses, gateways, DNS servers, default routes and adapter information. IPv4 and IPv6 can have separate default routes. The shield indicates an active tunnel. The bar tooltip hides IP addresses by default. Enable **Show IPv4 on hover** in the Status module or set `modules.network_address = true` to include the primary IPv4 address.
+
+On Ethernet the Wi-Fi list starts collapsed. Expand it to see nearby networks, saved profiles and the hidden network form. Waike only requests a scan on explicit refresh. The switch controls Wi-Fi alone.
 
 Hover over a bar icon to see its status. Linger a little longer to see available gestures. While you scroll, the tooltip shows only the status.
 
@@ -293,7 +297,7 @@ If the session bus starts late or restarts, the rail stays available and Waike r
 
 Audio uses PipeWire and WirePlumber. Waike runs `pw-dump`, `wpctl` and `pw-play` without D-Bus access so a stalled broker cannot block them during startup or shutdown.
 
-Brightness uses `brightnessctl` for internal backlights. NetworkManager controls Wi-Fi over the system bus. New connections start as temporary profiles and are saved for the current user after successful activation. Configure enterprise networks in NetworkManager first.
+Brightness uses `brightnessctl` for internal backlights. The Network panel uses NetworkManager on the system bus. It supports disconnecting and reconnecting Ethernet, switching saved profiles, changing Ethernet autoconnect, and starting and stopping configured VPN and WireGuard connections. New Wi-Fi connections start as temporary profiles and are saved for the current user after successful activation. Use a dedicated NetworkManager tool for enterprise authentication, VPN credentials, static addresses and routes.
 
 ## Development
 

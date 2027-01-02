@@ -16,6 +16,7 @@ private[waike] final class Screen(
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private val settingsPositions = new preferences.SettingsPanel.Positions
   private var inboxArrivals = Set.empty[Int]
+  private var networkOffset = 0f
   val toast = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private var last = Option.empty[Popup]
   private var previous = Option.empty[Model]
@@ -163,7 +164,7 @@ private[waike] final class Screen(
     a.apps != b.apps || a.time.timer.running != b.time.timer.running ||
     a.popup.isDefined != b.popup.isDefined || popup(a) != popup(
       b
-    ) || left.machine.battery != right.machine.battery || left.network != right.network ||
+    ) || left.machine.battery != right.machine.battery || left.network != right.network || a.networkCopy != b.networkCopy ||
     left.sound != right.sound || left.track != right.track ||
     (showStats(b) && (left.machine.cpu != right.machine.cpu ||
       left.machine.memory.percent != right.machine.memory.percent))
@@ -205,6 +206,7 @@ private[waike] final class Screen(
     if (recolor) theme = state.theme
     val current = state.popup.filter(_.output == name)
     if (!current.exists(_.panel == Panel.Notifications)) inboxArrivals = Set.empty
+    if (!current.exists(_.panel == Panel.Network)) networkOffset = 0f
     val position =
       settingsPositions.leaving(sheet, last.flatMap(_.editor), current.flatMap(_.editor))
     if (over.contains(rail) && state.popup.nonEmpty) hideHint()
@@ -238,12 +240,38 @@ private[waike] final class Screen(
         val oldSize = frame.size
         val sameHub = popup.panel.inHub && last.exists(_.panel.inHub)
         val prior = Option.when(!resized && (sameHub || last.exists(_.panel == popup.panel)))(frame)
-        val anchors = if (inbox) inboxAnchors(state, popup) else Vector.empty
+        val network = popup.panel == Panel.Network && popup.network.page == NetworkPage.Overview
+        val wasNetworkOverview =
+          last.exists(p => p.panel == Panel.Network && p.network.page == NetworkPage.Overview)
+        if (wasNetworkOverview && !network && popup.panel == Panel.Network)
+          networkOffset = sheet.scrollOffset("networks")
+        // Signal strength changes and scans must not move the panel or the first visible row.
+        val stable = network && wasNetworkOverview && last.exists(p =>
+          p.network.wireless == popup.network.wireless &&
+            p.network.interfaces == popup.network.interfaces && p.network.tunnels == popup.network.tunnels
+        ) &&
+          before
+            .flatMap(_.info.network)
+            .exists(old =>
+              state.info.network.exists(n =>
+                old.inventory.isDefined && old.radio == n.radio && old.blocked == n.blocked &&
+                  old.primaryPath == n.primaryPath && old.links.map(_.ref) == n.links.map(_.ref) &&
+                  old.inventory.map(_.devices.map(_.ref)) == n.inventory.map(_.devices.map(_.ref))
+              )
+            )
+        val anchors =
+          if (inbox) inboxAnchors(state, popup)
+          else if (stable && sheet.scrollOffset("networks") > 0)
+            sheet.visibleItems("networks")(id =>
+              id.startsWith("/") || id.startsWith("open-") || id.startsWith("link-")
+            )
+          else Vector.empty
         val expanding = inbox && last.exists { p =>
           popup.expanded.exists(id => !p.expanded.contains(id)) ||
           !popup.expandedGroups.subsetOf(p.expandedGroups)
         }
-        val panel = new PanelView(state, popup, area, metrics, prior, inboxArrivals.size, expanding)
+        val panel =
+          new PanelView(state, popup, area, metrics, prior, inboxArrivals.size, expanding, stable)
         val switchingTab = sameHub && last.exists(_.panel != popup.panel)
         if ((!sameHub && last.forall(_.panel != popup.panel)) || resized || anchorY.isEmpty)
           anchorY = Some(anchor(popup, area))
@@ -251,7 +279,9 @@ private[waike] final class Screen(
           frame = panel.frame(preferred, anchorY.getOrElse(area.h / 2))
           frame.size
         }
-        if (anchors.nonEmpty) sheet.restoreAnchor("inbox", anchors)
+        if (network && !wasNetworkOverview && popup.network.pending.isEmpty)
+          sheet.scrollTo("networks", networkOffset)
+        if (anchors.nonEmpty) sheet.restoreAnchor(if (network) "networks" else "inbox", anchors)
         val switching = last.exists(_.panel != popup.panel)
         val confirming = popup.panel == Panel.Session && popup.confirm != last.flatMap(_.confirm)
         if (switching || confirming || (settings && state.editor.exists(_.fieldMenu.nonEmpty)))
@@ -292,8 +322,8 @@ private[waike] final class Screen(
         } else if (popup.panel == Panel.Appearance && last.forall(_.panel != Panel.Appearance))
           sheet.reveal("color-" + state.settings.theme.preset)
         else if (popup.panel == Panel.Network) {
-          val previous = last.flatMap(_.wifi.focus)
-          popup.wifi.focus
+          val previous = last.flatMap(_.network.focus)
+          popup.network.focus
             .filter(_ => previous.isEmpty)
             .foreach(id => sheet.requestFocus(id, showRing = id == "cancel" || id == "join"))
         } else if (

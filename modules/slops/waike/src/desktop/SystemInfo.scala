@@ -117,12 +117,7 @@ final case class SystemInfo(
     case Control.MuteMic => copy(audio = audio.adjust(microphone)(a => a.copy(muted = !a.muted)))
     case Control.DefaultDevice(id) => copy(audio = audio.select(id))
     case Control.Wifi(value) =>
-      copy(network =
-        network.map(n =>
-          if (!value && n.wifi) n.copy(radio = false, wifi = false, name = "", details = None)
-          else n.copy(radio = value, details = None)
-        )
-      )
+      copy(network = network.map(_.withRadio(value)))
   }
 }
 

@@ -26,7 +26,7 @@ import waike.desktop.{
   PowerManager,
   Processes,
   SystemInfo,
-  WifiError,
+  NetworkError,
 }
 import waike.desktop.bus.{BusAction, BusEvent, Logind, NetworkManager, SessionBus}
 import waike.shell.preferences.CopyFeedback
@@ -42,7 +42,7 @@ private[waike] final class Session private (
     mailbox: Session.Mailbox,
     controls: SignallingRef[IO, Session.Controls],
     refreshApps: Queue[IO, String],
-    wifiVisible: SignallingRef[IO, Boolean],
+    networkVisible: SignallingRef[IO, Boolean],
     processInterval: SignallingRef[IO, Option[Int]],
     services: SignallingRef[IO, Services],
     clocks: SignallingRef[IO, ClockBook],
@@ -265,6 +265,14 @@ private[waike] final class Session private (
           state = state.copy(saves = state.saves.copy(error = None))
           saveAt = System.nanoTime()
         }
+      case Effect.CopyAddress(output, id, value) =>
+        select(value).handleError(_ => false).flatMap { ok =>
+          IO {
+            state = state.copy(networkCopy =
+              Some(NetworkCopy(output, id, ok, System.nanoTime() + 1800000000L))
+            )
+          }
+        }
       case Effect.CopyText(target, text) =>
         select(text).handleError(_ => false).flatMap { ok =>
           IO {
@@ -289,12 +297,12 @@ private[waike] final class Session private (
         )
       case Effect.RefreshApps => refreshApps.offer(state.settings.theme.iconTheme)
       case Effect.PlaySound(sound) => run("Notification sound", sound.play.handleError(_ => ()))
-      case Effect.Wireless(token, command) =>
+      case Effect.NetworkRequest(token, command) =>
         run(
-          "Wi-Fi",
+          "NetworkManager",
           NetworkManager
             .execute(command)
-            .flatMap(error => mailbox.publish(Event.Wireless(token, error))),
+            .flatMap(error => mailbox.publish(Event.NetworkRequest(token, error))),
         )
       case Effect.Change(control) =>
         val seq = revision + 1
@@ -489,17 +497,20 @@ private[waike] final class Session private (
         }
       case Event.Light(level) =>
         IO(report(observed.copy(machine = observed.machine.copy(light = level))))
-      case Event.Wireless(token, problem) =>
-        state.popup.filter(_.wifi.pending.exists(_._1 == token)) match {
+      case Event.NetworkRequest(token, problem) =>
+        state.popup.filter(_.network.pending.exists(_._1 == token)) match {
           case Some(p) =>
             IO {
-              state = state.copy(popup = Some(p.copy(wifi = p.wifi.completed(token, problem))))
+              state =
+                state.copy(popup = Some(p.copy(network = p.network.completed(token, problem))))
             }
           case None
               if !state.popup.exists(_.panel == Panel.Network) && state.settings.services.network =>
             problem
-              .filterNot(_ == WifiError.Scan)
-              .traverse_(e => failure("Wi-Fi", new java.io.IOException(state.labels.wifiError(e))))
+              .filterNot(_ == NetworkError.Scan)
+              .traverse_(e =>
+                failure("NetworkManager", new java.io.IOException(state.labels.networkError(e)))
+              )
           case None => IO.unit
         }
       case Event.Network(network) => IO(report(observed.copy(network = network)))
@@ -535,7 +546,9 @@ private[waike] final class Session private (
     }
     _ <- saveDue
     visible = state.popup.exists(_.panel == Panel.Network)
-    _ <- wifiVisible.get.flatMap(current => wifiVisible.set(visible).whenA(current != visible))
+    _ <- networkVisible.get.flatMap(current =>
+      networkVisible.set(visible).whenA(current != visible)
+    )
     interval = state.popup
       .filter(_.panel == Panel.Performance)
       .map(_ => state.settings.services.refresh)
@@ -584,7 +597,7 @@ private[waike] object Session {
     case Ranking(ranking: Processes.Ranking)
     case Sound(audio: Audio)
     case Network(network: Option[NetworkInfo])
-    case Wireless(token: Long, problem: Option[WifiError])
+    case NetworkRequest(token: Long, problem: Option[NetworkError])
     case Light(level: Option[Int])
     case Applied(revision: Long)
     case Apps(apps: Vector[Application])
@@ -757,7 +770,7 @@ private[waike] object Session {
       mailbox = new Mailbox(events, signal)
       controls <- Resource.eval(SignallingRef[IO, Controls](Vector.empty))
       refresh <- Resource.eval(Queue.circularBuffer[IO, String](1))
-      wifiVisible <- Resource.eval(SignallingRef[IO, Boolean](false))
+      networkVisible <- Resource.eval(SignallingRef[IO, Boolean](false))
       processInterval <- Resource.eval(SignallingRef[IO, Option[Int]](None))
       services <- Resource.eval(SignallingRef[IO, Services](initial.settings.services))
       clocks <- Resource.eval(SignallingRef[IO, ClockBook](initial.time.book))
@@ -772,7 +785,7 @@ private[waike] object Session {
         mailbox,
         controls,
         refresh,
-        wifiVisible,
+        networkVisible,
         processInterval,
         services,
         clocks,
@@ -803,7 +816,7 @@ private[waike] object Session {
           KeyboardBacklight.changes.map(Event.KeyboardLight.apply)
         ),
         watch(services, _.network, mailbox)(
-          wifiVisible.discrete.changes.switchMap(NetworkManager.events).map(Event.Network.apply)
+          networkVisible.discrete.changes.switchMap(NetworkManager.events).map(Event.Network.apply)
         ),
       )
       _ <- Resource.eval(tasks.traverse_(io => supervisor.supervise(io.evalOn(worker))))

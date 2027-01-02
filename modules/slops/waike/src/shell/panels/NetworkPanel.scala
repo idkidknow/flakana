@@ -9,9 +9,9 @@ import waike.ui.View.*
 
 private final class NetworkPanel(ctx: PanelView) {
   import ctx.*
-  private val picker = popup.wifi
+  private val picker = popup.network
   private val data = info.network.flatMap(_.details)
-  private val back = keyButton("back", words("Back", "返回"), Icons.left, Wifi(WifiEdit.Back))
+  private val back = keyButton("back", words("Back", "返回"), Icons.left, Network(NetworkEdit.Back))
   private val connect = words("Connect", "连接")
   private val saved = words("Saved networks", "已保存的网络")
   private val hidden = words("Hidden network", "隐藏网络")
@@ -35,11 +35,7 @@ private final class NetworkPanel(ctx: PanelView) {
     case WifiState.Connected => words("Connected", "已连接")
   }
 
-  private def band(p: AccessPoint) =
-    if (p.frequency >= 5925) "6 GHz"
-    else if (p.frequency >= 4900) "5 GHz"
-    else if (p.frequency > 0) "2.4 GHz"
-    else ""
+  private val links = new NetworkLinks(ctx)
 
   private def signal(point: Option[AccessPoint], tint: Color) = point match {
     case None => icon(Icons.wifi, 20, tint)
@@ -56,94 +52,143 @@ private final class NetworkPanel(ctx: PanelView) {
   private def choice(
       key: String,
       name: String,
-      device: WifiDevice,
+      device: InterfaceRef,
       kind: WifiSecurity,
       point: Option[AccessPoint],
-      action: WifiEdit,
+      action: NetworkEdit,
       profile: Option[WifiProfile],
   ): View[Message] = {
-    val active = profile.exists(_.state != WifiState.Available)
-    val tint = if (active) palette.accent else palette.muted
-    val method =
-      if (kind == WifiSecurity.Personal && point.exists(_.sae)) "WPA2/3" else security(kind)
-    val detail = (profile.map(p => status(p.state)).toList ++ List(method) ++
-      Option.when(!compact)(point.fold("")(band)) ++ Option.when(data.exists(_.devices.size > 1))(
-        device.name
-      ))
-      .filter(_.nonEmpty)
-      .mkString("  ·  ")
-    val title = column(2)(
-      label(name, strong, if (active) tint else palette.text),
-      label(detail, small, palette.muted),
-    ).wrapHeight.grow()
-    val strength =
-      point.filter(_ => !compact).map(p => label(s"${p.strength}%", small, tint).width(36))
-    val content = Vector(signal(point, tint), title) ++ strength
-    val background = if (active) palette.accent.opacity(.13f) else palette.surface
-    val hint = name + "  ·  " + detail
+    val method = kind match {
+      case WifiSecurity.Personal | WifiSecurity.Sae => ""
+      case _ => security(kind)
+    }
+    val detail = List(
+      if (profile.nonEmpty) status(WifiState.Available) else "",
+      method,
+      point.fold("")(_.band),
+      if (data.exists(_.devices.size > 1)) device.name else "",
+    ).filter(_.nonEmpty).mkString(" · ")
+    val stacked = metrics.width(name, body) + metrics.width(detail, small) > width - 2 * pad - 110
+    val title =
+      if (stacked)
+        column(2)(label(name, body, palette.text), label(detail, small, palette.muted)).wrapHeight
+          .grow()
+      else
+        row(6)(label(name, body, palette.text).grow(), label(detail, small, palette.muted)).grow()
+    val content = Vector(signal(point, palette.muted), title)
+    val hint = (Vector(name, security(kind)) ++ point.map(p => s"${p.strength}%")).mkString("  ·  ")
     val entry = profile match {
       case Some(p) =>
         val main = widgets
-          .button("open-" + key, Wifi(action), curve = 12)(
-            row(9)(content*).pad(10, 0)
-          )
+          .button("open-" + key, Network(action), fillRow = true)(row(10)(content*).pad(12, 0))
           .tip(hint)
           .grow()
         val more = widgets.iconButton(
           "details-" + key,
           Icons.info,
-          Wifi(WifiEdit.Details(p.saved, Some(device))),
+          Network(NetworkEdit.Details(p.saved, Some(device))),
           words("Network details", "网络详情"),
-          tint,
+          palette.muted,
           side = 34,
-          glyph = 18,
+          glyph = 17,
         )
-        row(0)(main, more).pad(waike.ui.Insets(0, 0, 6, 0)).surface(background, 13).keyed(key)
+        row(0)(main, more).pad(waike.ui.Insets(0, 0, 6, 0)).keyed(key)
       case None =>
         val glyph = if (kind.password || !kind.supported) Icons.lock else Icons.right
         widgets
-          .button(key, Wifi(action), background, 13)(
-            row(9)((content :+ icon(glyph, 16, tint).width(26))*).pad(10, 0)
+          .button(key, Network(action), fillRow = true)(
+            row(10)((content :+ icon(glyph, 16, palette.muted).width(22))*).pad(12, 0)
           )
           .tip(hint)
     }
-    entry
-      .height(58)
-      .readOnly(
-        picker.busy && !(picker.connecting && profile.exists(_.state == WifiState.Connecting))
-      )
+    entry.height(if (stacked) 52 else 44).readOnly(picker.busy)
   }
 
-  private def nearby(n: WifiNetworks): View[Message] = {
-    val existing = n.profiles.map { p =>
-      val action =
-        if (p.state == WifiState.Available) WifiEdit.Connect(p)
-        else WifiEdit.Details(p.saved, Some(p.device))
-      choice(p.key, p.saved.name, p.device, p.saved.security, p.point, action, Some(p))
+  private def nearby(n: WifiNetworks): Vector[View[Message]] = {
+    val existing = n.profiles.filter(_.state == WifiState.Available).map { p =>
+      choice(
+        p.key,
+        p.saved.name,
+        p.device,
+        p.saved.security,
+        p.point,
+        NetworkEdit.Connect(p),
+        Some(p),
+      )
     }
     val others = n.nearby.map { ap =>
-      choice(ap.path, ap.name, ap.device, ap.security, Some(ap), WifiEdit.Select(ap), None)
+      choice(ap.path, ap.name, ap.device, ap.security, Some(ap), NetworkEdit.Select(ap), None)
     }
-    val list =
-      if (existing.isEmpty && others.isEmpty)
-        empty(
-          Icons.wifi,
-          words("No networks found", "未发现网络"),
-          words("Scan again or join a hidden network", "请重新扫描或连接隐藏网络"),
-        )
-      else column(6)((existing ++ others)*).scroll("networks").grow()
-    def shortcut(key: String, title: String, glyph: String, edit: WifiEdit) =
-      if (compact)
-        widgets.button(key, Wifi(edit), palette.surface)(
-          label(title, body, palette.text, Align.Center)
-        )
-      else keyButton(key, title, glyph, Wifi(edit))
-    val controls = controlsFooter(
-      shortcut("saved", words("Saved", "已保存"), Icons.list, WifiEdit.Saved).enabled(!picker.busy),
-      shortcut("hidden", words("Hidden", "隐藏网络"), Icons.plus, WifiEdit.Hidden).enabled(!picker.busy),
+    val none = Option.when(existing.isEmpty && others.isEmpty)(
+      label(words("No other networks found", "未发现其他网络"), small, palette.muted, Align.Center).height(
+        42
+      )
     )
-    column(12)(list, controls).grow().keyed("nearby")
+    def shortcut(key: String, title: String, glyph: String, edit: NetworkEdit) =
+      widgets
+        .button(key, Network(edit), fillRow = true)(
+          row(7)(icon(glyph, 16, palette.muted), label(title, body, palette.text)).wrapWidth
+        )
+        .grow()
+        .enabled(!picker.busy)
+    val manage = row(0)(
+      shortcut("saved", words("Saved", "已保存"), Icons.list, NetworkEdit.Saved),
+      shortcut("hidden", words("Hidden", "隐藏网络"), Icons.plus, NetworkEdit.Hidden),
+    ).height(44)
+    existing ++ others ++ none :+ manage
   }
+
+  private def wireless(n: NetworkInfo, inv: NetworkInventory): Option[View[Message]] =
+    Option.when(inv.wifi.devices.nonEmpty) {
+      val expanded = picker.expanded(n)
+      val hint =
+        if (n.blocked) words("Hardware blocked", "硬件开关已禁用")
+        else if (!n.radio) words("Off", "已关闭")
+        else if (expanded) ""
+        else
+          n.links
+            .find(_.kind == LinkKind.Wireless)
+            .fold(words("On · Disconnected", "已开启 · 未连接"))(_.name)
+      val title =
+        if (hint.isEmpty) label("Wi-Fi", strong, palette.text).grow()
+        else
+          column(2)(
+            label("Wi-Fi", strong, palette.text),
+            label(hint, small, palette.muted),
+          ).wrapHeight.grow()
+      val left = row(9)(
+        icon(Icons.wifi, 18, palette.text),
+        title,
+        icon(if (expanded) Icons.up else Icons.down, 15, palette.muted),
+      ).pad(12, 0)
+      val toggle =
+        if (n.radio && !n.blocked)
+          widgets.button("nearby", Network(NetworkEdit.ToggleWireless), fillRow = true)(left).grow()
+        else row(9)(icon(Icons.wifiOff, 18, palette.muted), title).pad(12, 0).grow()
+      val scan = Option.when(expanded)(
+        widgets
+          .iconButton(
+            "scan",
+            Icons.scan,
+            Network(NetworkEdit.Scan),
+            words("Scan again", "重新扫描"),
+            palette.accent,
+            side = 32,
+            glyph = 17,
+          )
+          .enabled(picker.pending.isEmpty)
+      )
+      val radio = Option.when(!n.blocked)(
+        widgets
+          .switch("radio", n.radio)(enabled => Adjust(Control.Wifi(enabled)))
+          .tip(if (n.radio) words("Turn Wi-Fi off", "关闭无线网络") else words("Turn Wi-Fi on", "开启无线网络"))
+      )
+      val header = row(4)((Vector(toggle) ++ scan ++ radio)*)
+        .pad(waike.ui.Insets(0, 0, 10, 0))
+        .height(if (expanded) 48 else 56)
+      val rows = if (expanded) nearby(inv.wifi) else Vector.empty
+      widgets.group(14, clipRows = true)((header +: rows)*)
+    }
 
   private def remembered(n: WifiNetworks): View[Message] = {
     val rows = n.saved.map { s =>
@@ -152,7 +197,7 @@ private final class NetworkPanel(ctx: PanelView) {
         if (p.state == WifiState.Available) words("Available", "可用") else status(p.state)
       )
       widgets
-        .button("saved-" + s.path, Wifi(WifiEdit.Details(s, None)), palette.surface)(
+        .button("saved-" + s.path, Network(NetworkEdit.Details(s, None)), fillRow = true)(
           row(12)(
             icon(Icons.wifi, 18, palette.muted),
             column(2)(
@@ -167,22 +212,22 @@ private final class NetworkPanel(ctx: PanelView) {
     }
     val list =
       if (rows.isEmpty) empty(Icons.wifi, words("No saved networks", "没有已保存的网络"))
-      else column(6)(rows*).scroll("remembered").grow()
+      else widgets.group(14, clipRows = true)(rows*).scroll("remembered").fadeEdges.grow()
     column(12)(list, back).grow().keyed("known")
   }
 
   private def pair(title: String, value: String) = row(8)(
     label(title, small, palette.muted),
     label(value, body, palette.text, Align.End).grow(),
-  ).height(26).tip(value)
+  ).pad(14, 0).height(38).tip(value)
 
   private def details(
-      n: WifiNetworks,
+      inv: NetworkInventory,
       s: WifiSaved,
-      device: Option[WifiDevice],
+      device: Option[InterfaceRef],
       confirm: Boolean,
   ): View[Message] = {
-    val current = n.profiles.find(p => p.saved == s && device.forall(_ == p.device))
+    val current = inv.wifi.profiles.find(p => p.saved == s && device.forall(_ == p.device))
     if (confirm) {
       column(14)(
         space,
@@ -200,12 +245,12 @@ private final class NetworkPanel(ctx: PanelView) {
         ),
         space,
         row(10)(
-          keyButton("cancel", words.cancel, Icons.left, Wifi(WifiEdit.Back)).grow(),
+          keyButton("cancel", words.cancel, Icons.left, Network(NetworkEdit.Back)).grow(),
           keyButton(
             "forget",
             words("Forget", "忘记"),
             Icons.clear,
-            Wifi(WifiEdit.Forget),
+            Network(NetworkEdit.Forget),
             true,
             palette.danger,
           ).grow(),
@@ -213,42 +258,49 @@ private final class NetworkPanel(ctx: PanelView) {
       ).grow().keyed("confirm-forget")
     } else {
       val ssid = new String(s.ssid.toArray, java.nio.charset.StandardCharsets.UTF_8)
-      val items = Vector(
-        pair(words("Security", "安全性"), security(s.security)),
-        autoSwitch(s.autoConnect).enabled(!picker.busy),
-      ) ++ Option.when(ssid.nonEmpty && ssid != s.name)(pair("SSID", ssid)) ++ current.toList
-        .flatMap { p =>
-          List(pair(words("Device", "网卡"), p.device.name)) ++
-            Option.when(p.address.nonEmpty)(pair("IPv4", p.address)) ++ p.point.toList.flatMap {
-              ap =>
-                List(pair(words("Signal", "信号"), s"${ap.strength}%")) ++
-                  Option.when(ap.frequency > 0)(
-                    pair(words("Frequency", "频率"), s"${ap.frequency} MHz")
-                  ) ++
-                  Option.when(ap.bssid.nonEmpty)(pair("BSSID", ap.bssid))
-            }
-        }
+      val link = current.flatMap(p => info.network.flatMap(_.links.find(_.ref.path == p.active)))
+      val deviceInfo = current.flatMap(p => inv.devices.find(_.ref == p.device))
+      val rows = Vector(pair(words("Security", "安全性"), security(s.security))) ++
+        Option.when(ssid.nonEmpty && ssid != s.name)(pair("SSID", ssid)) ++ current
+          .flatMap(_.point)
+          .toVector
+          .flatMap { ap =>
+            Vector(pair(words("Signal", "信号"), s"${ap.strength}%")) ++
+              Option.when(ap.frequency > 0)(
+                pair(words("Frequency", "频率"), s"${ap.frequency} MHz")
+              ) ++
+              Option.when(ap.bssid.nonEmpty)(links.bssid(ap.bssid))
+          }
+      val items = links.details(link, deviceInfo, inv, rows) :+ autoSwitch(s.autoConnect).enabled(
+        !picker.busy
+      )
       val actions = current.map { p =>
         val title =
           if (p.state == WifiState.Connecting) words("Cancel connection", "取消连接")
           else words("Disconnect", "断开连接")
         if (p.state == WifiState.Available)
-          keyButton("connect", connect, Icons.wifi, Wifi(WifiEdit.Connect(p)), true)
-        else keyButton("disconnect", title, Icons.wifiOff, Wifi(WifiEdit.Disconnect), true)
+          keyButton("connect", connect, Icons.wifi, Network(NetworkEdit.Connect(p)), true)
+        else keyButton("disconnect", title, Icons.wifiOff, Network(NetworkEdit.Disconnect), true)
       }.toList ++ Option.when(s.security.password)(
-        keyButton("change-password", changePassword, Icons.lock, Wifi(WifiEdit.ChangePassword))
+        keyButton(
+          "change-password",
+          changePassword,
+          Icons.lock,
+          Network(NetworkEdit.ChangePassword),
+        )
           .enabled(!picker.busy)
       ) :+ keyButton(
         "ask-forget",
         forget,
         Icons.clear,
-        Wifi(WifiEdit.AskForget),
+        Network(NetworkEdit.AskForget),
         true,
         palette.danger,
       ).enabled(!picker.busy)
       column(12)(
-        column(10)((card(column(3)(items*).pad(14, 10)) +: actions)*)
+        column(10)((items ++ actions)*)
           .scroll("wifi-details")
+          .fadeEdges
           .grow()
           .readOnly(picker.busy && !picker.connecting),
         back,
@@ -258,16 +310,16 @@ private final class NetworkPanel(ctx: PanelView) {
 
   private def autoSwitch(enabled: Boolean) =
     widgets
-      .button("auto", Wifi(WifiEdit.ToggleAuto))(
-        row(8)(label(auto, body, palette.text).grow(), widgets.switchTrack(enabled))
+      .button("auto", Network(NetworkEdit.ToggleAuto), palette.surface)(
+        row(8)(label(auto, body, palette.text).grow(), widgets.switchTrack(enabled)).pad(14, 0)
       )
       .height(36)
 
   private def field(id: String, value: String, title: String, secret: Boolean)(
-      edit: String => WifiEdit
+      edit: String => NetworkEdit
   ) =
     widgets
-      .textField(id, value, title, body, secret)(s => Wifi(edit(s)))
+      .textField(id, value, title, body, secret)(s => Network(edit(s)))
       .height(44)
       .behind { (c, r, state) =>
         c.rect(r, palette.surface, 11)
@@ -281,7 +333,7 @@ private final class NetworkPanel(ctx: PanelView) {
       else words("Enter the WPA3 passphrase", "请输入 WPA3 密码")
     Vector(
       label(password, body, palette.text),
-      field("password", secret.value, password, true)(s => WifiEdit.Password(new WifiSecret(s))),
+      field("password", secret.value, password, true)(s => NetworkEdit.Password(new WifiSecret(s))),
       label(
         hint,
         small,
@@ -300,7 +352,13 @@ private final class NetworkPanel(ctx: PanelView) {
       2,
     )
     val save =
-      keyButton("save-password", words("Save", "保存"), Icons.check, Wifi(WifiEdit.Submit), true)
+      keyButton(
+        "save-password",
+        words("Save", "保存"),
+        Icons.check,
+        Network(NetworkEdit.Submit),
+        true,
+      )
         .enabled(!picker.busy && s.security.accepts(value.value))
     column(12)(
       column(10)((passwordFields(s.security, value) :+ hint)*)
@@ -317,16 +375,16 @@ private final class NetworkPanel(ctx: PanelView) {
       else {
         Vector(
           field("ssid", f.name, words("Network name (SSID)", "网络名称 (SSID)"), false)(
-            WifiEdit.Name.apply
+            NetworkEdit.Name.apply
           )
         ) ++
           Option.when(f.ssid.size > 32)(
             label(words("Maximum 32 bytes", "最长 32 字节"), small, palette.danger)
           ) ++
           Option.when(n.devices.size > 1)(
-            keyButton("adapter", f.device.name, Icons.swap, Wifi(WifiEdit.NextDevice))
+            keyButton("adapter", f.device.name, Icons.swap, Network(NetworkEdit.NextDevice))
           ) :+
-          keyButton("security", security(f.security), Icons.swap, Wifi(WifiEdit.NextSecurity))
+          keyButton("security", security(f.security), Icons.swap, Network(NetworkEdit.NextSecurity))
       }
     val prompt = if (f.security.password) {
       passwordFields(f.security, f.password)
@@ -351,7 +409,7 @@ private final class NetworkPanel(ctx: PanelView) {
     val fields = name ++ prompt ++ Option.when(f.security.supported)(autoSwitch(f.autoConnect)) ++
       Option.when(gone)(label(words("Network no longer available", "此网络已不可用"), body, palette.warm))
     val buttons = Vector(back.grow()) ++ Option.when(f.security.supported)(
-      keyButton("join", connect, Icons.wifi, Wifi(WifiEdit.Submit), true)
+      keyButton("join", connect, Icons.wifi, Network(NetworkEdit.Submit), true)
         .enabled(!picker.busy && f.request(n).isDefined)
         .grow()
     )
@@ -362,88 +420,71 @@ private final class NetworkPanel(ctx: PanelView) {
   }
 
   def networks: View[Message] = {
-    val radio = info.network.filterNot(_.blocked).map { n =>
-      widgets
-        .switch("radio", n.radio)(enabled => Adjust(Control.Wifi(enabled)))
-        .tip(if (n.radio) words("Turn Wi-Fi off", "关闭无线网络") else words("Turn Wi-Fi on", "开启无线网络"))
+    val network = info.network
+    val inv = network.flatMap(_.inventory)
+    val link = picker.page match {
+      case NetworkPage.Connection(ref) => network.flatMap(_.links.find(_.ref == ref))
+      case _ => None
     }
-    val scan =
-      data.filter(_.devices.nonEmpty).filter(_ => picker.page == WifiPage.Nearby).map { _ =>
-        widgets
-          .iconButton(
-            "scan",
-            Icons.scan,
-            Wifi(WifiEdit.Scan),
-            words("Scan again", "重新扫描"),
-            palette.accent,
-            palette.surface,
-            32,
-            17,
-          )
-          .enabled(picker.pending.isEmpty)
-      }
-    // Reserve room for the Wi-Fi title, glyph, scan, switch and close before spacing them out.
-    val gap = if (scan.isEmpty) 12f else ((width - 2 * pad - 180) / 4).max(4).min(12)
-    val actions = radio.map(r => row(gap.min(9))((scan.toList :+ r)*).wrapWidth)
+    val device = picker.page match {
+      case NetworkPage.Ethernet(ref) => inv.flatMap(_.devices.find(_.ref == ref))
+      case _ => link.flatMap(l => inv.flatMap(_.device(l)))
+    }
     val (title, subtitle) = picker.page match {
-      case WifiPage.Nearby =>
-        val hint = info.network.fold("") { n =>
-          if (!n.wifi && n.name.nonEmpty) words("Wired", "有线网络") + "  ·  " + n.name
-          else data.fold("")(_.devices.map(_.name).mkString("  ·  "))
-        }
-        (if (compact) "Wi-Fi" else words("Wi-Fi", "无线网络"), hint)
-      case WifiPage.Saved => (saved, "")
-      case WifiPage.Password(s, _, _) => (s.name, changePassword)
-      case WifiPage.Join(f) =>
+      case NetworkPage.Overview => (words.network, network.fold("")(links.routes))
+      case NetworkPage.Connection(_) =>
+        (
+          link.fold(words.network)(words.link),
+          link.filter(_.kind == LinkKind.Ethernet).fold("")(_.name),
+        )
+      case NetworkPage.Ethernet(_) => (words.wired, device.fold("")(_.ref.name))
+      case NetworkPage.Saved => (saved, "")
+      case NetworkPage.Password(s, _, _) => (s.name, changePassword)
+      case NetworkPage.Join(f) =>
         (if (f.point.isEmpty) hidden else f.name, security(f.security) + "  ·  " + f.device.name)
-      case WifiPage.Details(s, d, _) =>
+      case NetworkPage.Details(s, d, _) =>
         val hint = data.flatMap(_.profiles.find(p => p.saved == s && d.forall(_ == p.device)))
         (s.name, hint.fold(words("Out of range", "不在范围内"))(p => status(p.state)))
     }
     val progress = picker.pending.map(_._2 match {
-      case WifiActivity.Scanning => words("Scanning…", "正在扫描…")
-      case WifiActivity.Connecting => status(WifiState.Connecting)
-      case WifiActivity.Disconnecting => words("Disconnecting…", "正在断开…")
-      case WifiActivity.Updating => words("Saving…", "正在保存…")
-      case WifiActivity.Forgetting => words("Removing…", "正在移除…")
+      case NetworkActivity.Scanning => words("Scanning…", "正在扫描…")
+      case NetworkActivity.Connecting => status(WifiState.Connecting)
+      case NetworkActivity.Disconnecting => words("Disconnecting…", "正在断开…")
+      case NetworkActivity.Updating => words("Saving…", "正在保存…")
+      case NetworkActivity.Forgetting => words("Removing…", "正在移除…")
     })
     val error = picker.error.map { problem =>
-      paragraph(words.wifiError(problem), body, palette.danger, 2)
+      column()(paragraph(words.networkError(problem), body, palette.danger, 3))
         .pad(10, 6)
         .surface(palette.danger.opacity(.1f), 10)
     }
     def unavailable(icon: String, title: String, hint: String = "") =
       column(12)(empty(icon, title, hint), controlsFooter()).grow()
-    val content = info.network match {
-      case None =>
+    val content = (network, inv) match {
+      case (None, _) =>
         unavailable(
-          Icons.wifiOff,
-          words("Wi-Fi unavailable", "无线网络不可用"),
+          Icons.unchain,
+          words("Network unavailable", "网络不可用"),
           words("Check NetworkManager", "请检查 NetworkManager"),
         )
-      case Some(n) if n.blocked =>
-        unavailable(
-          Icons.wifiOff,
-          words("Wi-Fi is blocked", "无线网络已禁用"),
-          words("Check the hardware switch", "请检查无线硬件开关"),
-        )
-      case Some(n) if !n.radio => unavailable(Icons.wifiOff, words("Wi-Fi is off", "无线网络已关闭"))
-      case Some(_) =>
-        data match {
-          case None => unavailable(Icons.wifi, words("Checking networks…", "正在读取网络…"))
-          case Some(n) if n.devices.isEmpty =>
-            unavailable(Icons.wifiOff, words("No managed Wi-Fi adapter", "未发现可用的无线网卡"))
-          case Some(n) =>
-            picker.page match {
-              case WifiPage.Nearby => nearby(n)
-              case WifiPage.Saved => remembered(n)
-              case WifiPage.Details(s, device, confirm) => details(n, s, device, confirm)
-              case WifiPage.Join(f) => join(n, f)
-              case WifiPage.Password(s, _, value) => replacePassword(s, value)
-            }
+      case (Some(n), Some(i)) =>
+        picker.page match {
+          case NetworkPage.Overview => links.overview(n, i, wireless(n, i))
+          case NetworkPage.Connection(_) | NetworkPage.Ethernet(_) =>
+            links.connection(link, device, i, back)
+          case NetworkPage.Saved => remembered(i.wifi)
+          case NetworkPage.Details(s, d, confirm) => details(i, s, d, confirm)
+          case NetworkPage.Join(f) => join(i.wifi, f)
+          case NetworkPage.Password(s, _, value) => replacePassword(s, value)
         }
+      case _ => unavailable(Icons.network, words("Checking networks…", "正在读取网络…"))
     }
-    val header = heading(title, Icons.wifi, progress.getOrElse(subtitle), actions, gap)
+    val glyph = picker.page match {
+      case NetworkPage.Overview | NetworkPage.Ethernet(_) => Icons.network
+      case NetworkPage.Connection(_) => link.fold(Icons.network)(l => Icons.link(l.kind))
+      case _ => Icons.wifi
+    }
+    val header = heading(title, glyph, progress.getOrElse(subtitle))
     column(12)((Vector(header) ++ error :+ content)*)
   }
 }

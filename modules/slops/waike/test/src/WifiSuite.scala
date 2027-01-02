@@ -12,7 +12,7 @@ class WifiSuite extends FunSuite {
   private val network = sample.info.network.get
   private val data = network.details.get
   private val ap = data.nearby.head
-  private val other = WifiDevice("/usb", "wlan1")
+  private val other = InterfaceRef("/usb", "wlan1")
 
   test("scans group only compatible radios, raw SSIDs and security, preferring the strongest AP") {
     val weak = ap.copy(path = "/weak", strength = 1)
@@ -74,48 +74,49 @@ class WifiSuite extends FunSuite {
   }
 
   test("navigation, permission loss and stale completions cannot reuse a pending password") {
-    import WifiEdit.*
-    def act(pick: WifiPicker, edit: WifiEdit) = pick.update(edit, data, 5)
-    val selected = act(WifiPicker(), Select(ap))._1
+    import NetworkEdit.*
+    def act(pick: NetworkPicker, edit: NetworkEdit) = pick.update(edit, network, 5)
+    val selected = act(NetworkPicker(), Select(ap))._1
     val entered = act(selected, Password(new WifiSecret("test-phrase")))._1
     val (connecting, effects) = act(entered, Submit)
     assertEquals(effects.size, 1)
     assert(!effects.toString.contains("test-phrase"))
-    assertEquals(connecting.page.asInstanceOf[WifiPage.Join].form.password.value, "")
+    assertEquals(connecting.page.asInstanceOf[NetworkPage.Join].form.password.value, "")
     assertEquals(act(connecting, Submit)._2, Nil)
     assertEquals(connecting.completed(4, None), connecting)
-    assertEquals(connecting.completed(5, None), WifiPicker())
-    val failed = connecting.completed(5, Some(WifiError.Connection))
+    assertEquals(connecting.completed(5, None), NetworkPicker())
+    val failed = connecting.completed(5, Some(NetworkError.Connection))
     assertEquals(failed.focus, Some("password"))
     assertEquals(act(failed, Submit)._2, Nil)
-    assertEquals(act(entered, Back)._1, WifiPicker())
-    assertEquals(entered.reconcile(None), WifiPicker())
-    assertEquals(entered.reconcile(Some(network.copy(blocked = true))), WifiPicker())
-    val stale = Message.Wifi(Select(ap))
+    assertEquals(act(entered, Back)._1, NetworkPicker())
+    assertEquals(entered.reconcile(None), NetworkPicker())
+    assertEquals(entered.reconcile(Some(network.copy(blocked = true))), NetworkPicker())
+    val stale = Message.Network(Select(ap))
     assertEquals(Controller.update(sample, "other", stale, 6).model, sample)
   }
 
   test("forget requires a live saved profile and explicit confirmation, including after changes") {
     val s = data.saved.head
-    val manage = WifiPicker(WifiPage.Details(s, None, false))
-    val (confirm, effects) = manage.update(WifiEdit.AskForget, data, 1)
+    val manage = NetworkPicker(NetworkPage.Details(s, None, false))
+    val (confirm, effects) = manage.update(NetworkEdit.AskForget, network, 1)
     assertEquals(effects, Nil)
     assertEquals(confirm.focus, Some("cancel"))
-    assertEquals(manage.update(WifiEdit.Forget, data, 2)._2, Nil)
-    assertEquals(confirm.update(WifiEdit.Back, data, 2)._1, manage)
+    assertEquals(manage.update(NetworkEdit.Forget, network, 2)._2, Nil)
+    assertEquals(confirm.update(NetworkEdit.Back, network, 2)._1, manage)
     assertEquals(
-      confirm.update(WifiEdit.Forget, data, 2)._2,
-      List(Effect.Wireless(2, WifiCommand.Forget(s))),
+      confirm.update(NetworkEdit.Forget, network, 2)._2,
+      List(Effect.NetworkRequest(2, NetworkCommand.Forget(s))),
     )
     val replaced = data.copy(saved = Vector(s.copy(uuid = "different")))
-    assertEquals(confirm.update(WifiEdit.Forget, replaced, 2)._2, Nil)
+    val changed = network.copy(inventory = network.inventory.map(_.copy(wifi = replaced)))
+    assertEquals(confirm.update(NetworkEdit.Forget, changed, 2)._2, Nil)
     assertEquals(
-      confirm.reconcile(Some(network.copy(details = Some(replaced)))).page,
-      WifiPage.Saved,
+      confirm.reconcile(Some(changed)).page,
+      NetworkPage.Saved,
     )
     val inactive = data.profiles(1)
-    val page = WifiPicker(WifiPage.Details(inactive.saved, Some(inactive.device), false))
-    assertEquals(page.update(WifiEdit.Disconnect, data, 2)._2, Nil)
+    val page = NetworkPicker(NetworkPage.Details(inactive.saved, Some(inactive.device), false))
+    assertEquals(page.update(NetworkEdit.Disconnect, network, 2)._2, Nil)
   }
 
   private object Fixed extends Metrics {
@@ -144,7 +145,7 @@ class WifiSuite extends FunSuite {
       sheet.release(PointerButton.Primary).foreach(emit)
     }
     def key(k: Key): Unit =
-      model.popup.get.wifi.key(k, sheet.editing).orElse(sheet.key(k)).foreach(emit)
+      model.popup.get.network.key(k, sheet.editing).orElse(sheet.key(k)).foreach(emit)
     layout()
     click(ap.path)
     assertEquals(sheet.focused, Some("password"))
@@ -157,7 +158,7 @@ class WifiSuite extends FunSuite {
     key(Key.Backspace)
     key(Key.Enter)
     effects match {
-      case List(Effect.Wireless(_, WifiCommand.Join(join))) =>
+      case List(Effect.NetworkRequest(_, NetworkCommand.Join(join))) =>
         assertEquals(join.secret.value, "example-")
       case _ => fail("no join")
     }
@@ -167,7 +168,7 @@ class WifiSuite extends FunSuite {
     key(Key.Text("Hidden"))
     assertEquals(sheet.editor.map(_.value), Some("Hidden"))
     key(Key.Escape)
-    assertEquals(model.popup.get.wifi.page, WifiPage.Nearby)
+    assertEquals(model.popup.get.network.page, NetworkPage.Overview)
     click("saved")
     click("saved-" + data.saved.head.path)
     click("ask-forget")

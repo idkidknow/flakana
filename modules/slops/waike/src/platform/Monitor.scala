@@ -218,7 +218,7 @@ private final class Monitor(
           screen.sheet.requestFocus("password")
           None
         case _ if popup.panel == Panel.Network =>
-          popup.wifi
+          popup.network
             .key(key, screen.sheet.editing)
             .orElse(key match {
               case Key.Escape => Some(Message.Close)

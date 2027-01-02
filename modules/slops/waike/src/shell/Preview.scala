@@ -92,11 +92,26 @@ private[waike] object Preview {
       if (services.audio) audio else Audio(),
       Option.when(services.network)(
         NetworkInfo(
-          "Atelier",
-          true,
-          true,
-          details = Some {
-            val device = WifiDevice("/devices/0", "wlan0")
+          radio = true,
+          blocked = false,
+          primaryPath = "/active",
+          links = Vector(
+            NetworkLink(
+              LinkRef("/active", "/saved/0", ""),
+              "Atelier",
+              LinkKind.Wireless,
+              default4 = true,
+              default6 = true,
+              ipv4 =
+                IPConfig(Vector(Address("192.168.1.21", 24)), "192.168.1.1", Vector("192.168.1.1")),
+              ipv6 = IPConfig(
+                Vector(Address("2001:db8:50::21", 64), Address("fe80::42:39ff:fe7a:b021", 64)),
+                "fe80::1",
+              ),
+            )
+          ),
+          inventory = Some {
+            val device = InterfaceRef("/devices/0", "wlan0")
             val points = Vector(
               ("Atelier", WifiSecurity.Sae, 94, 5180),
               ("Library", WifiSecurity.Personal, 78, 2437),
@@ -125,11 +140,33 @@ private[waike] object Preview {
                 WifiState.Connected,
                 "/active",
                 Some(points.head),
-                "192.168.1.21",
               ),
               WifiProfile(saved(1), device, WifiState.Available),
             )
-            WifiNetworks.merge(Vector(device), profiles, points, saved)
+            NetworkInventory(
+              Vector(
+                NetworkDevice(
+                  device,
+                  LinkKind.Wireless,
+                  "/active",
+                  mac = "02:42:39:7A:B0:21",
+                  mtu = 1500,
+                )
+              ),
+              saved.map(s =>
+                NetworkProfile(
+                  s.path,
+                  s.uuid,
+                  s.name,
+                  LinkKind.Wireless,
+                  s.autoConnect,
+                  "auto",
+                  "auto",
+                  Some(s),
+                )
+              ),
+              WifiNetworks.merge(Vector(device), profiles, points, saved),
+            )
           },
         )
       ),

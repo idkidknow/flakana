@@ -2,7 +2,7 @@ package waike.shell
 
 import java.time.LocalDate
 import waike.config.Language
-import waike.desktop.{Battery, LocalClock, Workspace, WifiError}
+import waike.desktop.{Battery, LocalClock, Workspace, NetworkError}
 
 private[waike] final class Labels(language: Language) {
   private val chinese = language.chinese
@@ -27,6 +27,11 @@ private[waike] final class Labels(language: Language) {
   }
   val overview = apply("Workspace overview", "工作区概览")
   val session = apply("Session", "会话")
+  val network = apply("Network", "网络")
+  val wired = apply("Ethernet", "有线网络")
+  val offline = apply("Offline", "未连接")
+  def link(l: waike.desktop.NetworkLink): String =
+    if (l.kind == waike.desktop.LinkKind.Ethernet) wired else l.name
   val volume = apply("Volume", "音量")
   val muted = apply("Muted", "已静音")
   val brightness = apply("Display brightness", "屏幕亮度")
@@ -34,17 +39,21 @@ private[waike] final class Labels(language: Language) {
   val dismiss = apply("Dismiss", "移除")
   val cancel = apply("Cancel", "取消")
 
-  def wifiError(problem: WifiError): String = problem match {
-    case WifiError.Scan => apply("Scan failed. Wait a moment and try again.", "扫描失败，请稍后重试。")
-    case WifiError.Connection =>
+  def networkError(problem: NetworkError): String = problem match {
+    case NetworkError.Scan => apply("Scan failed. Wait a moment and try again.", "扫描失败，请稍后重试。")
+    case NetworkError.Connection =>
       apply("Connection failed. Check the password and signal.", "连接失败，请检查密码和信号。")
-    case WifiError.Disconnect => apply("Could not disconnect.", "无法断开连接。")
-    case WifiError.Forget => apply("Could not remove this network.", "无法移除此网络。")
-    case WifiError.Update => apply("Could not update this saved network.", "无法更新已保存的网络。")
-    case WifiError.Save => apply("Connected, but the profile could not be saved.", "连接成功，但未能保存配置。")
-    case WifiError.Denied =>
+    case NetworkError.Activation =>
+      apply("Connection failed. Check the saved profile.", "连接失败，请检查已保存的配置。")
+    case NetworkError.Disconnect => apply("Could not disconnect.", "无法断开连接。")
+    case NetworkError.Forget => apply("Could not remove this network.", "无法移除此网络。")
+    case NetworkError.Update => apply("Could not update this saved network.", "无法更新已保存的网络。")
+    case NetworkError.Save =>
+      apply("Connected, but the profile could not be saved.", "连接成功，但未能保存配置。")
+    case NetworkError.Denied =>
       apply("NetworkManager denied permission.", "NetworkManager 拒绝了操作，请检查权限。")
-    case WifiError.Timeout => apply("Request timed out. Check the network status.", "请求超时，请检查网络状态。")
+    case NetworkError.Timeout =>
+      apply("Request timed out. Check the network status.", "请求超时，请检查网络状态。")
   }
 
   def percent(value: Option[Int]): String = value.fold("—")(n => s"$n%")

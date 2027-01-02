@@ -10,7 +10,7 @@ import waike.desktop.{
   KeyboardBacklight,
   PowerManager,
   SystemInfo,
-  WifiCommand,
+  NetworkCommand,
 }
 import waike.desktop.bus.{BusAction, BusEvent, CloseReason}
 
@@ -19,10 +19,11 @@ private[waike] enum Effect {
   case Niri(action: Action)
   case Activate(id: String)
   case Change(control: Control)
-  case Wireless(token: Long, command: WifiCommand)
+  case NetworkRequest(token: Long, command: NetworkCommand)
   case Send(action: BusAction)
   case PlaySound(sound: waike.desktop.NotificationSound)
   case RetrySave
+  case CopyAddress(output: String, id: String, value: String)
   case CopyText(target: CopyTarget, text: String)
   case Diagnose(token: Long)
   case ScanFolder(path: String, token: Long)
@@ -105,7 +106,11 @@ private[waike] object Controller {
       if (info.network == old.network) state.popup
       else
         state.popup.map { p =>
-          if (p.panel == Panel.Network) p.copy(wifi = p.wifi.reconcile(info.network)) else p
+          if (p.panel == Panel.Network) {
+            val picker = p.network.reconcile(info.network)
+            val changed = info.network.map(_.radio) != old.network.map(_.radio)
+            p.copy(network = if (changed) picker.copy(error = None) else picker)
+          } else p
         }
     // An empty graph marks a monitor restart. Its next snapshot is a new baseline.
     val live = info.audio != waike.desktop.Audio()
@@ -399,14 +404,21 @@ private[waike] object Controller {
             .map(track => Send(BusAction.Playback(track, transport)))
             .toList,
         )
-      case Wifi(edit) =>
+      case CopyPrimaryIPv4 =>
+        Update(
+          state,
+          state.info.network.flatMap(_.primaryIPv4).map(CopyAddress(output, "network", _)).toList,
+        )
+      case CopyNetwork(id, value) =>
+        val visible = state.popup.exists(p => p.output == output && p.panel == Panel.Network)
+        Update(state, List(CopyAddress(output, id, value)).filter(_ => visible && value.nonEmpty))
+      case Network(edit) =>
         val action = for {
           p <- state.popup if p.panel == Panel.Network && p.output == output
-          n <- state.info.network if n.radio && !n.blocked
-          networks <- n.details
+          n <- state.info.network
         } yield {
-          val (picker, effects) = p.wifi.update(edit, networks, now)
-          Update(state.copy(popup = Some(p.copy(wifi = picker))), effects)
+          val (picker, effects) = p.network.update(edit, n, now)
+          Update(state.copy(popup = Some(p.copy(network = picker))), effects)
         }
         action.getOrElse(Update(state))
       case Adjust(Control.Wifi(enabled))
@@ -628,10 +640,12 @@ private[waike] object Controller {
           playhead = playhead,
           indicator = indicator,
         )
+    val copied = next.networkCopy.filter(_.until > now)
     val refreshed = next.editor.filter(_.feedback.exists(_.until <= now)).fold(next) { e =>
       next.withEditor(e.copy(feedback = None))
     }
-    delivered.copy(model = refreshed.rotate(now), effects = delivered.effects ++ timed.effects)
+    val result = if (copied == next.networkCopy) refreshed else refreshed.copy(networkCopy = copied)
+    delivered.copy(model = result.rotate(now), effects = delivered.effects ++ timed.effects)
   }
 
   def deadline(state: Model): Long = {
@@ -642,7 +656,10 @@ private[waike] object Controller {
         .min(state.indicator.fold(Long.MaxValue)(_.until))
     val slide = state.slides.valuesIterator.foldLeft(Long.MaxValue)((t, s) => t.min(s.next))
     val position = state.player.fold(Long.MaxValue)(_.deadline(state.playhead))
-    val feedback = state.editor.flatMap(_.feedback).fold(Long.MaxValue)(_.until)
+    val feedback = state.editor
+      .flatMap(_.feedback)
+      .fold(Long.MaxValue)(_.until)
+      .min(state.networkCopy.fold(Long.MaxValue)(_.until))
     val held = state.heldNotice
     state.inbox.entries.iterator
       .filter(e => e.active && !held.contains(e.notice.id))

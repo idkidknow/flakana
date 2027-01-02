@@ -483,6 +483,7 @@ class PreferencesSuite extends FunSuite {
       left.traySize.set(_, 22),
       left.unreadCount.set(_, true),
       left.showNetwork.set(_, false),
+      left.networkAddress.set(_, true),
       left.showVolume.set(_, false),
       left.wallpaperPlaylist.set(
         _,

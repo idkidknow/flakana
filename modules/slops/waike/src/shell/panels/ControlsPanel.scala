@@ -16,28 +16,30 @@ private final class ControlsPanel(ctx: PanelView) {
     val sound = info.sound
     val light = state.controlLight(output)
     val battery = machine.battery.fold("")(b => s"   ·   ${b.level}% ${words.battery(b)}")
-    val wifi = info.network.map { n =>
-      val enabled = n.radio && !n.blocked
+    val network = info.network.map { n =>
+      val enabled = n.primary.isDefined || n.vpn
       val color = if (enabled) palette.accent else palette.muted
-      val title =
-        if (n.wifi && n.name.nonEmpty) n.name
-        else if (enabled) words("Wi-Fi on", "无线已开启")
-        else words("Wi-Fi off", "无线已关闭")
+      val title = n.primary.fold(if (n.vpn) "VPN" else words.offline)(words.link)
+      val glyph =
+        n.primary.fold(if (n.vpn) Icons.shield else Icons.wifiOff)(l => Icons.link(l.kind))
+      val tunnel = Option.when(n.vpn && glyph != Icons.shield)(icon(Icons.shield, 14, color))
       widgets
         .button(
-          "wifi",
+          "network",
           Show(Panel.Network),
           if (enabled) color.opacity(.15f) else palette.surface,
           12,
         )(
           row(if (narrow) 5 else 8)(
-            icon(if (enabled) Icons.wifi else Icons.wifiOff, 17, color),
-            label(title, body, color).grow(),
-            icon(Icons.right, 14, color),
+            (Vector(icon(glyph, 17, color), label(title, body, color).grow()) ++
+              tunnel :+ icon(Icons.right, 14, color))*
           ).pad(if (narrow) 7 else 13, 0)
         )
         .height(42)
-        .tip(words("Wi-Fi networks", "无线网络"), title)
+        .tip(
+          words.network,
+          List(n.name, if (n.vpn) "VPN" else "").filter(_.nonEmpty).mkString("  ·  "),
+        )
     }
     val mic = info.microphone.map(a =>
       keyButton(
@@ -52,7 +54,7 @@ private final class ControlsPanel(ctx: PanelView) {
         palette.secondary,
       )
     )
-    val switches = Vector(wifi, mic).flatten
+    val switches = Vector(network, mic).flatten
     val quick = Option.when(switches.nonEmpty)(row(10)(switches.map(_.grow())*).height(42))
 
     def level(

@@ -55,6 +55,7 @@ tray_limit = 4 # 0–8, zero puts all icons in the tray panel
 tray_size = 18 # 14–24
 unread_count = false
 show_network = true
+network_address = false # Show the primary IPv4 address in the network tooltip.
 show_volume = true
 hide_full_battery = false
 show_light = true # Brightness slider on this output, independent of the OSD

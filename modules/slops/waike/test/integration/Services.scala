@@ -46,6 +46,10 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
   private var status = "Paused"
   private var position = 48000000L
   private var wifi = true
+  private var wired = "/Desk"
+  private var vpn = false
+  private var wiredAuto = true
+  private val cable = "802-3-ethernet"
   private var connection = "/Atelier"
   private var state = 2
   private var scan = 100
@@ -122,14 +126,71 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
     case `network` =>
       Map(
         "WirelessEnabled" -> bool(wifi),
-        "PrimaryConnection" -> path(if (wifi) "/Active" else "/"),
-        "PrimaryConnectionType" -> str(if (wifi) wireless else ""),
+        "PrimaryConnection" -> path(if (wifi) "/Active" else if (wired != "/") "/Lan" else "/"),
+        "ActiveConnections" -> paths(
+          (if (wifi) Seq("/Active")
+           else
+             Option.when(wired != "/")("/Lan").toSeq ++ Option.when(vpn)("/Tunnel"))*
+        ),
+      )
+    case `active` if location == "/Lan" =>
+      Map(
+        "Connection" -> path(wired),
+        "Id" -> str(wired.tail),
+        "Uuid" -> str(wired.tail),
+        "Type" -> str(cable),
+        "Default" -> bool(!vpn),
+        "Default6" -> bool(true),
+        "State" -> uint(2),
+        "Ip4Config" -> path("/IPv4"),
+        "Ip6Config" -> path("/IPv6"),
+      )
+    case `active` if location == "/Tunnel" =>
+      Map(
+        "Connection" -> path("/Work"),
+        "Id" -> str("Work VPN"),
+        "Uuid" -> str("Work"),
+        "Type" -> str("vpn"),
+        "Default" -> bool(true),
+        "State" -> uint(2),
+        "Ip4Config" -> path("/VPNv4"),
+      )
+    case "org.freedesktop.NetworkManager.IP4Config" =>
+      val ip = if (location == "/VPNv4") "10.42.0.6" else "192.168.50.24"
+      Map(
+        "AddressData" -> array("a{sv}", fields("address" -> str(ip), "prefix" -> uint(24))),
+        "Gateway" -> str("192.168.50.1"),
+        "NameserverData" -> array("a{sv}", fields("address" -> str("192.168.50.1"))),
+      )
+    case "org.freedesktop.NetworkManager.IP6Config" =>
+      Map(
+        "AddressData" -> array(
+          "a{sv}",
+          fields("address" -> str("fe80::42:39ff:fe7a:b021"), "prefix" -> uint(64)),
+          fields("address" -> str("2001:db8:50::24"), "prefix" -> uint(64)),
+        ),
+        "Nameservers" -> array(
+          "ay",
+          bytes(Array[Byte](32, 1, 13, -72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
+        ),
       )
     case `active` =>
       Map(
+        "Type" -> str(wireless),
         "Connection" -> path(connection),
         "State" -> uint(state),
         "Id" -> str(if (connection == "/Atelier") "Atelier:5G" else "Office"),
+      )
+    case "org.freedesktop.NetworkManager.Device.Wired" =>
+      Map("Speed" -> uint(2500), "Carrier" -> bool(true))
+    case "org.freedesktop.NetworkManager.Device" if location == "/Wired" =>
+      Map(
+        "Interface" -> str("enp5s0"),
+        "DeviceType" -> uint(1),
+        "Mtu" -> uint(1500),
+        "HwAddress" -> str("02:42:39:7A:B0:21"),
+        "ActiveConnection" -> path(if (wired == "/") "/" else "/Lan"),
+        "AvailableConnections" -> paths("/Desk", "/Lab"),
       )
     case "org.freedesktop.NetworkManager.Device" =>
       Map(
@@ -221,12 +282,30 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
         log("external host")
       case "GetDevices" =>
         record("list devices")
-        bus.reply(m, paths("/Wireless"))
+        bus.reply(m, if (wifi) paths("/Wireless") else paths("/Wireless", "/Wired"))
       case "RequestScan" =>
         assert(m.properties().isEmpty)
         scan += 1
         changed(loc, radio)
         log("requested scan")
+      case "ActivateConnection" if !wifi =>
+        val profile = m.text('o')
+        val tunnel = profile == "/Work"
+        assert(m.text('o') == (if (tunnel) "/" else "/Wired") && m.text('o') == "/")
+        if (tunnel) vpn = true else wired = profile
+        changed("/org/freedesktop/NetworkManager", network)
+        record(s"activate $profile")
+        bus.reply(m, path(if (tunnel) "/Tunnel" else "/Lan"))
+      case "Disconnect" =>
+        assert(loc == "/Wired")
+        wired = "/"
+        changed("/org/freedesktop/NetworkManager", network)
+        log("disconnect wired")
+      case "DeactivateConnection" if !wifi =>
+        assert(m.text('o') == "/Tunnel")
+        vpn = false
+        changed("/org/freedesktop/NetworkManager", network)
+        log("disconnect vpn")
       case "ActivateConnection" =>
         assert(wifi && m.text('o') == "/Office" && m.text('o') == "/Wireless" && m.text('o') == "/")
         connection = "/Office"
@@ -239,6 +318,26 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
         state = 4
         changed("/Active", active)
         log(s"disconnect $connection")
+      case "ListConnections" if !wifi => bus.reply(m, paths("/Desk", "/Lab", "/Work"))
+      case "GetSettings" if Set("/Desk", "/Lab", "/Work")(loc) =>
+        bus.reply(
+          m,
+          profile(
+            "connection" -> fields(
+              "id" -> str(loc.tail),
+              "uuid" -> str(loc.tail),
+              "type" -> str(if (loc == "/Work") "vpn" else cable),
+              "autoconnect" -> bool(loc != "/Desk" || wiredAuto),
+            ),
+            "ipv4" -> fields("method" -> str("auto")),
+          ),
+        )
+      case "Update" if loc == "/Desk" =>
+        val settings = m.settings()
+        assert(settings("ipv4")("method").str == "auto")
+        wiredAuto = settings("connection")("autoconnect").bool
+        bus.signal(loc, m.api, "Updated")
+        log(s"wired auto $wiredAuto")
       case "ListConnections" => bus.reply(m, paths("/Away", "/Atelier", "/Office", "/Hotspot"))
       case "GetSettings" =>
         val label = Map("/Atelier" -> "Atelier:5G", "/Hotspot" -> "AAA Personal hotspot")
@@ -313,6 +412,7 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
       assert(ap == "/" && radioSettings("hidden").bool && radioSettings("ssid").str == "Hidden")
       assert(!settings.contains(security) && !settings("connection")("autoconnect").bool)
       state = 2
+      changed("/Active", active)
       record("hidden join")
     }
     bus.reply(m, path("/New"), path("/Active"), fields())

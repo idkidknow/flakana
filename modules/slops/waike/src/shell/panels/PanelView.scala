@@ -23,6 +23,7 @@ private[waike] final class PanelView(
     previous: Option[Rect] = None,
     arrivals: Int = 0,
     expandInbox: Boolean = false,
+    keepNetworkHeight: Boolean = false,
 ) {
   private val theme = state.theme
   private[panels] val words = state.labels
@@ -85,7 +86,9 @@ private[waike] final class PanelView(
         searchHeight.min(if (results.isEmpty) 349f else preferred.h)
       case Panel.Settings => settingsHeight
       case Panel.Calendar => if (clockHeader) 460f else 400f
-      case Panel.Network => 540f
+      case Panel.Network =>
+        val fit = preferred.h.max(264).min(640)
+        if (keepNetworkHeight) previous.fold(fit)(_.h) else fit
       case Panel.Audio => preferred.h.max(255).min(578)
       case Panel.Media if info.track.isEmpty => 280f
       case Panel.Notifications =>

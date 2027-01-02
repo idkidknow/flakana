@@ -187,13 +187,29 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     def cell(id: String, path: String, color: Color) =
       widgets.button(id, Toggle(Panel.Controls))(icon(path, 17, color)).height(h)
     val network = info.network.map { n =>
-      val path = if (n.wifi) Icons.wifi else if (n.name.isEmpty) Icons.wifiOff else Icons.ethernet
-      cell("network", path, p.text)
-        .tip(
-          if (n.name.nonEmpty) n.name else words("Offline", "未连接"),
-          words("Right-click for network details", "右键 网络详情"),
+      val glyph =
+        n.primary.fold(if (n.vpn) Icons.shield else Icons.wifiOff)(l => Icons.link(l.kind))
+      val done = state.networkCopy.filter(f => f.output == output && f.id == "network")
+      val path = done.fold(glyph)(f => if (f.ok) Icons.check else Icons.close)
+      val color = done.fold(p.text)(f => if (f.ok) p.accent else p.danger)
+      val status = List(
+        n.primary.fold(if (n.vpn) "" else words.offline)(_.name),
+        if (n.vpn) "VPN" else "",
+        n.primaryIPv4.filter(_ => bar.networkAddress).getOrElse(""),
+      ).filter(_.nonEmpty).mkString("  ·  ")
+      val hint =
+        if (n.primaryIPv4.isDefined) words("RMB Details   MMB Copy IPv4", "右键 网络详情    中键 复制 IPv4")
+        else words("Right-click for network details", "右键 网络详情")
+      val badge = Option
+        .when(n.vpn && glyph != Icons.shield && done.isEmpty)(icon(Icons.shield, 11, p.accent))
+      val node = widgets
+        .button("network", Toggle(Panel.Controls))(
+          row(1)((Vector(icon(path, 17, color)) ++ badge)*).wrapWidth
         )
+        .height(h)
+        .tip(status, hint)
         .onSecondary(Toggle(Panel.Network))
+      if (n.primaryIPv4.isDefined) node.onMiddle(CopyPrimaryIPv4) else node
     }
     val volume = info.sound.map { a =>
       cell("volume", if (a.muted) Icons.mute else Icons.speaker, if (a.muted) p.warm else p.text)

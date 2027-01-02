@@ -2,14 +2,6 @@ package waike.desktop
 
 import java.nio.charset.StandardCharsets.UTF_8
 
-final case class NetworkInfo(
-    name: String,
-    wifi: Boolean,
-    radio: Boolean,
-    blocked: Boolean = false,
-    details: Option[WifiNetworks] = None,
-)
-
 enum WifiState {
   case Available, Connecting, Connected
 }
@@ -57,11 +49,9 @@ object WifiSecurity {
   }
 }
 
-final case class WifiDevice(path: String, name: String)
-
 final case class AccessPoint(
     path: String,
-    device: WifiDevice,
+    device: InterfaceRef,
     ssid: Vector[Byte],
     security: WifiSecurity,
     strength: Int,
@@ -70,6 +60,11 @@ final case class AccessPoint(
     sae: Boolean = false,
 ) {
   def name: String = new String(ssid.toArray, UTF_8).map(c => if (c.isControl) '�' else c)
+  def band: String =
+    if (frequency >= 5925) "6 GHz"
+    else if (frequency >= 4900) "5 GHz"
+    else if (frequency > 0) "2.4 GHz"
+    else ""
   def matches(saved: WifiSaved): Boolean = ssid == saved.ssid &&
     (security == saved.security || (sae && saved.security == WifiSecurity.Sae))
   def sameNetwork(other: AccessPoint): Boolean =
@@ -90,17 +85,16 @@ final case class WifiSaved(
 
 final case class WifiProfile(
     saved: WifiSaved,
-    device: WifiDevice,
+    device: InterfaceRef,
     state: WifiState,
     active: String = "/",
     point: Option[AccessPoint] = None,
-    address: String = "",
 ) {
   def key: String = device.path + ":" + saved.path
 }
 
 final case class WifiNetworks(
-    devices: Vector[WifiDevice],
+    devices: Vector[InterfaceRef],
     profiles: Vector[WifiProfile],
     nearby: Vector[AccessPoint],
     saved: Vector[WifiSaved],
@@ -108,7 +102,7 @@ final case class WifiNetworks(
 
 object WifiNetworks {
   def merge(
-      devices: Vector[WifiDevice],
+      devices: Vector[InterfaceRef],
       profiles: Vector[WifiProfile],
       points: Vector[AccessPoint],
       saved: Vector[WifiSaved],
@@ -136,7 +130,7 @@ final class WifiSecret(val value: String) {
 }
 
 final case class WifiJoin(
-    device: WifiDevice,
+    device: InterfaceRef,
     ssid: Vector[Byte],
     security: WifiSecurity,
     point: Option[AccessPoint],
@@ -147,18 +141,4 @@ final case class WifiJoin(
     security.accepts(secret.value) && point.forall(p =>
       p.device == device && p.ssid == ssid && p.security == security
     )
-}
-
-enum WifiCommand {
-  case Scan(devices: Vector[WifiDevice])
-  case Connect(profile: WifiProfile)
-  case Join(request: WifiJoin)
-  case Disconnect(profile: WifiProfile)
-  case SetAuto(saved: WifiSaved, enabled: Boolean)
-  case SetPassword(saved: WifiSaved, password: WifiSecret)
-  case Forget(saved: WifiSaved)
-}
-
-enum WifiError {
-  case Scan, Connection, Disconnect, Forget, Update, Save, Denied, Timeout
 }

@@ -799,17 +799,24 @@ class ControllerSuite extends FunSuite {
     val detail = act(controls, Message.Show(Panel.Network))
     assertEquals(detail.effects, Nil)
     val networks = detail.model.info.network.get.details.get.profiles
-    assertEquals(act(detail.model, Message.Wifi(WifiEdit.Connect(networks.head))).effects, Nil)
     assertEquals(
-      act(detail.model, Message.Wifi(WifiEdit.Connect(networks(1)))).effects,
-      List(Effect.Wireless(100L, waike.desktop.WifiCommand.Connect(networks(1)))),
+      act(detail.model, Message.Network(NetworkEdit.Connect(networks.head))).effects,
+      Nil,
+    )
+    assertEquals(
+      act(detail.model, Message.Network(NetworkEdit.Connect(networks(1)))).effects,
+      List(Effect.NetworkRequest(100L, waike.desktop.NetworkCommand.Connect(networks(1)))),
     )
     val off = act(detail.model, Message.Adjust(Control.Wifi(false)))
     assertEquals(off.effects, List(Effect.Change(Control.Wifi(false))))
     assertEquals(off.model.info.network.map(_.name), Some(""))
-    assertEquals(act(off.model, Message.Wifi(WifiEdit.Connect(networks(1)))).effects, Nil)
+    assertEquals(act(off.model, Message.Network(NetworkEdit.Connect(networks(1)))).effects, Nil)
     val wired = initial.info.copy(network =
-      Some(initial.info.network.get.copy(name = "Ethernet", wifi = false))
+      initial.info.network.map(n =>
+        n.copy(links =
+          n.links.map(_.copy(name = "Ethernet", kind = waike.desktop.LinkKind.Ethernet))
+        )
+      )
     )
     assertEquals(wired.preview(Control.Wifi(false)).network.map(_.name), Some("Ethernet"))
   }

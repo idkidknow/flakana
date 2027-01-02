@@ -63,6 +63,18 @@ private object Icons {
   val wifi = "M2 8Q12 0 22 8 M5 12Q12 6 19 12 M8 16Q12 12 16 16 M11.8 19.5H12.2"
   val wifiOff =
     "M3 3L21 21 M2 8Q4 6 6 6 M10 4Q17 4 22 8 M5 12Q7 10 10 10 M15 10L19 12 M8 16Q12 12 16 16 M11.8 19.5H12.2"
+  val shield = "M12 2L21 6V11Q21 18 12 22Q3 18 3 11V6Z M8 11L11 14L16 9"
+  val network = "M3 4H21V17H3Z M12 17V21 M8 21H16 M7 13V11 M12 13V8 M17 13V10"
+  val layers = "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17"
+  def link(kind: waike.desktop.LinkKind): String = {
+    import waike.desktop.LinkKind.*
+    kind match {
+      case Ethernet => network
+      case Wireless => wifi
+      case Vpn | WireGuard => shield
+      case Other => layers
+    }
+  }
   val ethernet = "M3 4H21V16H3Z M12 16V20 M8 20H16 M6 12L9 9 M10 12L13 9"
   val battery = "M2 8Q2 6 4 6H17Q19 6 19 8V16Q19 18 17 18H4Q2 18 2 16Z M22 10V14"
   val bolt = "M13 2L5 14H11L10 22L19 10H13Z"

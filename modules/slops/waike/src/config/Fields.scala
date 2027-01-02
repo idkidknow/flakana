@@ -502,6 +502,10 @@ object Fields {
       bar("modules.tray_size", number(Limits.traySize))(_.traySize)((b, a) => b.copy(traySize = a))
     val unreadCount: Field[Boolean] =
       bar("modules.unread_count", boolean)(_.unreadCount)((b, a) => b.copy(unreadCount = a))
+    val networkAddress: Field[Boolean] =
+      bar("modules.network_address", boolean)(_.networkAddress)((b, a) =>
+        b.copy(networkAddress = a)
+      )
     val showNetwork: Field[Boolean] =
       bar("modules.show_network", boolean)(_.showNetwork)((b, a) => b.copy(showNetwork = a))
     val showVolume: Field[Boolean] =
@@ -543,7 +547,7 @@ object Fields {
       case Module.Stats => Vector(statsNumbers)
       case Module.Tray => Vector(trayLimit, traySize)
       case Module.Notifications => Vector(unreadCount)
-      case Module.Status => Vector(showNetwork, showVolume, battery, light)
+      case Module.Status => Vector(showNetwork, networkAddress, showVolume, battery, light)
       case Module.Session => Vector.empty
     }
     val moduleOptions: Vector[Field[?]] =
