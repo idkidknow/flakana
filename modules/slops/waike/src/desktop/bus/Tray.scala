@@ -1,6 +1,9 @@
 package waike.desktop.bus
 
+import java.nio.file.{Files, Path}
+import java.util.Locale
 import scala.collection.mutable
+import scala.util.Try
 import waike.desktop.Applications
 
 final case class TrayItem(
@@ -14,10 +17,42 @@ final case class TrayItem(
     passive: Boolean = false,
     menuOnly: Boolean = false,
     inputMethod: Option[String] = None,
+    appId: Option[String] = None,
 ) {
   def id: String = service + path
 }
 object TrayItem {
+  // Several unrelated Chromium apps can all export chrome_status_icon_1.
+  private val statusIcon = """(.+)_status_icon_[0-9]+""".r
+  private[waike] def generic(id: String): Boolean = id.trim match {
+    case statusIcon(prefix) => prefix.equalsIgnoreCase("chrome")
+    case _ => false
+  }
+
+  private[waike] def program(file: String): Option[String] = {
+    val base = file.stripSuffix(" (deleted)")
+    val name =
+      if (base.startsWith(".") && base.endsWith("-wrapped"))
+        base.drop(1).stripSuffix("-wrapped")
+      else base
+    val key = name.toLowerCase(Locale.ROOT)
+    val shared = Set("electron", "java", "node", "python", "python3", "flatpak", "bwrap")
+    Option.when(
+      !shared(key) && !key.contains('/') && key.exists(_.isLetter) &&
+        waike.config.Fields.validText(key) && key == key.trim
+    )(key)
+  }
+
+  // Titles can contain transient status. Unique bus names and PID-based services die with the owner.
+  private[waike] def appId(identifier: String, service: String): Option[String] = {
+    def usable(id: String) = waike.config.Fields.validText(id) &&
+      !id.startsWith(":") && !id.startsWith("org.kde.StatusNotifierItem-") && !generic(id)
+    Option(identifier.trim).filter(usable).orElse {
+      val suffix = service.drop(service.lastIndexWhere(c => c == '-' || c == '_' || c == '.') + 1)
+      Option.when(service.contains('.') && usable(service) && !suffix.forall(_.isDigit))(service)
+    }
+  }
+
   // Fcitx5 repeats the generic, localized Title in ToolTip when there is no input context.
   private[desktop] def fcitxMethod(
       identifier: String,
@@ -32,20 +67,63 @@ object TrayItem {
   def name(service: String, labels: String*): String = {
     val fallback = if (service.startsWith(":")) "" else service.split('.').lastOption.getOrElse("")
     (labels :+ fallback).iterator
-      .map(_.trim)
+      .map(_.trim match {
+        case statusIcon(prefix) => if (prefix.equalsIgnoreCase("chrome")) "" else prefix
+        case label => label
+      })
       .find(s => s.exists(_.isLetter) && !s.startsWith(":"))
       .fold("")(_.take(128))
   }
 }
+enum MenuKind {
+  case Command, Separator, Submenu, Checkmark, Radio
+}
+
 final case class MenuEntry(
     id: Int,
     label: String,
-    enabled: Boolean,
-    checked: Boolean,
-    submenu: Boolean,
-)
+    kind: MenuKind = MenuKind.Command,
+    enabled: Boolean = true,
+    checked: Option[Boolean] = None,
+) {
+  def selectable: Boolean = enabled && kind != MenuKind.Separator
+  def key: String = "entry-" + id
+}
+
+object MenuEntry {
+  // A single underscore introduces a mnemonic. A pair denotes a literal underscore.
+  private[waike] def caption(raw: String): String = {
+    val result = new StringBuilder
+    var i = 0
+    while (i < raw.length && result.length < 128) {
+      if (raw(i) == '_' && i + 1 < raw.length) i += 1
+      result += raw(i)
+      i += 1
+    }
+    result.result()
+  }
+
+  /** Visibility and the row limit can leave empty groups at either end of the menu. */
+  private[waike] def normalize(rows: Vector[MenuEntry]): Vector[MenuEntry] = {
+    val result = Vector.newBuilder[MenuEntry]
+    var separator = Option.empty[MenuEntry]
+    var count = 0
+    rows.distinctBy(_.id).foreach { entry =>
+      if (entry.kind == MenuKind.Separator) separator = Some(entry)
+      else if (count < 80 && entry.label.nonEmpty) {
+        if (count > 0) separator.foreach(result += _)
+        separator = None
+        result += entry
+        count += 1
+      }
+    }
+    result.result()
+  }
+}
 
 private object Tray {
+  private val dbus = "org.freedesktop.DBus"
+  private final case class Program(cookie: Long, key: Option[String] = None)
   val name = "org.kde.StatusNotifierWatcher"
   val path = "/StatusNotifierWatcher"
   private val itemApi = "org.kde.StatusNotifierItem"
@@ -74,12 +152,15 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
   def owner: Boolean = primary
 
   private val items = mutable.LinkedHashMap.empty[String, TrayItem]
+  private val programs = mutable.Map.empty[String, Program]
   private val pending = mutable.LinkedHashMap.empty[Long, (String, Option[Int])]
   private val keys =
     Vector("RegisteredStatusNotifierItems", "IsStatusNotifierHostRegistered", "ProtocolVersion")
 
   def listen(): Unit = {
     bus.subscribe(s"type='signal',interface='$itemApi'")
+    bus.subscribe(s"type='signal',interface='$menuApi',member='LayoutUpdated'")
+    bus.subscribe(s"type='signal',interface='$menuApi',member='ItemsPropertiesUpdated'")
     bus.subscribe(
       s"type='signal',interface='$properties',member='PropertiesChanged',arg0='$itemApi'"
     )
@@ -119,6 +200,7 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
   }
 
   private def remove(id: String): Unit = {
+    programs.remove(id)
     pending.filterInPlace((_, p) => p._1 != id)
     if (items.remove(id).nonEmpty && primary)
       bus.signal(path, name, "StatusNotifierItemUnregistered")(_.put(id))
@@ -153,11 +235,48 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
     val item =
       TrayItem(service, itemPath, m.sender, TrayItem.name(service))
     require(items.size < 64 || items.contains(item.id), "too many tray items")
+    programs.remove(item.id)
     refresh(item)
     items(item.id) = item
     bus.ack(m)
     bus.signal(path, name, "StatusNotifierItemRegistered")(_.put(item.id))
     publish()
+  }
+
+  // Ask the broker once per registration, without blocking dispatch or reading command lines.
+  private def identify(item: TrayItem, identifier: String): Option[String] = {
+    val key = TrayItem.appId(identifier, item.service)
+    if (key.isEmpty && TrayItem.generic(identifier)) {
+      programs
+        .getOrElseUpdate(
+          item.id, {
+            val seq =
+              bus.request(dbus, "/org/freedesktop/DBus", dbus, "GetConnectionUnixProcessID")(
+                _.put(item.owner)
+              )
+            Program(seq)
+          },
+        )
+        .key
+    } else {
+      programs.remove(item.id)
+      key
+    }
+  }
+
+  private def programReply(m: Message): Unit = {
+    val cookie = m.cookie
+    programs.collectFirst { case (id, p) if p.cookie == cookie => id }.foreach { id =>
+      val pid = m.unsigned()
+      val key = Try(
+        Files.readSymbolicLink(Path.of(s"/proc/$pid/exe")).getFileName.toString
+      ).toOption.flatMap(TrayItem.program)
+      programs(id) = Program(cookie, key)
+      if (key.nonEmpty) {
+        items(id) = items(id).copy(appId = key)
+        publish()
+      }
+    }
   }
 
   private def update(item: TrayItem, m: Message): Unit = {
@@ -211,6 +330,7 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
       passive = passive,
       menuOnly = menuOnly,
       inputMethod = TrayItem.fcitxMethod(identifier, title, tooltip),
+      appId = identify(item, identifier),
     )
     publish()
   }
@@ -228,29 +348,44 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
             var label = ""
             var enabled = true
             var visible = true
-            var checked = false
+            var separator = false
+            var toggle = ""
+            var checked = Option.empty[Boolean]
             var submenu = false
             m.fields {
-              case ("label", "s") => label = m.read().replace("_", "").take(128)
+              case ("type", "s") => separator = m.read() == "separator"
+              case ("label", "s") => label = MenuEntry.caption(m.read())
               case ("visible", "b") => visible = m.bool()
               case ("enabled", "b") => enabled = m.bool()
-              case ("toggle-state", "i") => checked = m.int() == 1
+              case ("toggle-type", "s") => toggle = m.read()
+              case ("toggle-state", "i") =>
+                val state = m.int()
+                checked = Option.when(state == 0 || state == 1)(state == 1)
               case ("children-display", "s") => submenu = m.read() == "submenu"
             }
             m.skip()
-            if (visible && label.nonEmpty)
-              entries += MenuEntry(id, label, enabled, checked, submenu)
+            if (visible && (separator || label.nonEmpty)) {
+              val kind =
+                if (separator) MenuKind.Separator
+                else if (submenu) MenuKind.Submenu
+                else if (toggle == "radio") MenuKind.Radio
+                else if (toggle == "checkmark" || checked.contains(true)) MenuKind.Checkmark
+                else MenuKind.Command
+              entries += MenuEntry(id, label, kind, enabled, checked)
+            }
           }
         }
       }
     }
-    emit(BusEvent.Menu(item.id, parent, entries.result().distinctBy(_.id).take(80)))
+    emit(BusEvent.Menu(item.id, parent, MenuEntry.normalize(entries.result())))
   }
 
-  def menu(item: TrayItem, parent: Int): Unit = item.menu match {
+  def menu(item: TrayItem, parent: Int, opening: Boolean): Unit = item.menu match {
     case None => activate(item, "ContextMenu")
     case Some(menuPath) =>
-      bus.request(item.service, menuPath, menuApi, "AboutToShow")(_.putInt(parent))
+      // Only one menu can be visible. Don't let an older reply overwrite a newer selection.
+      pending.filterInPlace((_, request) => request._2.isEmpty)
+      if (opening) bus.request(item.service, menuPath, menuApi, "AboutToShow")(_.putInt(parent))
       val cookie = bus.request(item.service, menuPath, menuApi, "GetLayout") { m =>
         m.putInt(parent)
         m.putInt(1)
@@ -280,6 +415,7 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
       delegate = ""
       listing = 0L
       pending.clear()
+      programs.clear()
       items.clear()
       publish()
       connect()
@@ -310,6 +446,7 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
           }
         case _ => bus.reject(m, "unknown watcher method")
       }
+    case 2 if m.sender == dbus && m.hasSignature("u") => programReply(m)
     case 2 if !primary && m.cookie == listing =>
       listing = 0L
       delegate = m.sender
@@ -323,12 +460,16 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
           publish()
         case _ => ()
       }
-    case 2 | 3 =>
+    case 3 =>
+      pending.remove(m.cookie).foreach { (id, parent) =>
+        parent.foreach(n => emit(BusEvent.Menu(id, n, Vector.empty)))
+      }
+    case 2 =>
       pending.remove(m.cookie).foreach { (id, parent) =>
         items
           .get(id)
           .filter(i =>
-            m.kind == 2 && (m.sender == i.owner || m.sender == i.service || (!primary && i.owner.isEmpty))
+            m.sender == i.owner || m.sender == i.service || (!primary && i.owner.isEmpty)
           )
           .foreach { item =>
             parent match {
@@ -337,6 +478,10 @@ private final class Tray(bus: Bus, emit: BusEvent => Unit) {
             }
           }
       }
+    case 4 if m.api == menuApi =>
+      items.valuesIterator
+        .filter(i => i.menu.contains(m.path) && i.owner == m.sender)
+        .foreach(i => emit(BusEvent.MenuChanged(i.id)))
     case 4 if m.api == itemApi || m.api == properties =>
       items.valuesIterator.filter(i => i.path == m.path && i.owner == m.sender).foreach(refresh)
     case _ => ()

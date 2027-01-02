@@ -15,6 +15,10 @@ private[waike] final class Screen(
   val rail = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   val sheet = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
   private val settingsPositions = new preferences.SettingsPanel.Positions
+  private val trayPositions = new TrayNavigation.Positions
+  private var trayLayout = TrayLayout(Vector.empty, Vector.empty)
+  def trayKey(popup: Popup, key: Key): Option[Message] =
+    TrayNavigation.key(trayLayout, popup, sheet, key)
   private var inboxArrivals = Set.empty[Int]
   private var networkOffset = 0f
   val toast = new Scene[Message](metrics, theme.motion, theme.colors.muted.opacity(.55f))
@@ -150,7 +154,11 @@ private[waike] final class Screen(
       case Panel.Notifications => "notifications"
       case Panel.Performance => "stats"
       case Panel.Media => "media"
-      case Panel.Tray => popup.tray.fold("tray")(i => "item-" + i.id)
+      case Panel.Tray =>
+        popup.tray.filterNot(_.fromList) match {
+          case Some(menu) => "item-" + menu.item.id
+          case None => if (rail.bounds("tray-more").isDefined) "tray-more" else "tray"
+        }
     }
     rail.bounds(id).map(_.cy).getOrElse(screen.h / 2)
   }
@@ -158,7 +166,8 @@ private[waike] final class Screen(
   private def railChanged(a: Model, b: Model): Boolean = {
     val left = a.info
     val right = b.info
-    def popup(m: Model) = m.popup.filter(_.output == name).map(_.panel)
+    def popup(m: Model) =
+      m.popup.filter(_.output == name).map(p => (p.panel, p.trayOverflow, p.tray.map(_.item.id)))
     a.settings != b.settings ||
     a.notificationServer != b.notificationServer || a.clock != b.clock || a.desktop != b.desktop || a.items != b.items || a.inbox != b.inbox ||
     a.apps != b.apps || a.time.timer.running != b.time.timer.running ||
@@ -209,12 +218,15 @@ private[waike] final class Screen(
     if (!current.exists(_.panel == Panel.Network)) networkOffset = 0f
     val position =
       settingsPositions.leaving(sheet, last.flatMap(_.editor), current.flatMap(_.editor))
+    val trayPosition = trayPositions.leaving(sheet, last, current)
     if (over.contains(rail) && state.popup.nonEmpty) hideHint()
     val changed = current != last
     sheetSize = area
     if (railArea != railSize || recolor || before.forall(railChanged(_, state))) {
       railSize = railArea
-      rail.update(new Rail(state, name, railSize).view, railSize)
+      val barView = new Rail(state, name, railSize)
+      trayLayout = barView.trayLayout
+      rail.update(barView.view, railSize)
     }
     if (!theme.motion) {
       reveal.snap(reveal.target)
@@ -230,7 +242,7 @@ private[waike] final class Screen(
     current.foreach { popup =>
       val settings = popup.panel == Panel.Settings
       val inbox = popup.panel == Panel.Notifications
-      if ((settings || inbox) && last.isEmpty) sheet.reset()
+      if ((settings || inbox || popup.panel == Panel.Tray) && last.isEmpty) sheet.reset()
       val dirty =
         if (settings)
           changed || recolor || before.forall(preferences.SettingsPanel.dataChanged(_, state))
@@ -271,9 +283,23 @@ private[waike] final class Screen(
           !popup.expandedGroups.subsetOf(p.expandedGroups)
         }
         val panel =
-          new PanelView(state, popup, area, metrics, prior, inboxArrivals.size, expanding, stable)
+          new PanelView(
+            state,
+            popup,
+            area,
+            metrics,
+            trayLayout,
+            prior,
+            inboxArrivals.size,
+            expanding,
+            stable,
+          )
         val switchingTab = sameHub && last.exists(_.panel != popup.panel)
-        if ((!sameHub && last.forall(_.panel != popup.panel)) || resized || anchorY.isEmpty)
+        if (
+          popup.panel == Panel.Tray || (!sameHub && last.forall(
+            _.panel != popup.panel
+          )) || resized || anchorY.isEmpty
+        )
           anchorY = Some(anchor(popup, area))
         sheet.update(panel.view) { preferred =>
           frame = panel.frame(preferred, anchorY.getOrElse(area.h / 2))
@@ -303,6 +329,8 @@ private[waike] final class Screen(
               preferences.SettingsPanel
                 .focus(sheet, e, last.flatMap(_.editor), state.wallpaper(e.output), position)
             )
+        else if (popup.panel == Panel.Tray)
+          trayPositions.entered(sheet, popup, last, trayPosition)
         else if (popup.panel == Panel.Calendar) {
           val view = popup.clockView
           if (view.search.nonEmpty) {

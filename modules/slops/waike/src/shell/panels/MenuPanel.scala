@@ -5,7 +5,7 @@ import waike.shell.Message.*
 import waike.graphics.*
 import waike.ui.*
 import waike.ui.View.*
-import waike.desktop.bus.TrayItem
+import waike.desktop.bus.{MenuEntry, MenuKind, TrayItem}
 
 private final class MenuPanel(ctx: PanelView) {
   import ctx.*
@@ -112,70 +112,129 @@ private final class MenuPanel(ctx: PanelView) {
     column(if (shortSession) 10 else 12)(sections.flatten*)
   }
 
-  def tray: View[Message] = {
+  private def trayList: View[Message] = {
     def itemButton(item: TrayItem) = {
       val title = TrayIcon.title(item, state)
-      val menu = TrayMenu(item, 0)
+      val menu = TrayMenu(item, fromList = true)
       val main = widgets
-        .button("item-" + item.id, if (item.menuOnly) menu else TrayClick(item, false))(
-          row(12)(TrayIcon.view(item, state, 24), label(title, body, palette.text).grow())
-            .pad(10, 0)
+        .button(
+          "item-" + item.id,
+          if (item.menuOnly) menu else TrayClick(item, false),
+          fillRow = true,
+        )(
+          row(12)(TrayIcon.view(item, state, 21), label(title, body, palette.text).grow())
+            .pad(12, 0)
         )
         .onSecondary(menu)
         .onMiddle(TrayClick(item, true))
         .tip(title)
         .grow()
-      val more =
-        if (item.menu.nonEmpty)
-          widgets
-            .button("menu-" + item.id, menu)(
-              paint(22, 22) { (c, r, _) =>
-                for (i <- -1 to 1) c.circle(r.cx + i * 5, r.cy, 1.6f, palette.muted)
-              }
-            )
-            .size(32, 32)
-            .tip(words("Menu", "菜单"))
-        else box(0, 0)
-      row(4)(main, more).height(44)
+      val more = Option.when(item.menu.nonEmpty && !item.menuOnly) {
+        widgets
+          .button("menu-" + item.id, menu, fillRow = true)(
+            paint(22, 22) { (c, r, _) =>
+              for (i <- -1 to 1) c.circle(r.cx + i * 5, r.cy, 1.6f, palette.muted)
+            }
+          )
+          .width(41)
+          .tip(words("Menu", "菜单"))
+      }
+      row()((main +: more.toVector)*).height(44).keyed("tray-row-" + item.id)
     }
-    val list = popup.tray match {
-      case None => state.items.map(itemButton)
-      case Some(item) =>
-        popup.entries.map { entry =>
-          val title =
-            label(entry.label, body, if (entry.enabled) palette.text else palette.muted).grow()
-          val mark =
-            if (entry.submenu) icon(Icons.right, 14, palette.muted)
-            else if (entry.checked) icon(Icons.check, 17, palette.accent)
-            else box(0, 0)
-          val contents = row(8)(title, mark).pad(12, 0).height(36)
-          val action = if (entry.submenu) TrayMenu(item, entry.id) else TrayChoose(item, entry.id)
-          if (entry.enabled) widgets.button(entry.id.toString, action)(contents).height(36)
-          else contents
-        }
+    val title = if (popup.trayOverflow) words("More apps", "更多应用") else words("System tray", "系统托盘")
+    val header = row(10)(
+      icon(Icons.apps, 20, palette.accent),
+      label(title, Font(16, 650), palette.text).grow(),
+      close,
+    ).height(44)
+    val groups = trayLayout.groups(popup.trayOverflow)
+    val sections = groups.zipWithIndex.map { (items, index) =>
+      val list = widgets.group(0, clipRows = true)(column()(items.map(itemButton)*))
+      if (groups.size == 1) list
+      else {
+        val name = if (index == 0) words("Other apps", "其他应用") else words("On the bar", "侧栏上")
+        val line = paint(0, 1)((c, r, _) => c.rect(r, palette.line)).height(1).grow()
+        val caption = row(8)(
+          label(s"$name · ${items.size}", small, palette.muted),
+          line,
+        ).pad(9, 0)
+        column(7)(caption, list)
+      }
     }
     val entries =
-      if (list.isEmpty) empty(Icons.apps, words("No items", "暂无项目"))
-      else column(4)(list*).scroll("tray-list").grow()
-    val top = popup.tray match {
-      case None => heading(words("System tray", "系统托盘"), Icons.apps)
-      case Some(item) =>
-        row(9)(
-          widgets.iconButton(
-            "back",
-            Icons.left,
-            if (popup.parent == 0) TrayList else TrayMenu(item, 0),
-            words("Back", "返回"),
-            palette.muted,
-            palette.surface,
-            32,
-            16,
-          ),
-          TrayIcon.view(item, state, 20),
-          label(TrayIcon.title(item, state), strong, palette.text).grow(),
-          close,
-        ).height(44)
-    }
-    column(7)(top, paint(0, 1)((c, r, _) => c.rect(r, palette.line)).height(1), entries)
+      if (sections.isEmpty)
+        label(words("No items", "暂无项目"), body, palette.muted, Align.Center).height(60)
+      else column(12)(sections*).scroll("tray-list").fadeEdges
+    column(9)(header, entries.grow())
   }
+
+  private def mark(entry: MenuEntry): View[Nothing] = {
+    val color = if (entry.enabled && entry.checked.contains(true)) palette.accent else palette.muted
+    paint(18, 18) { (c, r, _) =>
+      if (entry.kind == MenuKind.Radio) c.circle(r.cx, r.cy, 6.5f, color, 1.4f)
+      else c.rect(r.center(13, 13), color, 3, 1.4f)
+      entry.checked match {
+        case Some(true) if entry.kind == MenuKind.Radio => c.circle(r.cx, r.cy, 3.5f, color)
+        case Some(true) => c.icon(Icons.check, r.center(12, 12), color, 2.6f)
+        case None => c.line(r.cx - 3, r.cy, r.cx + 3, r.cy, color, 1.5f)
+        case _ => ()
+      }
+    }.size(18, 18)
+  }
+
+  private def menuRow(entry: MenuEntry): View[Message] =
+    if (entry.kind == MenuKind.Separator)
+      paint(0, 11) { (c, r, _) =>
+        c.line(r.x + 13, r.cy, r.right - 13, r.cy, palette.text.opacity(.15f), 1)
+      }.height(11)
+    else {
+      val text = label(entry.label, body, if (entry.enabled) palette.text else palette.muted).grow()
+      val suffix = entry.kind match {
+        case MenuKind.Radio | MenuKind.Checkmark => Some(mark(entry))
+        case MenuKind.Submenu => Some(icon(Icons.right, 17, palette.muted))
+        case _ => None
+      }
+      val contents = row(10)((Vector(text) ++ suffix)*).pad(13, 0).height(36)
+      if (!entry.enabled) contents
+      else widgets.button(entry.key, TrayChoose(entry.id), fillRow = true)(contents).height(36)
+    }
+
+  private def trayMenu(menu: TrayNavigation): View[Message] = {
+    val back = Option.when(menu.depth > 0)(
+      widgets.iconButton(
+        "back",
+        Icons.left,
+        TrayBack,
+        words("Back", "返回"),
+        palette.muted,
+        palette.surface,
+        32,
+        16,
+      )
+    )
+    val name = TrayIcon.title(menu.item, state)
+    val title =
+      label(if (menu.parents.isEmpty) name else menu.page.title, Font(16, 650), palette.text)
+    val caption =
+      if (menu.parents.isEmpty) title
+      else column()(label(name, small, palette.muted), title).wrapHeight
+    val header = row(9)(
+      (back.toVector ++ Vector(
+        TrayIcon.view(menu.item, state, 22),
+        caption.grow(),
+        close,
+      ))*
+    ).height(44)
+    val contents = menu.page.rows match {
+      case Some(entries) if entries.nonEmpty =>
+        val list = column()(entries.map(menuRow)*).scroll("tray-list").fadeEdges
+        widgets.group(0, clipRows = true)(list)
+      case rows =>
+        val text = if (rows.isEmpty) words("Loading…", "加载中…") else words("No items", "暂无项目")
+        label(text, body, palette.muted, Align.Center).height(60)
+    }
+    column(9)(header, column()(contents, space).grow())
+  }
+
+  def tray: View[Message] = popup.tray.fold(trayList)(trayMenu)
 }

@@ -57,6 +57,12 @@ private[waike] object Catalog {
     "modules.stats_numbers" -> Title("CPU and RAM percentages", "显示 CPU 和内存百分比", Icons.pulse),
     "modules.tray_limit" -> Title("Visible icons", "常驻图标上限", Icons.apps),
     "modules.tray_size" -> Title("Icon size", "图标大小", Icons.apps),
+    "modules.tray_apps" -> Title(
+      "Tray apps",
+      "托盘应用",
+      Icons.apps,
+      "系统托盘 常驻图标 优先显示 自动 始终收起 顺序 priority pin hidden order",
+    ),
     "modules.unread_count" -> Title("Unread count", "显示未读数", Icons.bell),
     "modules.network_address" -> Title("Show IPv4 on hover", "悬停时显示 IPv4 地址", Icons.ethernet),
     "modules.show_network" -> Title("Network icon", "网络图标", Icons.wifi),
@@ -386,6 +392,10 @@ private[waike] object Catalog {
       }
     case g: Groups =>
       Group.values.map(k => g(k).map(name(_)(words)).mkString(" · ")).mkString(" / ")
+    case apps: TrayApps =>
+      val priority = apps.priority.size
+      val hidden = apps.hidden.size
+      words(s"$priority priority · $hidden hidden", s"优先显示 $priority 个 · 始终收起 $hidden 个")
     case _: Vector[?] if field.key == "notifications.rules" =>
       val n = p.settings.services.notificationRules.size
       words(s"$n rules", s"$n 条规则")

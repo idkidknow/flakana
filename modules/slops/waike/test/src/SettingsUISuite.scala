@@ -3,7 +3,7 @@ package waike.shell
 import munit.FunSuite
 import waike.config.*
 import waike.graphics.*
-import waike.desktop.bus.{BusEvent, Notice}
+import waike.desktop.bus.{BusEvent, Notice, TrayItem}
 import waike.shell.preferences.{Edit, Editor, Page, Pane, SettingsPanel}
 import waike.ui.{Key, PointerButton}
 
@@ -1041,6 +1041,64 @@ class SettingsUISuite extends FunSuite {
     h.click("osd-settings")
     h.click("edit-osd.enabled")
     assert(h.state.settings.services.osd)
+  }
+
+  test("tray app settings track live icons, keep offline rules and reorder priorities atomically") {
+    val h = new Harness(cfg = base.copy(bar = Bar(trayLimit = 1)))
+    def item(id: String) = TrayItem(id, "/Tray", ":1.1", id, appId = Some(id))
+    val apps = Vector("Music", "Chat", "Input").map(item)
+    def update(items: Vector[TrayItem]): Unit = {
+      h.state = h.state.copy(items = items)
+      h.layout()
+    }
+    def visible =
+      h.state.items.filter(i => h.screen.rail.bounds("item-" + i.id).nonEmpty).map(_.title)
+    h.find("modules.tray_apps")
+    assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
+    update(apps)
+    h.find("modules.tray_apps")
+    assertEquals(h.sheet.focused, Some("prefer-tray-app-Music"))
+    assertEquals(visible, Vector("Music"))
+    h.click("hide-tray-app-Music")
+    assertEquals(visible, Vector("Chat"))
+    h.click("prefer-tray-app-Input")
+    assertEquals(visible, Vector("Input"))
+    h.click("prefer-tray-app-Chat")
+    val src = h.bounds("drag-tray-app-Input")
+    val dst = h.bounds("tray-app-Chat")
+    h.sheet.move(Point(src.cx, src.cy))
+    h.sheet.press(PointerButton.Primary).foreach(h.emit)
+    h.sheet.move(Point(dst.cx, dst.bottom - 5)).foreach(h.emit)
+    assert(h.sheet.reordering)
+    h.sheet.release(PointerButton.Primary).foreach(h.emit)
+    assertEquals(h.state.settings.trayApps, TrayApps(Vector("Chat", "Input"), Vector("Music")))
+    assertEquals(visible, Vector("Chat"))
+    h.key(Key.Undo)
+    assertEquals(visible, Vector("Input"))
+    h.click("up-tray-app-Chat")
+    assertEquals(visible, Vector("Chat"))
+    update(Vector(apps.head, apps.last))
+    assertEquals(visible, Vector("Input"))
+    h.bounds("tray-app-Chat")
+    h.click("auto-tray-app-Chat")
+    assertEquals(h.sheet.bounds("tray-app-Chat"), None)
+    h.edit(Edit.Screen(right))
+    assertEquals(h.editor.values.settings.trayApps, TrayApps(Vector("Input"), Vector("Music")))
+    h.click("reset-modules.tray_apps")
+    assertEquals(h.state.settings.trayApps, TrayApps())
+    assertEquals(visible, Vector("Music"))
+  }
+
+  test("locked tray preferences cannot be changed through the app list") {
+    val cfg = base.copy(
+      gui = GuiSettings(fixed = Set("modules.tray_apps")),
+      trayApps = TrayApps(Vector("Input")),
+    )
+    val h = new Harness(cfg = cfg)
+    h.emit(Message.TraySettings)
+    h.bounds("locked-modules.tray_apps")
+    h.click("hide-tray-app-Input")
+    assertEquals(h.state.settings.trayApps, cfg.trayApps)
   }
 
   test("dragging a module across groups is atomic and reordering favorites never launches an app") {

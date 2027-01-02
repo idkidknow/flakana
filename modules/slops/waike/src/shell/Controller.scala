@@ -1,6 +1,6 @@
 package waike.shell
 
-import waike.config.{Preferences, Fields, Overrides}
+import waike.config.{Preferences, Fields, Module, Overrides}
 import waike.shell.preferences.{CommandDraft, CopyTarget, Edit, Editor, Page}
 import waike.desktop.{
   Action,
@@ -517,15 +517,23 @@ private[waike] object Controller {
             )
           case None => update(state, output, Toggle(Panel.Notifications), now)
         }
-      case TrayList => open(state, output, Panel.Tray)
+      case TraySettings =>
+        val editor = Editor.start(state.preferences, output, Page.Modules)
+        openSettings(state, editor.update(Edit.Customize(Module.Tray), state.connected, now))
+      case TrayOverflow =>
+        if (state.popup.exists(p => p.output == output && p.trayOverflow)) Update(closed)
+        else Update(state.withPopup(Popup(output, Panel.Tray, trayOverflow = true)))
       case TrayClick(item, other) => send(BusAction.Activate(item, other))
-      case TrayMenu(item, parent) =>
-        val next =
-          if (item.menu.isDefined)
-            Some(Popup(output, Panel.Tray, tray = Some(item), parent = parent))
-          else None
-        Update(state.copy(popup = next), List(Send(BusAction.Menu(item, parent))))
-      case TrayChoose(item, id) => send(BusAction.Choose(item, id))
+      case TrayMenu(item, fromList) =>
+        if (item.menu.isEmpty) send(BusAction.Menu(item, 0))
+        else TrayNavigation(item, fromList).show(state, output)
+      case TrayBack =>
+        state.popup.flatMap(_.tray) match {
+          case Some(menu) => menu.back(state, output)
+          case None => Update(closed)
+        }
+      case TrayChoose(id) =>
+        state.popup.flatMap(_.tray).fold(Update(state))(_.choose(state, output, id))
     }
   }
 
@@ -560,7 +568,15 @@ private[waike] object Controller {
         )
       case BusEvent.Playing(track) => Update(state.copy(info = state.info.copy(track = track)))
       case BusEvent.Items(items) =>
-        val popup = state.popup.filter(_.tray.forall(t => items.exists(_.id == t.id)))
+        val popup = state.popup.flatMap { p =>
+          p.tray match {
+            case None => Some(p)
+            case Some(t) =>
+              items
+                .find(i => i.id == t.item.id && i.owner == t.item.owner && i.menu == t.item.menu)
+                .map(i => p.copy(tray = Some(t.copy(item = i))))
+          }
+        }
         val next = state.copy(items = items, popup = popup)
         val changed = for {
           item <- items.iterator
@@ -573,10 +589,14 @@ private[waike] object Controller {
           next.showBuiltin(output, source, source.reading(state.labels, name), now)
         })
       case BusEvent.Menu(id, parent, rows) =>
-        val popup = state.popup.map { p =>
-          if (p.tray.exists(_.id == id) && p.parent == parent) p.copy(entries = rows) else p
-        }
-        Update(state.copy(popup = popup))
+        (for {
+          p <- state.popup
+          menu <- p.tray if menu.item.id == id && menu.page.parent == parent
+          next = menu.copy(page = menu.page.copy(rows = Some(rows)))
+        } yield Update(state.withPopup(p.copy(tray = Some(next))))).getOrElse(Update(state))
+      case BusEvent.MenuChanged(id) =>
+        val active = state.popup.flatMap(_.tray).filter(_.item.id == id)
+        Update(state, active.map(_.refresh).toList)
       case BusEvent.Command("close", _) => update(state, output.getOrElse(""), Close, now)
       case BusEvent.Command(command, _) =>
         (for {

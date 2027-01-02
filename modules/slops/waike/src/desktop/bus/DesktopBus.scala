@@ -19,6 +19,7 @@ enum BusEvent {
   case Items(items: Vector[TrayItem])
   case Playing(track: Option[Track])
   case Menu(item: String, parent: Int, rows: Vector[MenuEntry])
+  case MenuChanged(item: String)
 }
 
 enum BusAction {
@@ -26,7 +27,7 @@ enum BusAction {
   case Invoke(id: Int, key: String, token: Option[String] = None)
   case Playback(track: Track, action: Transport)
   case Activate(item: TrayItem, secondary: Boolean)
-  case Menu(item: TrayItem, parent: Int)
+  case Menu(item: TrayItem, parent: Int, opening: Boolean = true)
   case Choose(item: TrayItem, id: Int)
 }
 
@@ -118,7 +119,7 @@ final class DesktopBus private (
       case BusAction.Invoke(id, key, token) => notices.invoke(id, key, token)
       case BusAction.Activate(item, secondary) =>
         watcher.foreach(_.activate(item, if (secondary) "SecondaryActivate" else "Activate"))
-      case BusAction.Menu(item, parent) => watcher.foreach(_.menu(item, parent))
+      case BusAction.Menu(item, parent, opening) => watcher.foreach(_.menu(item, parent, opening))
       case BusAction.Choose(item, id) => watcher.foreach(_.choose(item, id))
     }
   }

@@ -463,6 +463,7 @@ class PreferencesSuite extends FunSuite {
       Fields.lockBeforeSleep.set(_, false),
       Fields.refresh.set(_, 120),
       Fields.favorites.set(_, Vector("a.desktop", "常用应用.desktop")),
+      Fields.trayApps.set(_, TrayApps(Vector("org.chat", "输入法"), Vector("sync"))),
       left.enabled.set(_, false),
       left.side.set(_, Side.Right),
       left.width.set(_, 44),
@@ -657,6 +658,38 @@ fixed = ["modules.session_overview", "modules.show_volume"]
     assertEquals(first("Notifications"), "notifications.enabled")
     assertEquals(first("系统托盘"), "services.tray")
     assertEquals(first("常驻图标上限"), "modules.tray_limit")
+    assertEquals(first("托盘应用"), "modules.tray_apps")
+  }
+
+  test("tray rules are global, disjoint and revert together without affecting display limits") {
+    val config = Settings.parse("""[modules.tray_apps]
+      |priority=["Fcitx5", "Chat"]
+      |[outputs.DP-1.modules]
+      |tray_limit=1
+      |""".stripMargin)
+    val before = Preferences.from(config)
+    val apps = config.trayApps.hide("Chat")
+    assertEquals(apps, TrayApps(Vector("Fcitx5"), Vector("Chat")))
+    val after = Fields.trayApps.set(before, apps)
+    assertEquals(load(after, config), after)
+    assertEquals(Fields.trayApps.reset(after), before)
+    assertEquals(Settings.parse(Overrides.toml(after, full = true)).trayApps, apps)
+    assertEquals(after.bar("DP-1").trayLimit, 1)
+    for (
+      bad <- Vector(
+        """[modules.tray_apps]
+        |priority=["Chat"]
+        |hidden=["Chat"]""".stripMargin,
+        """[modules.tray_apps]
+        |priority=["Chat", "Chat"]""".stripMargin,
+        """[modules.tray_apps]
+        |hidden=[" "]""".stripMargin,
+        """[modules.tray_apps]
+        |unknown=[]""".stripMargin,
+        """[outputs.DP-1.modules]
+        |tray_apps={hidden=["Chat"]}""".stripMargin,
+      )
+    ) intercept[IllegalArgumentException](Settings.parse(bad))
   }
 
   test("per-connector locks intersect global locks during editing, copying and restoring state") {

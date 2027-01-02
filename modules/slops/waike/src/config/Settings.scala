@@ -191,6 +191,26 @@ final case class Commands(
     poweroff: List[String] = List("logind"),
 )
 
+/** A tray app can have only one policy. Automatic apps need no saved entry. */
+final case class TrayApps(
+    priority: Vector[String] = Vector.empty,
+    hidden: Vector[String] = Vector.empty,
+) {
+  lazy val positions = priority.zipWithIndex.toMap
+  lazy val isHidden = hidden.toSet
+
+  def automatic(id: String): TrayApps =
+    TrayApps(priority.filterNot(_ == id), hidden.filterNot(_ == id))
+  def prefer(id: String, index: Int = Int.MaxValue): TrayApps = {
+    val rest = automatic(id)
+    rest.copy(priority = rest.priority.patch(index.min(rest.priority.size), Vector(id), 0))
+  }
+  def hide(id: String): TrayApps = {
+    val rest = automatic(id)
+    rest.copy(hidden = rest.hidden :+ id)
+  }
+}
+
 final case class Settings(
     theme: Theme = Theme(),
     bar: Bar = Bar(),
@@ -198,6 +218,7 @@ final case class Settings(
     services: Services = Services(),
     commands: Commands = Commands(),
     favorites: Vector[String] = Vector.empty,
+    trayApps: TrayApps = TrayApps(),
     language: Language = Language.Auto,
     shortcuts: Vector[Shortcut] = Vector.empty,
     // A declared connector key stays independent even if its value equals the default.

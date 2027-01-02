@@ -20,6 +20,7 @@ private[waike] final class PanelView(
     val popup: Popup,
     screen: Size,
     val metrics: Metrics,
+    val trayLayout: TrayLayout,
     previous: Option[Rect] = None,
     arrivals: Int = 0,
     expandInbox: Boolean = false,
@@ -95,7 +96,9 @@ private[waike] final class PanelView(
         // Reserve one ordinary card at minimum. Only an explicit expansion can move an open sheet.
         val fit = preferred.h.max(304).min(620)
         previous.fold(fit)(r => if (expandInbox) r.h.max(fit) else r.h)
-      case Panel.Tray => preferred.h.max(192).min(552)
+      case Panel.Tray =>
+        if (popup.tray.exists(_.page.rows.isEmpty)) previous.fold(192f)(_.h)
+        else preferred.h.min(552)
       case _ => preferred.h
     }
     val h = target.min(available)
@@ -106,7 +109,17 @@ private[waike] final class PanelView(
     val center = if (popup.panel == Panel.Settings) screen.h / 2 else anchor
     // Keep the hub header anchored while search results and tabs change height.
     val fixed = attachment.place(center - placement / 2, placement, previous)
-    val span = if (h == placement) fixed else attachment.place(fixed.y, h, previous)
+    val span = previous match {
+      case Some(prior) if popup.tray.exists(_.parents.nonEmpty) =>
+        // Keep the header stationary. Reach toward the originating icon when it's nearby,
+        // but don't leave more than two rows of blank space under a short submenu.
+        val room = screen.h - attachment.inset - prior.y
+        val height = h.max(anchor + 22 - prior.y).min(h + 72).min(room)
+        val fit = attachment.place(prior.y, height, previous)
+        if (fit.y == prior.y) fit else Attachment.Span(prior.y, room)
+      case _ if h == placement => fixed
+      case _ => attachment.place(fixed.y, h, previous)
+    }
     Rect(x, span.y, width, span.height)
   }
 
@@ -214,11 +227,17 @@ private[waike] final class PanelView(
     } else contents
     val padded = popup.panel match {
       case Panel.Settings => content
+      case Panel.Tray => content.pad(Insets(14, 15, 14, 17))
       case Panel.Notifications =>
         // Mount the permanent scrollbar gutter inside the panel's right margin.
         content.pad(Insets(pad, verticalPad, pad - scrollbarWidth, verticalPad))
       case _ => content.pad(pad, verticalPad)
     }
-    padded.keyed(if (popup.panel.inHub) "hub" else popup.panel.toString)
+    val key = popup.tray match {
+      case Some(menu) => s"tray-${menu.item.id}-${menu.page.parent}"
+      case None if popup.trayOverflow => "tray-overflow"
+      case None => if (popup.panel.inHub) "hub" else popup.panel.toString
+    }
+    padded.keyed(key)
   }
 }

@@ -286,12 +286,10 @@ class ControllerSuite extends FunSuite {
 
   test("late tray menu replies cannot reopen a closed surface") {
     val item = TrayItem("test", "/tray", ":1.2", "Test", menu = Some("/Menu"))
-    val state = act(initial, Message.TrayMenu(item, 0)).model
-    val response = BusEvent.Menu(item.id, 0, Vector(MenuEntry(1, "Open", true, false, false)))
-    assertEquals(
-      Controller.receive(state, Some(output), response, 0).model.popup.get.entries.length,
-      1,
-    )
+    val state = act(initial, Message.TrayMenu(item)).model
+    val response = BusEvent.Menu(item.id, 0, Vector(MenuEntry(1, "Open")))
+    val loaded = Controller.receive(state, Some(output), response, 0).model.popup
+    assertEquals(loaded.flatMap(_.tray).map(_.page.entries.size), Some(1))
     val closed = act(state, Message.Close).model
     assertEquals(Controller.receive(closed, Some(output), response, 0).model.popup, None)
   }

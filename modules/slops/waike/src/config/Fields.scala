@@ -276,6 +276,20 @@ object Fields {
   )
   val favorites: Field[Vector[String]] =
     field("launcher.favorites", stringsCodec)(_.favorites)((s, a) => s.copy(favorites = a))
+  private val trayAppsCodec = Codec[TrayApps](
+    apps => Obj("priority" -> strings(apps.priority), "hidden" -> strings(apps.hidden)),
+    value => {
+      require(value.obj.keysIterator.forall(k => k == "priority" || k == "hidden"))
+      def ids(name: String) = value.obj.get(name).fold(Vector.empty[String])(list)
+      TrayApps(ids("priority"), ids("hidden"))
+    },
+    apps =>
+      stringsCodec.valid(apps.priority ++ apps.hidden) &&
+        (apps.priority ++ apps.hidden).forall(id => id == id.trim),
+    "a table with disjoint priority and hidden lists of unique tray IDs",
+  )
+  val trayApps: Field[TrayApps] =
+    field("modules.tray_apps", trayAppsCodec)(_.trayApps)((s, a) => s.copy(trayApps = a))
   val notifications: Field[Boolean] =
     service("notifications.enabled", boolean)(_.notifications)((s, a) => s.copy(notifications = a))
   val notificationOutput: Field[String] = service("notifications.output", target)(
@@ -431,7 +445,7 @@ object Fields {
     Vector(tray, audio, media, network, brightness, lockBeforeSleep, idleLock, idleOff, idleSuspend)
   val generalFields: Vector[Field[?]] = Vector(language, refresh) ++ policy
   val actionFields: Vector[Field[?]] = shortcuts +: commands
-  val global: Vector[Field[?]] = appearanceFields ++ Vector(favorites) ++ actionFields ++
+  val global: Vector[Field[?]] = appearanceFields ++ Vector(favorites, trayApps) ++ actionFields ++
     notificationFields ++ osdFields ++ serviceFields ++ generalFields
 
   private val playlistCodec = Codec[Playlist](

@@ -264,28 +264,47 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       )
   }
 
+  val trayLayout: TrayLayout = {
+    val enabled = bar.enabled && (bar.start ++ bar.center ++ bar.end).contains(Module.Tray)
+    val limit = if (!enabled) 0 else if (compact) bar.trayLimit.min(2) else bar.trayLimit
+    TrayLayout.arrange(state.items, state.settings.trayApps, limit)
+  }
+
   private def tray: Option[Piece] = {
-    val items = state.items.take(if (compact) bar.trayLimit.min(2) else bar.trayLimit)
+    val items = trayLayout.onRail
+    val opened = state.popup.filter(p => p.output == output && p.panel == Panel.Tray)
     Option.when(state.items.nonEmpty) {
       val icons = items.map { item =>
         val face = TrayIcon.view(item, state, bar.traySize.toFloat)
-        val activate = if (item.menuOnly) TrayMenu(item, 0) else TrayClick(item, false)
+        val activate = if (item.menuOnly) TrayMenu(item) else TrayClick(item, false)
+        val selected = opened.exists(_.tray.exists(_.item.id == item.id))
         widgets
           .button("item-" + item.id, activate)(face)
           .height(27)
+          .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), 12))
+          .value(if (selected) 1 else 0)
           .tip(TrayIcon.title(item, state))
-          .onSecondary(TrayMenu(item, 0))
+          .onSecondary(TrayMenu(item))
           .onMiddle(TrayClick(item, true))
       }
-      val more = Option.when(state.items.size > items.size)(
+      val more = Option.when(trayLayout.more.nonEmpty) {
+        val overflow = items.nonEmpty
+        val selected = opened.exists(p => p.trayOverflow == overflow && p.tray.forall(_.fromList))
+        val color = if (selected) p.accent else p.muted
         widgets
-          .button("tray-more", Toggle(Panel.Tray))(
-            if (items.isEmpty) icon(Icons.apps, 17, p.muted)
-            else label(s"+${state.items.size - items.size}", Font(12, 600), p.muted, Align.Center)
+          .button("tray-more", if (overflow) TrayOverflow else Toggle(Panel.Tray))(
+            if (overflow) label(s"+${trayLayout.more.size}", Font(12, 600), color, Align.Center)
+            else icon(Icons.apps, 17, color)
           )
           .height(27)
-          .tip(words("System tray", "系统托盘"))
-      )
+          .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), 12))
+          .value(if (selected) 1 else 0)
+          .onSecondary(TraySettings)
+          .tip(
+            if (overflow) words("More apps", "更多应用") else words("System tray", "系统托盘"),
+            words("Right-click for tray settings", "右键打开托盘设置"),
+          )
+      }
       val all = icons ++ more
       Piece(column()(all*).keyed("tray"), all.size * 27f)
     }

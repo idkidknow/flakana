@@ -1,6 +1,6 @@
 package waike.shell.preferences
 
-import waike.config.{Background, Fields}
+import waike.config.{Background, Fields, Module}
 import waike.graphics.*
 import waike.shell.{Icons, Message, Model}
 import waike.ui.{Key, Scene, View, ViewPosition}
@@ -17,6 +17,7 @@ private[waike] object SettingsPanel {
     before.inbox != state.inbox || before.slides != state.slides ||
     before.connected != state.connected || before.apps != state.apps ||
     before.saves != state.saves || before.reloadError != state.reloadError ||
+    (before.items != state.items && state.editor.exists(_.pane == Pane.Customize(Module.Tray))) ||
     (sourcesChanged && state.editor.exists(e => e.isPage(Page.Osd) && e.osdTab == OsdTab.Sources))
   }
 
@@ -236,6 +237,11 @@ private[waike] object SettingsPanel {
       case "notifications.output" => "next-notify"
       case "osd.output" => "next-osd-output"
       case "notifications.rules" => "rule-search"
+      case "modules.tray_apps" =>
+        sheet
+          .visibleItems("tray-entries")(_.startsWith("prefer-tray-app-"))
+          .headOption
+          .fold("more-settings")(_._1)
       case key if key.startsWith("rule-") => "open-" + key
       case "bar.modules" =>
         val groups = Fields.output(editor.output).groups.get(prefs)

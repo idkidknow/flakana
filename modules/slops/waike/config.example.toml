@@ -53,6 +53,9 @@ media_cover = true
 stats_numbers = false
 tray_limit = 4 # 0–8, zero puts all icons in the tray panel
 tray_size = 18 # 14–24
+# Shared by all displays. Use tray IDs shown in Settings → Modules → System tray.
+# Priority icons come first in this order. Other icons fill free slots unless hidden.
+# tray_apps = { priority = ["Fcitx5", "Chat"], hidden = ["Sync"] }
 unread_count = false
 show_network = true
 network_address = false # Show the primary IPv4 address in the network tooltip.

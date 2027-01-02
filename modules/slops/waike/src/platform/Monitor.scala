@@ -212,6 +212,7 @@ private final class Monitor(
             .map(Message.Configure.apply)
             .orElse(screen.sheet.key(key))
         case Key.Preferences => Some(Message.Show(Panel.Settings))
+        case _ if popup.panel == Panel.Tray => screen.trayKey(popup, key)
         case Key.Enter
             if popup.panel == Panel.Network && screen.sheet.focused.contains("ssid") &&
               screen.sheet.bounds("password").isDefined =>

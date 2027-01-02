@@ -58,10 +58,10 @@ enum Message {
   case ExpandToast(id: Int)
   case Expand(id: Int)
   case Invoke(id: Int, key: String)
-  case TrayList
+  case TrayOverflow, TrayBack, TraySettings
   case TrayClick(item: TrayItem, secondary: Boolean)
-  case TrayMenu(item: TrayItem, parent: Int)
-  case TrayChoose(item: TrayItem, id: Int)
+  case TrayMenu(item: TrayItem, fromList: Boolean = false)
+  case TrayChoose(id: Int)
 }
 
 enum Power(val label: String) {
@@ -101,9 +101,8 @@ final case class Popup(
     month: Int = 0,
     clockView: ClockView = ClockView(),
     confirm: Option[Power] = None,
-    tray: Option[TrayItem] = None,
-    entries: Vector[MenuEntry] = Vector.empty,
-    parent: Int = 0,
+    tray: Option[TrayNavigation] = None,
+    trayOverflow: Boolean = false,
     expanded: Option[Int] = None,
     expandedGroups: Set[String] = Set.empty,
     inboxJump: Int = 0,
@@ -117,7 +116,7 @@ final case class Popup(
 ) {
   def searchable: Boolean = panel == Panel.Home || panel == Panel.Launcher || panel == Panel.Windows
   def toggledBy(entry: Panel): Boolean =
-    panel == entry || (entry == Panel.Home && panel.inHub) ||
+    (panel == entry && !trayOverflow) || (entry == Panel.Home && panel.inHub) ||
       (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Appearance))
 
   def homeCards: Boolean = panel == Panel.Home && query.isBlank

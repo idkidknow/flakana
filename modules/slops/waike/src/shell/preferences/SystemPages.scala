@@ -1,8 +1,8 @@
 package waike.shell.preferences
 
-import waike.config.{Limits, Field, Fields, Group, Groups, Language, Preferences}
+import waike.config.{Limits, Field, Fields, Group, Groups, Language, Preferences, TrayApps}
 import waike.graphics.*
-import waike.shell.Icons
+import waike.shell.{Icons, TrayIcon}
 import waike.ui.View
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
@@ -235,6 +235,17 @@ private[preferences] final class SystemPages(form: Form) {
         Catalog.pinChanges(from.settings.favorites, prefs.settings.favorites)(id =>
           names.getOrElse(id, id.stripSuffix(".desktop"))
         )
+      case (a: TrayApps, b: TrayApps) =>
+        val names =
+          state.items.flatMap(i => i.appId.map(_ -> TrayIcon.title(i, state))).toMap
+        def changes(title: String, before: Vector[String], after: Vector[String]) =
+          Option.when(before != after)(
+            title + "  " + Catalog.pinChanges(before, after)(id => names.getOrElse(id, id))
+          )
+        Vector(
+          changes(words("Priority", "优先显示"), a.priority, b.priority),
+          changes(words("Always hidden", "始终收起"), a.hidden, b.hidden),
+        ).flatten.mkString("   ·   ")
       case _ if before == after => words("Updated · ", "已更新 · ") + after
       case _ => s"$before  →  $after"
     }

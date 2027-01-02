@@ -45,6 +45,7 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
   @volatile private var failure = Option.empty[Throwable]
   private var status = "Paused"
   private var position = 48000000L
+  private var trayChecked = false
   private var wifi = true
   private var wired = "/Desk"
   private var vpn = false
@@ -273,10 +274,31 @@ final class Services private (bus: Bus, service: Service) extends AutoCloseable 
       case "AboutToShow" => bus.reply(m, bool(false))
       case "GetLayout" =>
         val parent = m.int()
-        val child = struct(number(7), fields("label" -> str("_Inspect")), array("v"))
+        def row(id: Int, props: (String, Value)*) =
+          variant(struct(number(id), fields(props*), array("v")))
+        val rows = parent match {
+          case 0 =>
+            Seq(
+              row(5, "label" -> str("Status"), "enabled" -> bool(false)),
+              row(
+                6,
+                "label" -> str("Alerts"),
+                "toggle-type" -> str("checkmark"),
+                "toggle-state" -> number(if (trayChecked) 1 else 0),
+              ),
+              row(8, "type" -> str("separator")),
+              row(9, "label" -> str("Recent"), "children-display" -> str("submenu")),
+              row(7, "label" -> str("_Inspect")),
+            )
+          case 9 => Seq(row(10, "label" -> str("Files"), "children-display" -> str("submenu")))
+          case _ => Seq(row(11, "label" -> str("A__B.pdf")))
+        }
         record(s"layout $parent")
-        bus.reply(m, uint(1), struct(number(parent), fields(), array("v", variant(child))))
-      case "Event" => log(s"menu ${m.int()} ${m.text()}")
+        bus.reply(m, uint(1), struct(number(parent), fields(), array("v", rows*)))
+      case "Event" =>
+        val id = m.int()
+        if (id == 6) trayChecked = !trayChecked
+        log(s"menu $id ${m.text()}")
       case "RegisterStatusNotifierHost" =>
         assert(m.text().startsWith("org.kde."))
         log("external host")

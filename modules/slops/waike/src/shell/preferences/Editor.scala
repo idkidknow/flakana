@@ -28,7 +28,7 @@ enum Page {
       case Bar => Fields.output(name).layout
       case Modules =>
         val display = Fields.output(name)
-        display.groups +: display.moduleOptions
+        display.groups +: Module.values.toVector.flatMap(Page.moduleFields(display, _))
       case Wallpaper => Fields.output(name).slideshow
       case Notifications => notificationFields
       case Favorites => Vector(favorites)
@@ -44,6 +44,11 @@ enum Page {
 }
 
 object Page {
+  def moduleFields(display: Fields.Output, module: Module): Vector[Field[?]] = {
+    val options = display.options(module)
+    if (module == Module.Tray) options :+ Fields.trayApps else options
+  }
+
   private lazy val index = values.iterator.flatMap(page => page.fields("").map(_.key -> page)).toMap
   def containing(field: Field[?]): Page = index(field.key)
   def parse(value: String): Option[Page] = values.find(_.id.equalsIgnoreCase(value))
@@ -360,7 +365,7 @@ final case class Editor(
 
   def tab: Page = Page.values((page.ordinal + 1) % Page.values.length)
   def resetFields: Vector[Field[?]] = pane match {
-    case Pane.Customize(m) => Fields.output(output).options(m)
+    case Pane.Customize(m) => Page.moduleFields(Fields.output(output), m)
     case _ if page == Page.Wallpaper => page.fields(output) :+ Fields.output(output).wallpaper
     case _ => page.fields(output)
   }
@@ -607,9 +612,7 @@ final case class Editor(
         val module =
           if (to != Page.Modules) None
           else
-            Module.values.find(m =>
-              Fields.output(output).options(m).exists(f => focus.contains(f.key))
-            )
+            Module.values.find(m => Page.moduleFields(fields, m).exists(f => focus.contains(f.key)))
         val destination =
           if (focus.contains(Fields.fixed.key)) Pane.Locks(None)
           else if (focus.contains(Fields.fixedOutputs.key))

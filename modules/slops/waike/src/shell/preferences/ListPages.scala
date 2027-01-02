@@ -1,9 +1,9 @@
 package waike.shell.preferences
 
-import waike.config.{Fields, Group, Module, Limits, WorkspaceStyle, ClockDate, MenuTab}
+import waike.config.{Fields, Group, Module, Limits, TrayApps, WorkspaceStyle, ClockDate, MenuTab}
 import waike.desktop.Application
 import waike.graphics.*
-import waike.shell.Icons
+import waike.shell.{Icons, TrayIcon}
 import waike.ui.{Insets, View}
 import waike.ui.View.*
 import waike.shell.preferences.Edit.*
@@ -82,7 +82,112 @@ private[preferences] final class ListPages(form: Form) {
         )
         .height(50)
     }
-    scopedPage(words("Display", "屏幕"), column(gap)((Vector(options) ++ link)*))
+    val apps = Option.when(m == Module.Tray)(trayApps)
+    scopedPage(words("Display", "屏幕"), column(gap)((Vector(options) ++ apps ++ link)*))
+  }
+
+  private def trayApps: View[Edit] = {
+    val field = Fields.trayApps
+    val apps = field.get(prefs)
+    val live = state.items.flatMap(i => i.appId.map(_ -> i))
+    val instances = live.groupMap(_._1)(_._2)
+    val saved = (apps.priority ++ apps.hidden).toSet
+    val automatic = live.map(_._1).distinct.filterNot(saved)
+    val ids = apps.priority ++ automatic ++ apps.hidden
+    val stacked = width < 470
+    val indent = Insets(if (apps.priority.nonEmpty) 20 else 0, 0, 0, 0)
+    def entry(id: String): View[Edit] = {
+      val key = "tray-app-" + id
+      val items = instances.getOrElse(id, Vector.empty)
+      val first = items.headOption
+      val index = apps.positions.getOrElse(id, -1)
+      val priority = index >= 0
+      val hidden = apps.isHidden(id)
+      val name = first.fold(state.appFor(id).fold(id)(_.name))(TrayIcon.title(_, state))
+      val face = first.fold(icon(Icons.apps, 20, p.muted))(
+        TrayIcon.view(_, state, 20)
+      )
+      val text = label(name, body, if (first.isDefined) p.text else p.muted)
+      val detail =
+        if (items.isEmpty) Some(words("Inactive", "未运行"))
+        else Option.when(items.size > 1)(words(s"${items.size} icons", s"${items.size} 个图标"))
+      val caption =
+        detail.fold(text.grow())(s => column(1)(text, label(s, small, p.muted)).wrapHeight.grow())
+      val handle =
+        if (!priority) row(9)(face, caption).pad(indent).grow().tip(name, id)
+        else
+          row(9)(grip, face, caption)
+            .grow()
+            .keyed("drag-" + key)
+            .tip(dragHint, id)
+            .dragHandle(name, p.accent) { (target, side) =>
+              val at = apps.priority.filterNot(_ == id).indexOf(target)
+              val moved = apps.prefer(id, side.at(at))
+              Option.when(at >= 0 && moved != apps)(Change(field, moved))
+            }
+      val arrows =
+        if (priority)
+          order(key, index, apps.priority.size)(delta =>
+            Change(field, apps.prefer(id, index + delta))
+          )
+        else box(0, 0)
+      val title = row(4)(handle, arrows).height(38)
+      def option(
+          mode: String,
+          text: String,
+          active: Boolean,
+          next: => TrayApps,
+      ): View[Edit] =
+        widgets
+          .button(
+            mode + "-" + key,
+            Change(field, if (active) apps else next),
+            if (active) p.accent.opacity(.17f) else Color.Transparent,
+            9,
+          )(
+            label(text, Font(13, 550), if (active) p.accent else p.muted, Align.Center)
+          )
+          .grow()
+          .tip(name + " · " + text)
+      val modes = row(2)(
+        option("prefer", words("Priority", "优先"), priority, apps.prefer(id)),
+        option("auto", words("Auto", "自动"), !priority && !hidden, apps.automatic(id)),
+        option("hide", words("Hide", "收起"), hidden, apps.hide(id)),
+      ).pad(3).height(34).surface(p.base.opacity(.64f), 11)
+      val content =
+        if (stacked) column(4)(title, modes).pad(inset, 8)
+        else row(10)(title.grow(), modes.width(200)).height(50).pad(inset, 0)
+      val item = content.keyed(key)
+      if (priority) item.dropTarget(id) else item
+    }
+    val unknown = state.items.filter(_.appId.isEmpty).map { item =>
+      val hint = words("No stable app ID", "应用未提供稳定标识")
+      row(9)(
+        TrayIcon.view(item, state, 20),
+        column(1)(
+          label(TrayIcon.title(item, state), body, p.text),
+          label(hint, small, p.muted),
+        ).wrapHeight.grow(),
+        label(words("Auto", "自动"), body, p.muted),
+      ).pad(Insets(inset + indent.left, 0, inset, 0)).height(50).keyed("tray-unknown-" + item.id)
+    }
+    val rows = ids.map(entry) ++ unknown
+    val header = row(8)(
+      section(title(field)).grow(),
+      label(words("All displays", "所有屏幕"), small, p.muted),
+      mark(field, false),
+    ).height(28).keyed(field.key)
+    val note = words(
+      "Drag Priority apps to reorder. Auto fills gaps. Hide keeps apps in the list only.",
+      "「优先」可拖动排序，「自动」补位，「收起」仅在列表显示。",
+    )
+    val content =
+      if (rows.nonEmpty) group(rows*).keyed("tray-entries").readOnly(field.locked(prefs))
+      else
+        label(words("No tray apps", "暂无托盘应用"), body, p.muted, Align.Center)
+          .height(54)
+          .surface(p.surface, 12)
+    column(7)(header, paragraph(note, small, p.muted), content)
   }
 
   def modules: View[Edit] = {
@@ -160,7 +265,7 @@ private[preferences] final class ListPages(form: Form) {
         Customize(module),
         meta(words) + " · " + words("Settings", "设置"),
         30,
-        if (display.options(module).exists(_.changed(prefs))) p.accent else p.muted,
+        if (Page.moduleFields(display, module).exists(_.changed(prefs))) p.accent else p.muted,
       )
       val name = heading.readOnly(field.locked(prefs))
       val orderButtons = arrows.readOnly(field.locked(prefs))
