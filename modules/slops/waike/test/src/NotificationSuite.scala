@@ -608,9 +608,6 @@ class NotificationSuite extends FunSuite {
     val restored = Controller.update(another.model, output, Message.MuteApp(4), 3 * sec).model
     assertEquals(restored.settings, initial.settings)
     assert(post(restored, note(5)).toasts.visible.head.priority)
-    val locked = initial.settings.copy(gui = GuiSettings(fixed = Set("notifications.muted_apps")))
-    val fixed = post(Preview.sample(locked, output, None), note(9))
-    assertEquals(Controller.update(fixed, output, Message.MuteApp(9), sec).model, fixed)
   }
 
   test("only fresh audible posts ring, regardless of display count or popup preference") {

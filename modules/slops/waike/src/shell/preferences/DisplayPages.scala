@@ -34,11 +34,9 @@ private[preferences] final class DisplayPages(form: Form) {
           small,
           p.muted,
         ).grow(),
-        if (field.locked(prefs) || Fields.palettes.locked(prefs))
-          mark(if (field.locked(prefs)) field else Fields.palettes)
-        else row(6)(mark(Fields.palettes, false), mark(field, false), customize),
+        row(6)(mark(Fields.palettes, false), mark(field, false), customize),
       ).height(28),
-      preview.grid(columns, spacing, h)(Change(field, _)).readOnly(field.locked(prefs)),
+      preview.grid(columns, spacing, h)(Change(field, _)),
     ).keyed(field.key)
   }
 

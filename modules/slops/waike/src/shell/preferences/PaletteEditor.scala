@@ -28,8 +28,7 @@ final case class PaletteDraft(
 
   def commit(p: Preferences, delete: Boolean): Option[Preferences] = {
     val theme = p.settings.theme
-    if (Fields.scheme.locked(p) || Fields.palettes.locked(p)) None
-    else if (delete) theme.custom.filter(_ => deleting).map { active =>
+    if (delete) theme.custom.filter(_ => deleting).map { active =>
       Fields.palettes.set(p, theme.palettes.filterNot(_ == active))
     }
     else if (!deleting && validName(p) && validColor) {

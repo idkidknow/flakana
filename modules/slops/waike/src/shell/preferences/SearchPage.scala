@@ -45,7 +45,7 @@ private[preferences] final class SearchPage(form: Form) {
     val parts = Vector(route, scope).filter(_.nonEmpty) ++ Option.when(entry.showKey)(field.key)
     val detail = details(parts)
     val active = selected.contains(entry)
-    val tail = if (info.lock.nonEmpty) Icons.lock else if (active) Icons.enter else Icons.right
+    val tail = if (active) Icons.enter else Icons.right
     val leading = Option.unless(tiny)(icon(meta.icon, 17, p.accent))
     val limit = (available - 8 - metrics.width(name, body).ceil).max((available - 8) * .46f)
     val w = metrics.width(value, valueFont).ceil.min(limit)
@@ -62,7 +62,7 @@ private[preferences] final class SearchPage(form: Form) {
           paragraph(detail, small, p.muted, lines = 3, measureAt = Some(available)),
         ).wrapHeight
     val location = Vector(path, scope).filter(_.nonEmpty).mkString(" · ")
-    val hint = Vector(s"$name · $value", location, info.lockReason).filter(_.nonEmpty)
+    val hint = Vector(s"$name · $value", location).filter(_.nonEmpty)
     val end = icon(tail, 16, if (active) p.accent else p.muted)
     widgets
       .button(

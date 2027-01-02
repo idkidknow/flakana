@@ -193,7 +193,7 @@ private[preferences] final class ListPages(form: Form) {
       "「优先」可拖动排序，「自动」补位，「收起」仅在列表显示。",
     )
     val content =
-      if (rows.nonEmpty) group(rows*).keyed("tray-entries").readOnly(field.locked(prefs))
+      if (rows.nonEmpty) group(rows*).keyed("tray-entries")
       else
         label(words("No tray apps", "暂无托盘应用"), body, p.muted, Align.Center)
           .height(54)
@@ -203,7 +203,6 @@ private[preferences] final class ListPages(form: Form) {
 
   def modules: View[Edit] = {
     val field = display.groups
-    val locked = field.locked(prefs)
     val groups = field.get(prefs)
     val positions = ListPages.positions(form)
     val hidden = Module.values.toVector.filterNot(groups.all.contains)
@@ -223,7 +222,7 @@ private[preferences] final class ListPages(form: Form) {
       val key = ListPages.rowKey(module)
       val tone = if (zone.isDefined) p.text else p.muted
       val face = row(if (dense) 5 else 9)(
-        if (locked) box(0, 0) else grip,
+        grip,
         if (width < 284) box(0, 0) else icon(meta.icon, 17, tone),
         label(name, if (width < 250) Font(12, 550) else if (dense) Font(13, 550) else body, tone)
           .grow(),
@@ -233,26 +232,24 @@ private[preferences] final class ListPages(form: Form) {
         .height(32)
         .grow()
       val handle =
-        if (locked) heading.tip(name + " · " + words("Settings", "设置"))
-        else
-          heading
-            .tip(if (tiny) name else words("Click to configure", "点击设置"), dragHint)
-            .dragHandle(name, tint) { (target, side) =>
-              if (target == "zone-off")
-                Option.when(groups.remove(module) != groups)(MoveModule(module, None))
-              else
-                Group.values
-                  .find(g => target == "zone-" + g && !zone.contains(g))
-                  .map(g => MoveModule(module, Some(g)))
-                  .orElse {
-                    for {
-                      anchor <- groups.all.find(m => m != module && m.toString == target)
-                      group <- groups.section(anchor)
-                      index = side.at(groups(group).filterNot(_ == module).indexOf(anchor))
-                      if groups.place(module, group, index) != groups
-                    } yield MoveModule(module, Some(group), index)
-                  }
-            }
+        heading
+          .tip(if (tiny) name else words("Click to configure", "点击设置"), dragHint)
+          .dragHandle(name, tint) { (target, side) =>
+            if (target == "zone-off")
+              Option.when(groups.remove(module) != groups)(MoveModule(module, None))
+            else
+              Group.values
+                .find(g => target == "zone-" + g && !zone.contains(g))
+                .map(g => MoveModule(module, Some(g)))
+                .orElse {
+                  for {
+                    anchor <- groups.all.find(m => m != module && m.toString == target)
+                    group <- groups.section(anchor)
+                    index = side.at(groups(group).filterNot(_ == module).indexOf(anchor))
+                    if groups.place(module, group, index) != groups
+                  } yield MoveModule(module, Some(group), index)
+                }
+          }
       val move = widgets
         .menuButton(
           "move-" + key,
@@ -277,7 +274,7 @@ private[preferences] final class ListPages(form: Form) {
         control,
         if (Page.moduleFields(display, module).exists(_.changed(prefs))) p.accent else p.muted,
       )
-      val actions = if (locked) Vector.empty else Vector(move, arrows)
+      val actions = Vector(move, arrows)
       val item = row(if (dense) 1 else 5)((handle +: actions :+ gear)*)
         .pad(if (dense) 4 else 9, 0)
         .height(cell)
@@ -288,15 +285,14 @@ private[preferences] final class ListPages(form: Form) {
           if (strength > 0) c.rect(r.inset(2), p.accent.opacity(.2f * strength), 10)
         }
       }
-      if (zone.isDefined && !locked) rowView.dropTarget(module.toString) else rowView
+      if (zone.isDefined) rowView.dropTarget(module.toString) else rowView
     }
 
     val cards = sections.map { (zone, caption, tint, contents) =>
       val key = "zone-" + zone.fold("off")(_.toString)
       val title = label(caption, Font(13, 600), tint, if (tiny) Align.Start else Align.Center)
       val empty =
-        if (locked) words("Empty", "空")
-        else if (zone.isEmpty) words("Drop here to hide", "拖到这里隐藏")
+        if (zone.isEmpty) words("Drop here to hide", "拖到这里隐藏")
         else words("Drop a module here", "拖到这里放置")
       val rows =
         if (contents.isEmpty) row()(label(empty, small, p.muted).grow()).pad(11, 0).height(cell)
@@ -313,8 +309,7 @@ private[preferences] final class ListPages(form: Form) {
         if (tiny) column()(row()(title.grow()).height(26).pad(Insets(11, 5, 0, 0)), rows)
         else row(0, Align.Start)(title.size(gutter, cell), rows.grow())
       val block = card.surface(p.surface, widgets.radius).keyed(key)
-      if (locked) block
-      else block.dropTarget(key, whole = true)
+      block.dropTarget(key, whole = true)
     }
     val heading = row(6)(fieldLabel(field), mark(field))
       .height(28)
@@ -389,7 +384,6 @@ private[preferences] final class ListPages(form: Form) {
         if (selected) p.accent.opacity(.12f) else if (pinned) p.surface else Color.Transparent,
         12,
       )
-      .readOnly(field.locked(prefs))
     if (pinned && editor.appFilter.isEmpty) item.dropTarget(app.id) else item
   }
 
@@ -429,7 +423,7 @@ private[preferences] final class ListPages(form: Form) {
           28,
           p.accent,
           p.surface,
-        ).enabled(!field.locked(prefs)),
+        ),
       ).height(28),
       listing,
     ).keyed(field.key).grow()

@@ -1,6 +1,5 @@
 package waike.shell
 
-import waike.config.Fields
 import waike.desktop.bus.Notice
 import waike.graphics.*
 import waike.ui.*
@@ -114,7 +113,7 @@ private[shell] object Banner {
       if (muted) words("Unmute", "取消静音") else words("Mute app", "静音应用"),
       Message.MuteApp(n.id),
     )
-      .enabled(!Fields.mutedApps.locked(state.preferences) && n.configurable)
+      .enabled(n.configurable)
     val rules =
       action("notice-rule-", Icons.sliders, words("App rules", "应用规则"), Message.NoticeRule(n.id))
     row(7)(mute, rules).height(34).keyed("notice-menu-" + n.id)

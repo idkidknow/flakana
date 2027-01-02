@@ -21,22 +21,10 @@ private[preferences] object SystemPages {
 private[preferences] final class SystemPages(form: Form) {
   import form.*
 
-  private def lockWarning: Option[View[Edit]] = Option.when(editor.affectedDisplays.nonEmpty) {
-    val names = editor.affectedDisplays.mkString(", ")
-    val hint = words(
-      s"Restoring locks would discard changes on $names. Review those changes first.",
-      s"还原锁定规则会丢弃 $names 上的更改。请先在本地更改中处理这些屏幕。",
-    )
-    row(9)(
-      icon(Icons.info, 17, p.warm),
-      paragraph(hint, small, p.warm, if (tiny) 4 else 2).grow(),
-    ).pad(12, 8).surface(p.warm.opacity(.08f), 12).keyed("review-conflict").tip(hint)
-  }
-
-  private val policy = prefs.settings.gui
+  private val remember = prefs.settings.gui.remember
   private lazy val snapshot = state.saves.snapshot.getOrElse(prefs)
   private lazy val temporaryFields =
-    if (policy.remember) Vector.empty else prefs.differences(snapshot)
+    if (remember) Vector.empty else prefs.differences(snapshot)
 
   private def location(
       title: String,
@@ -76,9 +64,9 @@ private[preferences] final class SystemPages(form: Form) {
       ).pad(12, 8).surface(p.warm.opacity(.08f), 12).keyed("reload-error").tip(detail)
     }
     val help =
-      if (tiny && policy.remember) words("Off keeps edits temporary", "关闭后仅本次有效")
+      if (tiny && remember) words("Off keeps edits temporary", "关闭后仅本次有效")
       else if (tiny) words("On saves temporary edits", "开启会保存临时更改")
-      else if (policy.remember) words("Turn off to keep later edits temporary", "关闭后，后续更改仅本次有效")
+      else if (remember) words("Turn off to keep later edits temporary", "关闭后，后续更改仅本次有效")
       else words("Turn on to save temporary edits too", "重新开启时也会保存临时更改")
     val changes = Option.when(temporaryFields.nonEmpty) {
       val n = temporaryFields.size
@@ -100,7 +88,7 @@ private[preferences] final class SystemPages(form: Form) {
       Icons.files,
       state.configPath.map(_ => CopyTarget.ConfigPath),
     )
-    val local = Option.when(policy.remember) {
+    val local = Option.when(remember) {
       location(
         words("Local changes", "本地更改文件"),
         words("Overrides the defaults", "保存对基础配置的更改"),
@@ -134,42 +122,12 @@ private[preferences] final class SystemPages(form: Form) {
     column(8)((Vector(heading) ++ error :+ buttonGroup(rows*))*)
   }
 
-  private def locks: View[Edit] = {
-    def link(field: Field[?], target: Option[String], count: Int, description: String) = {
-      val value = if (compactTitle) count.toString else description
-      val open = widgets
-        .button("edit-" + field.key, Locks(target), curve = 9)(
-          row(8)(label(value, body, p.muted), icon(Icons.right, 16, p.accent)).pad(6, 0)
-        )
-        .height(32)
-        .tip(title(field), description)
-      setting(field, open)
-    }
-    val rules = policy.fixed.size
-    val displays = policy.outputs.count(_._2.nonEmpty)
-    val entries = group(
-      link(
-        Fields.fixed,
-        None,
-        rules,
-        words(if (rules == 1) "1 rule" else s"$rules rules", s"$rules 条规则"),
-      ),
-      link(
-        Fields.fixedOutputs,
-        Some(output).filter(_.nonEmpty).orElse(screens.headOption),
-        displays,
-        words(if (displays == 1) "1 display" else s"$displays displays", s"$displays 块屏幕"),
-      ),
-    )
-    column(8)((Vector(section(Catalog.locks(words))) ++ lockWarning :+ entries)*)
-  }
-
   def general: View[Edit] = {
     val common = group(
       choices(Fields.language, Language.values.toVector),
       number(Fields.refresh, Limits.refresh),
     )
-    scroll(column(gap)(common, configuration, locks))
+    scroll(column(gap)(common, configuration))
   }
 
   def temporary: View[Edit] = {
@@ -217,9 +175,8 @@ private[preferences] final class SystemPages(form: Form) {
     else {
       val sections = editor.reviewGroups.map { (scope, fields) =>
         val header = Option.when(editor.reviewScope.isEmpty)(scopeHeader(scope, fields.size))
-        val warning = if (scope.isEmpty) lockWarning else None
         val rows = buttonGroup(fields.map(field => new ReviewRow(form, field).view)*)
-        column(5)((header.toVector ++ warning :+ rows)*).keyed("changes-" + scope)
+        column(5)((header.toVector :+ rows)*).keyed("changes-" + scope)
       }
       scroll(column(gap)(sections*))
     }

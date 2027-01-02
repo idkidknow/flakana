@@ -81,10 +81,6 @@ private[preferences] final class ReviewRow(
         .mkString(" · ")
     def palette(s: Scheme) =
       (s.id +: Tone.values.toVector.map(t => s"${t.key} ${t.get(s.colors).hex}")).mkString(" · ")
-    def locks(p: Preferences) =
-      p.settings.gui.outputs.toVector.sortBy(_._1).flatMap { (display, keys) =>
-        keys.toVector.sorted.map(k => s"$display · $k")
-      }
     val old = restored.settings
     val current = prefs.settings
     (before, after) match {
@@ -111,9 +107,6 @@ private[preferences] final class ReviewRow(
       case _ if field == Fields.shortcuts => listChanges(old.shortcuts, current.shortcuts)(shortcut)
       case _ if field == Fields.palettes =>
         listChanges(old.theme.palettes, current.theme.palettes)(palette)
-      case _ if field == Fields.fixed =>
-        listChanges(old.gui.fixed.toVector.sorted, current.gui.fixed.toVector.sorted)(identity)
-      case _ if field == Fields.fixedOutputs => listChanges(locks(restored), locks(prefs))(identity)
       case (a: Background, b: Background) => Vector("− " + image(a), "+ " + image(b))
       case (a: List[?], b: List[?]) =>
         Vector("− " + command(a.map(_.toString)), "+ " + command(b.map(_.toString)))

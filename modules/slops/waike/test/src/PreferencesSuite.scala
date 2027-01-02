@@ -104,11 +104,6 @@ class PreferencesSuite extends FunSuite {
       val cleared = send(editor, Restore(left.wallpaperPlaylist))
       assertEquals(left.wallpaper.get(cleared.values), listing.images.head)
       assertEquals(send(cleared, Restore(left.wallpaper)).values, initial)
-      val locked = base.copy(gui = GuiSettings(fixed = Set("wallpaper.playlist")))
-      assertEquals(
-        load(editor.values, locked),
-        left.wallpaper.set(Preferences.from(locked), listing.images.head),
-      )
     } finally {
       names.foreach(n => java.nio.file.Files.deleteIfExists(root.resolve(n)))
       java.nio.file.Files.deleteIfExists(root)
@@ -207,22 +202,41 @@ class PreferencesSuite extends FunSuite {
     assertEquals(PreferenceStore.decode(file, base, ujson.write(data)), initial)
   }
 
-  test("fixed sections override saved values, reject stale edits and keep siblings editable") {
-    val p = left.side.set(
-      left.width.set(Fields.scheme.set(Fields.motion.set(initial, false), "plum"), 73),
-      Side.Right,
-    )
-    val gui = Settings
-      .parse("""[gui]
+  test("retired GUI locks are ignored without losing settings or creating display profiles") {
+    val cfg = ConfigFile.parse("""[gui]
+      |remember = false
       |fixed = ["theme", "bar.side"]
+      |[gui.outputs]
+      |DP-1 = ["bar.width"]
+      |"HDMI.1" = ["bar"]
+      |[bar]
+      |width = 58
       |""".stripMargin)
-      .gui
-    val restored = load(p, base.copy(gui = gui))
-    assertEquals(restored.settings.theme, base.theme)
-    assertEquals(restored.bar(left.name), bar.copy(width = 73))
-    assertEquals(left.side.set(restored, Side.Right), restored)
-    assertEquals(Fields.radius.set(restored, 5), restored)
-    intercept[IllegalArgumentException](Settings.parse("[gui]\nfixed=['bar.wdith']"))
+    assertEquals(cfg.declared, Set("gui.remember", "bar.width"))
+    assert(!cfg.settings.gui.remember)
+    assertEquals(cfg.settings.bar.width, 58)
+    val edited = left.width.set(Fields.radius.set(cfg, 5), 73)
+    assertEquals(edited.settings.theme.radius, 5)
+    assertEquals(edited.bar(left.name).width, 73)
+    assertEquals(edited.allOutputs, Set(left.name))
+    val text = Overrides.toml(edited, full = true)
+    assert(!text.contains("fixed =") && !text.contains("[gui.outputs]"))
+    assertEquals(Settings.parse(text), edited.settings)
+    intercept[IllegalArgumentException](Settings.parse("[gui]\nremembr = true"))
+  }
+
+  test("old saved GUI lock entries do not mask valid local changes or survive the next save") {
+    val edited = left.width.set(Fields.radius.set(initial, 5), 73)
+    val data = ujson.read(PreferenceStore.encode(file, edited))
+    data("settings")("gui.fixed") = ujson.Obj("base" -> ujson.Arr(), "value" -> ujson.Arr("theme"))
+    data("settings")("gui.outputs") = ujson.Obj(
+      "base" -> ujson.Obj(),
+      "value" -> ujson.Obj(left.name -> ujson.Arr("bar.width")),
+    )
+    val restored = PreferenceStore.decode(file, base, ujson.write(data))
+    assertEquals(restored, edited)
+    val saved = ujson.read(PreferenceStore.encode(file, restored))
+    assertEquals(saved("settings").obj.keySet.toSet, Set("theme.radius"))
   }
 
   test("a session-only profile ignores overrides saved in persistent mode") {
@@ -262,16 +276,16 @@ class PreferencesSuite extends FunSuite {
     assertEquals(load(saved, file).bar(left.name).side, Side.Right)
   }
 
-  test("temporary overrides respect changes of default, inheritance and locks on reload") {
+  test("temporary overrides respect changes of default and inheritance on reload") {
     val cfg = base.copy(gui = GuiSettings(remember = false))
     val saved = Preferences.from(cfg)
     val temp = left.width.set(left.margin.set(right.width.inherit(saved), 12), 60)
-    val changed = cfg.copy(
-      bar = bar.copy(margin = 4),
-      gui = cfg.gui.copy(outputs = Map(left.name -> Set("bar.width"))),
-    )
+    val changed = cfg.copy(bar = bar.copy(margin = 4))
     val loaded = Preferences.from(changed)
-    assertEquals(temp.reapplySession(saved, loaded), right.width.inherit(loaded))
+    assertEquals(
+      temp.reapplySession(saved, loaded),
+      left.width.set(right.width.inherit(loaded), 60),
+    )
     val pinned = cfg.copy(
       outputs = cfg.outputs.updated(left.name, bar),
       profileKeys = Map(left.name -> Set("bar.width")),
@@ -279,16 +293,6 @@ class PreferencesSuite extends FunSuite {
     val explicit = Preferences.from(pinned)
     assertEquals(temp.reapplySession(saved, explicit).bar(left.name).width, bar.width)
     assertEquals(temp.reapplySession(saved, saved), temp)
-  }
-
-  test("temporary lock rules suppress loaded overrides but cannot replace changed file rules") {
-    val saved = Fields.remember.set(left.width.set(initial, 60), false)
-    val temp = Fields.fixed.set(saved, Set("bar.width")).enforceLocks
-    assertEquals(temp.reapplySession(saved, load(saved)), temp)
-    val locked = load(saved, base.copy(gui = GuiSettings(fixed = Set("bar.side"))))
-    val next = temp.reapplySession(saved, locked)
-    assertEquals(next.settings.gui.fixed, Set("bar.side"))
-    assertEquals(next.bar(left.name).width, bar.width)
   }
 
   test("profiles are independent even across symlink targets and normalized relative names") {
@@ -423,9 +427,10 @@ class PreferencesSuite extends FunSuite {
     assertEquals(PreferenceStore.decode(file, base, ujson.write(saved)), Fields.scheme.reset(p))
   }
 
-  test("every editable value round-trips together and rejects changes under a section lock") {
+  test("all editable settings round-trip together and reset to the configured values") {
     val edits = Vector[Preferences => Preferences](
       Fields.palettes.set(_, Vector(Scheme("Night", Scheme.Plum.colors))),
+      Fields.remember.set(_, false),
       Fields.font.set(_, "Noto Sans"),
       Fields.mono.set(_, "Iosevka"),
       Fields.iconTheme.set(_, "Papirus"),
@@ -545,15 +550,10 @@ class PreferencesSuite extends FunSuite {
     val complete = edit(initial)
     assertEquals(
       complete.differences(initial).map(_.key),
-      (Fields.global.filterNot(Fields.policy.contains) ++ left.all).map(_.key),
+      (Fields.global ++ left.all).map(_.key),
     )
     assertEquals(load(complete), complete)
     assertEquals(complete.restore(complete.differences(initial)), initial)
-    val cfg =
-      base.copy(gui = GuiSettings(fixed = Fields.lockable))
-    val locked = Preferences.from(cfg)
-    assertEquals(edit(locked), locked)
-    assertEquals(load(complete, cfg), locked)
   }
 
   test("file declarations survive when a value equals the built-in or display default") {
@@ -636,34 +636,29 @@ margin = 7
     assertEquals(restored.settings.theme.selected, cfg.theme.selected)
     assertEquals(restored.settings.theme.palettes.map(_.id), Vector("coast", "other"))
     assertEquals(load(restored, cfg), restored)
-    val locked = cfg.copy(gui = GuiSettings(fixed = Set("theme.preset")))
-    assertEquals(load(removed, locked), Preferences.from(locked))
   }
 
-  test("full TOML exports multi-line arrays, literal arguments, rules and quoted connector locks") {
+  test("full TOML exports multi-line arrays, literal arguments, rules and quoted connectors") {
     val command = List("open", "a b", "", "含空格 和 \"引号\"", "c:\\logs", "长" * 120)
     val shortcuts = Vector(Shortcut("One", command), Shortcut("Two", command.reverse))
     val rules = Vector(NotificationRule("Chat", category = "update"), NotificationRule("Chat"))
-    val p = Fields.fixedOutputs.set(
-      Fields.shortcuts
-        .set(Fields.notificationRules.set(Preferences.from(Settings()), rules), shortcuts),
-      Map("Desk.2" -> Set("wallpaper.source", "bar")),
+    val updated = Fields.shortcuts.set(
+      Fields.notificationRules.set(Preferences.from(Settings()), rules),
+      shortcuts,
     )
+    val p = Fields.output("Desk.2").width.set(updated, 73)
     val text = Overrides.toml(p, full = true)
     assert(text.contains("[[launcher.shortcuts]]") && text.contains("[[notifications.rules]]"))
     assertEquals(Settings.parse(text), p.settings)
   }
 
-  test("retired app commands and locks are ignored without creating shortcuts") {
+  test("retired app commands are ignored without creating shortcuts") {
     val cfg = ConfigFile.parse("""[commands]
 terminal = ["foot"]
 files = ["xdg-open", "~"]
 logout = ["quit"]
-[gui]
-fixed = ["commands.files", "commands.terminal", "commands.logout"]
 """)
     assertEquals(cfg.settings.commands.logout, List("quit"))
-    assertEquals(cfg.settings.gui.fixed, Set("commands.logout"))
     assertEquals(cfg.settings.shortcuts, Vector.empty)
     val exported = Overrides.toml(cfg, full = true)
     assert(!exported.contains("terminal") && !exported.contains("files ="))
@@ -681,17 +676,14 @@ fixed = ["commands.files", "commands.terminal", "commands.logout"]
     assert(!Overrides.toml(cfg, full = true).contains("focus_minutes"))
   }
 
-  test("the retired session shortcut is ignored in defaults, display profiles and locks") {
+  test("the retired session shortcut is ignored in defaults and display profiles") {
     val cfg = ConfigFile.parse("""[modules]
 session_overview = true
 [outputs.DP-1.modules]
 session_overview = false
 show_volume = false
-[gui]
-fixed = ["modules.session_overview", "modules.show_volume"]
 """)
     assert(!cfg.bar("DP-1").showVolume)
-    assertEquals(cfg.settings.gui.fixed, Set("modules.show_volume"))
     assert(!Overrides.toml(cfg, full = true).contains("session_overview"))
   }
 
@@ -743,38 +735,6 @@ fixed = ["modules.session_overview", "modules.show_volume"]
     ) intercept[IllegalArgumentException](Settings.parse(bad))
   }
 
-  test("per-connector locks intersect global locks during editing, copying and restoring state") {
-    val gui = Settings
-      .parse("""[gui]
-      |fixed = ["bar.margin"]
-      |[gui.outputs]
-      |eDP-1 = ["bar.width", "wallpaper.source"]
-      |"HDMI.1" = ["bar"]
-      |""".stripMargin)
-      .gui
-    val cfg = base.copy(gui = gui)
-    val saved = left.width.set(
-      left.wallpaper.set(
-        right.wallpaper
-          .set(right.width.set(right.margin.set(initial, 20), 66), Background.Landscape),
-        Background.Aurora,
-      ),
-      72,
-    )
-    val p = load(saved, cfg)
-    assertEquals(p.bar(right.name), second)
-    assertEquals(right.wallpaper.get(p), Background.Aurora)
-    assertEquals(left.wallpaper.get(p), Background.Aurora)
-    assertEquals(left.width.get(p), 72)
-    assertEquals(right.wallpaper.set(p, Background.Dunes), p)
-    assert(Fields.output("HDMI.1").groups.locked(p))
-    val copied = send(Editor.start(p, left.name, Page.Bar), CopyToOthers)
-    assertEquals(copied.values.bar(right.name), second.copy(side = Side.Left))
-    assert(copied.names(names).contains("HDMI.1"))
-    intercept[IllegalArgumentException](Settings.parse("[gui.outputs]\neDP-1=['services.media']"))
-    intercept[IllegalArgumentException](Settings.parse("[gui.outputs]\neDP-1=['bar.sdie']"))
-  }
-
   test("review names an app moved within the pinned list without unrelated index shifts") {
     val old = Vector("a", "b", "c", "d")
     def summary(next: String*) =
@@ -798,7 +758,6 @@ fixed = ["modules.session_overview", "modules.show_volume"]
     val cfg = base.copy(
       commands = Commands(logout = List("do-not-copy")),
       shortcuts = Vector(Shortcut("personal", List("private-command"))),
-      gui = GuiSettings(fixed = Set("services", "bar.side")),
     )
     val name = "meeting.2 \"north\""
     val ids = Vector("普通.desktop", "workspace\\\".desktop", "🎻.desktop")

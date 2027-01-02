@@ -15,8 +15,6 @@ private[preferences] final class PlaylistPage(form: Form) {
   private val list = bar.wallpaperPlaylist
   private val items = list.items
   private val current = state.wallpaper(output)
-  private val locked = display.wallpaperPlaylist.locked(prefs)
-  private val fixedImage = display.wallpaper.locked(prefs)
   private val pool = bar.wallpaperTransitions
   private val sectionGap = if (short) 8f else 12f
   private def name(b: Background) = Catalog.background(b, words)
@@ -47,7 +45,7 @@ private[preferences] final class PlaylistPage(form: Form) {
           Icons.edit,
           words("Enter a path or color", "输入路径或颜色"),
           Input(InputTarget.Source),
-        ).enabled(!display.wallpaper.locked(prefs)))*
+        ))*
       )
     )
   }
@@ -71,14 +69,13 @@ private[preferences] final class PlaylistPage(form: Form) {
         }
         val badge = Rect(r.right - 42, r.y + 12, 30, 30)
         c.rect(badge, Color.Black.opacity(.46f), 15)
-        c.icon(if (fixedImage) Icons.lock else Icons.apps, badge.center(16, 16), Color.White)
+        c.icon(Icons.apps, badge.center(16, 16), Color.White)
         c.rect(r.inset(1), Color.White.opacity(s.hover * .5f), widgets.radius, 1.7f)
         if (s.focusVisible) c.rect(r.inset(2), p.accent, widgets.radius, 2)
       }
     }.keyed("browse-wallpapers")
       .onClick(BrowseWallpapers)
       .tip(words("Browse wallpapers", "浏览壁纸"), impactTip(display.wallpaper))
-      .readOnly(fixedImage)
     def step(previous: Boolean) = symbol(
       if (previous) "wallpaper-prev" else "wallpaper-next",
       if (previous) Icons.previous else Icons.next,
@@ -96,7 +93,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       40,
       Color.Black,
       Color.White,
-    ).enabled(!display.wallpaperPlaying.locked(prefs))
+    )
     val status =
       if (items.isEmpty && playing) words("Autoplay on", "已开启自动播放")
       else if (index >= 0) s"${index + 1} / ${items.size}"
@@ -163,7 +160,6 @@ private[preferences] final class PlaylistPage(form: Form) {
         .width(if (width < 305) 33 else if (compact) 49 else if (text.length >= 6) 103 else 87)
         .height(33)
         .tip(text)
-        .enabled(!locked)
     }
     val field = display.wallpaperPlaylist
     val titleRow = row(5)(
@@ -183,7 +179,7 @@ private[preferences] final class PlaylistPage(form: Form) {
         29,
         p.accent,
         p.surface,
-      ).enabled(!locked),
+      ),
       add("add-scene", Icons.picture, words("Scenes", "内置"), AddScene),
       add("add-color", Icons.sun, words("Color", "纯色"), AddColor),
       add(
@@ -214,7 +210,6 @@ private[preferences] final class PlaylistPage(form: Form) {
           MoveTrack(image, side.at(if (j > i) j - 1 else j))
         }
       }
-      .readOnly(locked)
     val lead = widgets
       .button("select-" + key, Change(display.wallpaper, image))(
         row(10)(
@@ -225,17 +220,15 @@ private[preferences] final class PlaylistPage(form: Form) {
       )
       .grow()
       .tip(image.source)
-      .readOnly(fixedImage)
     def move(up: Boolean) = symbol(
       (if (up) "up-" else "down-") + key,
       if (up) Icons.up else Icons.down,
       MoveTrack(image, i + (if (up) -1 else 1)),
       if (up) words("Move up", "上移") else words("Move down", "下移"),
       28,
-    ).enabled(!locked && (if (up) i > 0 else i + 1 < items.size))
+    ).enabled(if (up) i > 0 else i + 1 < items.size)
     val controls = if (tiny) box(0, 0) else row()(move(true), move(false)).size(56, 28)
     val remove = symbol("remove-" + key, Icons.close, RemoveTrack(image), words("Remove", "移除"), 29)
-      .enabled(!locked)
     row(5)(grip, lead, controls, remove)
       .pad(10, 0)
       .height(51)
@@ -282,7 +275,7 @@ private[preferences] final class PlaylistPage(form: Form) {
             row(10)(label(name(scene), body, p.text).grow(), button).pad(10, 0).height(29),
           ).pad(6)
         )
-        .enabled(!exists && !locked)
+        .enabled(!exists)
     }
     scroll(column(gap)(tiles*))
   }
@@ -309,7 +302,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       "add-solid",
       if (value.exists(items.contains)) words("Added", "已添加") else words("Add", "添加"),
       Append(value.toVector),
-    ).width(91).enabled(!locked && value.exists(v => !items.contains(v)))
+    ).width(91).enabled(value.exists(v => !items.contains(v)))
     val palette =
       Vector(p.base, p.surface, p.text, p.accent, p.secondary, p.warm, p.danger, Color.Black).map(
         _.argb & 0xffffff
@@ -369,7 +362,7 @@ private[preferences] final class PlaylistPage(form: Form) {
       space,
       primary("add-images", words("Add", "添加") + s"  (${selected.size})", CommitImages)
         .width(if (tiny) 100 else 135)
-        .enabled(!locked && selected.nonEmpty),
+        .enabled(selected.nonEmpty),
     ).height(40)
     val columns = if (tiny) 2 else if (width < 510) 3 else 4
     val rows = (folders.map(Left(_)) ++ images.map(Right(_))).grouped(columns).toVector
@@ -423,7 +416,6 @@ private[preferences] final class PlaylistPage(form: Form) {
 
   def effects: View[Edit] = {
     val field = display.wallpaperTransitions
-    val fixed = field.locked(prefs)
     val pair = editor.previewPair(current)
     def ready(c: Canvas): Boolean = pair.forall {
       case Background.Image(file) => c.photoReady(file.toString)
@@ -486,10 +478,10 @@ private[preferences] final class PlaylistPage(form: Form) {
       mark(field, false),
       action("transitions-all", words("All", "全选"), Change(field, Transitions.all))
         .width(if (tiny) 48 else 68)
-        .enabled(!fixed && pool != Transitions.all),
+        .enabled(pool != Transitions.all),
       action("transitions-none", words("Clear", "清空"), Change(field, Transitions.none))
         .width(if (tiny) 56 else 68)
-        .enabled(!fixed && pool.selected.nonEmpty),
+        .enabled(pool.selected.nonEmpty),
     ).height(34)
     val columns = if (width < 300) 1 else 2
     def choice(style: Transition): View[Edit] = {
@@ -527,7 +519,6 @@ private[preferences] final class PlaylistPage(form: Form) {
           ).pad(Insets(7, 0, 12, 0))
         )
         .grow()
-        .readOnly(fixed)
     }
     val buttons = Transition.values.toVector
       .grouped(columns)

@@ -2,7 +2,6 @@ package waike.shell.panels
 
 import waike.shell.*
 import waike.shell.Message.*
-import waike.config.Fields
 import waike.graphics.*
 import waike.ui.*
 import waike.ui.View.*
@@ -140,14 +139,10 @@ private final class SearchPanel(ctx: PanelView) {
     val button = widgets
       .button(app.key, app.action, curve = 12)(row(10)(content*).pad(11, 0))
       .onMiddle(app.action)
-    if (Fields.favorites.locked(state.preferences))
-      button.tip(app.name, words("Favorites are locked", "常用应用已锁定"))
-    else {
-      val help =
-        if (pinned) words("Right-click to unpin", "右键取消固定")
-        else words("Right-click to pin", "右键固定到常用应用")
-      button.onSecondary(ToggleFavorite(app.id)).tip(app.name, help)
-    }
+    val help =
+      if (pinned) words("Right-click to unpin", "右键取消固定")
+      else words("Right-click to pin", "右键固定到常用应用")
+    button.onSecondary(ToggleFavorite(app.id)).tip(app.name, help)
   }
 
   // Include headings in the virtual list, never in the result indexes used by the keyboard.

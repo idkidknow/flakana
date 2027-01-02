@@ -238,12 +238,7 @@ private[waike] object SettingsPanel {
           val row = "open-rule-" + previousRule.get.min(last)
           val id = if (sheet.bounds(row).isDefined) row else "rule-search"
           sheet.restore(saved.copy(focus = Some(id)))
-        } else {
-          sheet.restore(saved)
-          saved.focus.filter(_.startsWith("locked-")).foreach { id =>
-            if (sheet.bounds(id).isEmpty) reveal(sheet, editor, id.stripPrefix("locked-"))
-          }
-        }
+        } else sheet.restore(saved)
         return
       case _ => ()
     }
@@ -325,7 +320,6 @@ private[waike] object SettingsPanel {
   private def reveal(sheet: Scene[Message], editor: Editor, name: String): Unit = {
     val prefs = editor.values
     val focus = name match {
-      case key if key.startsWith("lock-") => key
       case "wallpaper.source" => "browse-wallpapers"
       case "theme.palettes" => "customize-palette"
       case "theme.preset" =>
@@ -346,8 +340,7 @@ private[waike] object SettingsPanel {
       case _ => "edit-" + name
     }
     sheet.reveal(if (name == "bar.modules" || name == "notifications.rules") focus else name)
-    val target = if (sheet.bounds("locked-" + name).nonEmpty) "locked-" + name else focus
-    sheet.requestFocus(target, showRing = true)
+    sheet.requestFocus(focus, showRing = true)
   }
 }
 
@@ -546,7 +539,7 @@ private[waike] final class SettingsPanel(
           p.surface,
         )
     Vector(history) ++ Option.when(wrapActions)(space) ++ exportChanges :+ reset.enabled(
-      changed && !editor.blocksPageReset
+      changed
     )
   }
 
@@ -558,7 +551,6 @@ private[waike] final class SettingsPanel(
       case Pane.Temporary => words("Temporary changes", "临时更改")
       case Pane.Profiles => words("Display profiles", "屏幕配置")
       case Pane.Changes(scope) => reviewName(scope)
-      case Pane.Locks(_) => words("Setting locks", "设置锁定")
       case Pane.IdleTime(field, _) => form.title(field)
       case Pane.Input(t, _) => new ProfilePage(form).caption(t)
       case Pane.Command(d) =>
@@ -643,7 +635,6 @@ private[waike] final class SettingsPanel(
       case Pane.Profiles => new ProfilePage(form).profiles
       case Pane.Input(t, text) => new ProfilePage(form).input(t, text)
       case Pane.Command(d) => new ActionPage(form).command(d)
-      case Pane.Locks(n) => new ProfilePage(form).locks(n)
       case _ => pageBody
     }
 

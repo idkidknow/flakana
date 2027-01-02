@@ -62,8 +62,7 @@ private final class RuleSearch(state: Model, editor: Editor) {
     case (r, i) if found(r.app, r.category) => i
   }
   lazy val candidates: Vector[String] =
-    if (field.locked(editor.values)) Vector.empty
-    else if (query.isEmpty && !editor.pickingRule) Vector.empty
+    if (query.isEmpty && !editor.pickingRule) Vector.empty
     else if (query.isEmpty) recent.take(4).map(_.source) :+ "*"
     else {
       val known = recent.filter(n => found(n.source)).map(_.source) ++
@@ -79,7 +78,6 @@ private[preferences] final class RuleList(form: Form) {
   import form.*
   private val field = Fields.notificationRules
   private val rules = field.get(prefs)
-  private val locked = field.locked(prefs)
   private val search = new RuleSearch(state, editor)
   private val filtering = editor.ruleQuery.trim.nonEmpty
 
@@ -103,7 +101,6 @@ private[preferences] final class RuleList(form: Form) {
           label(words("Unmute", "取消静音"), small, p.accent, Align.Center)
         )
         .size(78, 30)
-        .enabled(!f.locked(prefs))
       row(9)(
         icon(Icons.mute, 16, p.muted),
         label(search.name(id), body, p.text).grow().tip(id),
@@ -123,8 +120,7 @@ private[preferences] final class RuleList(form: Form) {
         30,
         p.accent,
         p.surface,
-      )
-        .enabled(!f.locked(prefs)),
+      ),
     ).height(30)
     val contents = if (rows.isEmpty) label(words("None", "无"), small, p.muted) else group(rows*)
     Option.when(!filtering || rows.nonEmpty)(column(7)(heading, contents).keyed(f.key))
@@ -133,7 +129,7 @@ private[preferences] final class RuleList(form: Form) {
   private def item(i: Int): View[Edit] = {
     val r = rules(i)
     val key = "rule-" + i
-    val canMove = !locked && !filtering && rules.size > 1
+    val canMove = !filtering && rules.size > 1
     val name = search.name(r.app)
     val conditions = Option.when(r.category.nonEmpty)(r.category).toVector ++ r.urgency.map(
       Catalog.urgency(_, words)
@@ -179,10 +175,9 @@ private[preferences] final class RuleList(form: Form) {
     val input = searchBox(
       "rule-search",
       editor.ruleQuery,
-      if (locked) words("Find a rule", "查找规则")
-      else words("Find an app or enter an ID", "搜索应用或输入标识符"),
+      words("Find an app or enter an ID", "搜索应用或输入标识符"),
     )(RuleQuery.apply)
-    val add = Option.unless(locked) {
+    val add = {
       val path = if (editor.pickingRule) Icons.close else Icons.plus
       val caption = if (editor.pickingRule) words.cancel else words("Add rule", "添加规则")
       if (narrow) symbol("pick-rule-app", path, PickRuleApp, caption, 40, p.accent, p.surface)
@@ -194,7 +189,7 @@ private[preferences] final class RuleList(form: Form) {
           .height(44)
           .wrapWidth
     }
-    val bar = row(8)((input.grow() +: add.toVector)*).height(46)
+    val bar = row(8)(input.grow(), add).height(46)
     val candidates = Option.when(search.candidates.nonEmpty) {
       column(7)(
         section(words("Add a rule", "添加规则")),

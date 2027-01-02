@@ -8,7 +8,6 @@ import waike.config.{
   Background,
   Field,
   Fields,
-  LockRule,
   FolderListing,
   Group,
   Module,
@@ -68,7 +67,6 @@ enum Pane {
   case IdleTime(field: Field[Int], seconds: Int)
   case Rule(target: Either[NotificationRule, Int], source: Option[String])
   case Changes(scope: String)
-  case Locks(display: Option[String])
   case Input(target: InputTarget, text: String)
   case Command(draft: CommandDraft)
   case Customize(module: Module)
@@ -151,8 +149,6 @@ enum Edit {
   case Navigate(page: Page, reveal: Option[String] = None, display: Option[String] = None)
   case Screen(name: String)
   case Profiles, Submit
-  case Locks(display: Option[String])
-  case LocateLock(rule: LockRule)
   case OpenMenu(menu: SettingsMenu)
   case DismissMenu
   case Inherit(field: Field[?], follow: Boolean)
@@ -270,27 +266,6 @@ final case class Editor(
   lazy val reviewed: Vector[Field[?]] =
     reviewScope.fold(overrides)(scope => overrides.filter(f => scopeOf(f) == scope))
   lazy val reviewGroups = reviewed.groupBy(scopeOf).toVector.sortBy(_._1)
-
-  // Restoring a lock also resets the overrides it covers. Check each rule separately so
-  // an unrelated lock can still be restored without dropping another display's changes.
-  private lazy val conflicts = Vector(Fields.fixed, Fields.fixedOutputs).flatMap { rule =>
-    if (!rule.changed(values)) None
-    else {
-      val next = rule.reset(values)
-      val affected = overrides.collect {
-        case field if scopeOf(field).nonEmpty && field.locked(next) && !field.locked(values) =>
-          scopeOf(field)
-      }
-      Option.when(affected.nonEmpty)(rule.key -> affected)
-    }
-  }.toMap
-  def blocksRestore(field: Field[?]): Boolean =
-    (field == Fields.fixed || field == Fields.fixedOutputs) && conflicts.contains(field.key)
-  lazy val affectedDisplays: Vector[String] =
-    if (reviewScope.exists(_.nonEmpty)) Vector.empty
-    else conflicts.valuesIterator.flatten.toVector.distinct.sorted
-  def blocksPageReset: Boolean =
-    (isPage(Page.General) || reviewScope.contains("")) && affectedDisplays.nonEmpty
 
   private[shell] def previewPair(current: Background): Vector[Background] =
     (Iterator(current) ++ values
@@ -431,7 +406,7 @@ final case class Editor(
   def highlightedItem[A](items: Vector[A])(id: A => String): Option[A] =
     items.lift(highlightedIndex(items)(id))
   def names(connected: Vector[String]): Vector[String] = {
-    val all = (values.allOutputs ++ values.settings.gui.outputs.keySet + output) - ""
+    val all = (values.allOutputs + output) - ""
     // wl_registry advertises globals in compositor-specific order.
     (all ++ connected).toVector.sortBy(n => (n.toLowerCase(Locale.ROOT), n))
   }
@@ -516,7 +491,7 @@ final case class Editor(
     val b = values.bar(output)
     val playlist = b.wallpaperPlaylist
     val current = playing.getOrElse(fields.wallpaper.get(values))
-    val editable = page == Page.Wallpaper && !fields.wallpaperPlaylist.locked(values)
+    val editable = page == Page.Wallpaper
     def applyList(next: Playlist, selected: Option[Background]): Editor = {
       val changed = fields.wallpaperPlaylist.set(values, next)
       if (changed == values) this
@@ -533,7 +508,7 @@ final case class Editor(
       applyList(next, next.items.lift(playlist.items.size))
     }
     def pickWallpaper(browser: Editor, image: Background): Editor =
-      if (!browser.browsing || fields.wallpaper.locked(values)) this
+      if (!browser.browsing) this
       else {
         val picked = fields.wallpaper.set(values, image)
         val next =
@@ -553,12 +528,7 @@ final case class Editor(
       )
     }
     import Edit.*
-    def commit(next: Preferences) =
-      remember(
-        if (next.settings.gui != values.settings.gui) next.enforceLocks else next,
-        None,
-        now,
-      )
+    def commit(next: Preferences) = remember(next, None, now)
     def submit(target: InputTarget, text: String): Editor = {
       val ready = back
       target match {
@@ -566,7 +536,6 @@ final case class Editor(
         case InputTarget.Number(f, _) => ready.remember(f.set(values, text.toInt), None, now)
         case InputTarget.Connector =>
           ready.pane match {
-            case Pane.Locks(_) => ready.copy(pane = Pane.Locks(Some(text)))
             case Pane.Profiles => ready.back.copy(output = text)
             case _ => ready.copy(output = text)
           }
@@ -593,7 +562,7 @@ final case class Editor(
       }
     }
     def editableTimer(f: Field[Int]) =
-      showingIdle && ServiceTab.timers.contains(f) && !f.locked(values)
+      showingIdle && ServiceTab.timers.contains(f)
     val updated = event match {
       case ShowServiceTab(tab) if isPage(Page.Services) && serviceTab != tab =>
         copy(serviceTab = tab, reveal = None, merging = None)
@@ -623,19 +592,15 @@ final case class Editor(
         val allowed = menu match {
           case SettingsMenu.IdleTime(field, _) => editableTimer(field)
           case SettingsMenu.Placement(_, _) =>
-            isPage(Page.Modules) && !fields.groups.locked(values)
+            isPage(Page.Modules)
           case SettingsMenu.Inheritance(field, _) =>
-            field.output.contains(output) && output.nonEmpty && !field.locked(values)
+            field.output.contains(output) && output.nonEmpty
           case _ => page.scoped
         }
         if (allowed) copy(popupMenu = Some(menu), merging = None) else this
-      case LocateLock(rule) =>
-        enter(Pane.Locks(rule.output), focus = Some("lock-" + rule.key))
       case Profiles => enter(Pane.Profiles)
       case ShowTemporary if isPage(Page.General) && !values.settings.gui.remember =>
         enter(Pane.Temporary)
-      case Locks(n) if pane.isInstanceOf[Pane.Locks] => copy(pane = Pane.Locks(n), reveal = None)
-      case Locks(n) => enter(Pane.Locks(n))
       case Inherit(f, follow) =>
         commit(if (follow) f.inherit(values) else f.pin(values))
       case Input(t) => enter(Pane.Input(t, t.initial(values, output)))
@@ -649,7 +614,7 @@ final case class Editor(
       case Submit =>
         pane match {
           case Pane.Input(t, s) if t.valid(s, values, output) => submit(t, s)
-          case Pane.IdleTime(f, seconds) if !f.locked(values) =>
+          case Pane.IdleTime(f, seconds) =>
             back.remember(f.set(values, seconds), None, now)
           case Pane.Command(d) if d.valid => back.remember(d.commit(values), None, now)
           case _ => this
@@ -657,9 +622,8 @@ final case class Editor(
       case adjustment: Adjust =>
         remember(adjustment.field.set(values, adjustment.value), Some(adjustment), now)
       case Change(field, value) => commit(field.set(values, value))
-      case Restore(field) if blocksRestore(field) || reviewScope.exists(_ != scopeOf(field)) => this
+      case Restore(field) if reviewScope.exists(_ != scopeOf(field)) => this
       case Restore(field) => commit(field.reset(values))
-      case PageReset if blocksPageReset => this
       case PageReset => commit(values.restore(resetFields))
       case ToggleChange(field)
           if pane == Pane.Temporary || (reviewing && reviewed.exists(_.matches(field))) =>
@@ -667,9 +631,9 @@ final case class Editor(
         copy(expandedChanges =
           if (changeExpanded(field)) expandedChanges - id else expandedChanges + id
         )
-      case RequestReset if reviewing && reviewed.nonEmpty && !blocksPageReset =>
+      case RequestReset if reviewing && reviewed.nonEmpty =>
         copy(confirmReset = true, merging = None)
-      case ResetAll if reviewing && confirmReset && !blocksPageReset =>
+      case ResetAll if reviewing && confirmReset =>
         if (reviewScope.nonEmpty) commit(values.restore(reviewed))
         else remember(values.configured, None, now)
       case CopyToOthers if page == Page.Bar || page == Page.Modules =>
@@ -698,9 +662,7 @@ final case class Editor(
         val changed = commit(fields.groups.set(values, next))
         if (changed.values == values) this
         else changed.copy(moved = Some(ModuleMove(module, now + 620000000L)))
-      case EditPalette
-          if isPage(Page.Appearance) && !Fields.scheme
-            .locked(values) && !Fields.palettes.locked(values) =>
+      case EditPalette if isPage(Page.Appearance) =>
         enter(Pane.Palette(PaletteDraft.start(values)))
       case UpdatePalette(draft) if paletteDraft.isDefined =>
         copy(pane = Pane.Palette(draft))
@@ -730,7 +692,7 @@ final case class Editor(
             Some(if (next.items.isEmpty) Background.External else next.items(i % next.items.size))
           else Some(current)
         applyList(next, selected)
-      case PlayPause if page == Page.Wallpaper && !fields.wallpaperPlaying.locked(values) =>
+      case PlayPause if page == Page.Wallpaper =>
         val next = fields.wallpaperPlaying.set(values, !b.wallpaperPlaying)
         remember(if (b.wallpaperPlaying) fields.wallpaper.set(next, current) else next, None, now)
       case Section(to) => go(Location(new Visit, to, Pane.Details, output), Vector.empty, None)
@@ -740,21 +702,14 @@ final case class Editor(
       case Navigate(to, focus, display) =>
         val module = if (to == Page.Modules) focus.flatMap(Page.moduleFor) else None
         val destination =
-          if (focus.contains(Fields.fixed.key)) Pane.Locks(None)
-          else if (focus.contains(Fields.fixedOutputs.key))
-            Pane.Locks(
-              Some(display.getOrElse(output))
-                .filter(_.nonEmpty)
-                .orElse(names(connected).headOption)
-            )
-          else if (to == Page.Wallpaper && focus.contains(fields.wallpaperDuration.key))
+          if (to == Page.Wallpaper && focus.contains(fields.wallpaperDuration.key))
             Pane.Effects
           else module.fold[Pane](Pane.Details)(Pane.Customize.apply)
         enter(destination, to, display.getOrElse(output), focus)
       case Screen(n) if n.isEmpty || names(connected).contains(n) =>
         val ready = if (pane == Pane.Profiles) back else this
         ready.copy(output = n, reveal = None, merging = None)
-      case BrowseWallpapers if isPage(Page.Wallpaper) && !fields.wallpaper.locked(values) =>
+      case BrowseWallpapers if isPage(Page.Wallpaper) =>
         enter(Pane.Wallpapers)
       case PickWallpaper(image) => pickWallpaper(this, image)
       case Menu => if (menu) back else enter(Pane.Outline)
@@ -775,7 +730,7 @@ final case class Editor(
       case ReplayNotification if showingNotifications => copy(previewAt = now)
       case RuleQuery(text) if showingRules =>
         copy(ruleQuery = text.take(256), reveal = None)
-      case PickRuleApp if showingRules && !Fields.notificationRules.locked(values) =>
+      case PickRuleApp if showingRules =>
         copy(pickingRule = !pickingRule, reveal = None)
       case EditRule(i)
           if showingRules && values.settings.services.notificationRules.indices.contains(i) =>
@@ -784,9 +739,7 @@ final case class Editor(
         val field = Fields.notificationRules
         val rules = field.get(values)
         val target = index + by
-        if (
-          field.locked(values) || !rules.indices.contains(index) || !rules.indices.contains(target)
-        ) this
+        if (!rules.indices.contains(index) || !rules.indices.contains(target)) this
         else {
           val next = rules.patch(index, Nil, 1).patch(target, Vector(rules(index)), 0)
           val moved = commit(field.set(values, next))
@@ -802,7 +755,7 @@ final case class Editor(
             saved.copy(pane = Pane.Rule(Right(0), source))
           case _ => saved
         }
-      case RemoveRule if selectedRule.isDefined && !Fields.notificationRules.locked(values) =>
+      case RemoveRule if selectedRule.isDefined =>
         val field = Fields.notificationRules
         back.remember(
           field.set(values, field.get(values).patch(selectedRule.get, Nil, 1)),
@@ -811,7 +764,7 @@ final case class Editor(
         )
       case AddRule(name) if showingRules =>
         val rule = NotificationRule(name.trim)
-        if (Fields.notificationRules.locked(values) || !rule.valid) this
+        if (!rule.valid) this
         else openRule(Left(rule))
       case Back if showingRules && (ruleQuery.nonEmpty || pickingRule) =>
         copy(ruleQuery = "", pickingRule = false, reveal = None)

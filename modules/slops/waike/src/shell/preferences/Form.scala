@@ -162,7 +162,6 @@ private[preferences] final class Form(
       .button("edit-" + field.key, Change(field, !on))(face)
       .height(38)
       .wrapWidth
-      .readOnly(field.locked(prefs))
       .tip(if (warning.isEmpty) info.title else title(field) + " · " + warning, info.gestures)
     val master = row(3)(mark(field, reserve = false), toggle).wrapWidth.keyed(field.key)
     row(if (narrow) 6 else 12)(strip.grow(), master).height(42).pad(Insets(0, 0, 9, 0))
@@ -202,51 +201,47 @@ private[preferences] final class Form(
 
   def mark(field: Field[?], reserve: Boolean = true): View[Edit] = {
     val info = new FieldInfo(field, prefs, words)
-    if (info.lock.nonEmpty)
-      symbol("locked-" + field.key, Icons.lock, LocateLock(info.lock.get), info.lockReason, 28)
-    else {
-      val status = state.saves.status(field, prefs)
-      val hint = saveHint(status)
-      val changed = field.changed(prefs)
-      val suffix =
-        if (editor.page == Page.Review) field.output.fold("")(name => "/" + name) else ""
-      val control =
-        if (changed) {
-          val title = info.resetLabel + " · " + info.resetValue
-          symbol(
-            "reset-" + field.key + suffix,
-            Icons.reset,
-            Restore(field),
-            title,
-            28,
-            p.accent,
-            p.accent.opacity(.09f),
-          ).tip(title, hint).enabled(!editor.blocksRestore(field))
-        } else if (hint.nonEmpty) box(28, 28).tip(hint)
-        else box(0, 0).size(if (reserve) 28 else 0, 0)
-      if (hint.isEmpty) control
-      else
-        control.behind { (c, r, _) =>
-          val x = if (changed) r.right - 3 else r.cx
-          val y = if (changed) r.y + 3 else r.cy
-          if (status == SaveStatus.Temporary)
-            c.icon(Icons.clock, Rect(x - 6, y - 6, 12, 12), p.muted, 2.3f)
-          else c.circle(x, y, 3, if (status == SaveStatus.Failed) p.danger else p.accent)
-        }
-    }
+    val status = state.saves.status(field, prefs)
+    val hint = saveHint(status)
+    val changed = field.changed(prefs)
+    val suffix =
+      if (editor.page == Page.Review) field.output.fold("")(name => "/" + name) else ""
+    val control =
+      if (changed) {
+        val title = info.resetLabel + " · " + info.resetValue
+        symbol(
+          "reset-" + field.key + suffix,
+          Icons.reset,
+          Restore(field),
+          title,
+          28,
+          p.accent,
+          p.accent.opacity(.09f),
+        ).tip(title, hint)
+      } else if (hint.nonEmpty) box(28, 28).tip(hint)
+      else box(0, 0).size(if (reserve) 28 else 0, 0)
+    if (hint.isEmpty) control
+    else
+      control.behind { (c, r, _) =>
+        val x = if (changed) r.right - 3 else r.cx
+        val y = if (changed) r.y + 3 else r.cy
+        if (status == SaveStatus.Temporary)
+          c.icon(Icons.clock, Rect(x - 6, y - 6, 12, 12), p.muted, 2.3f)
+        else c.circle(x, y, 3, if (status == SaveStatus.Failed) p.danger else p.accent)
+      }
   }
 
   def title(field: Field[?]): String = Catalog.title(field)(words)
 
   def context(field: Field[?], item: View[Edit]): View[Edit] =
-    if (field.output.exists(_.nonEmpty) && !field.locked(prefs))
+    if (field.output.exists(_.nonEmpty))
       item.onContext(anchor => OpenMenu(SettingsMenu.Inheritance(field, anchor)))
     else item
 
   // Custom controls (e.g. the wallpaper player) have no leading field icon.
   def pinMark(field: Field[?]): Option[View[Edit]] = {
     val info = new FieldInfo(field, prefs, words)
-    Option.when(info.editable && !info.inherited) {
+    Option.when(info.output.nonEmpty && !info.inherited) {
       val tip = info.tooltip(title(field))
       widgets
         .menuButton(
@@ -278,11 +273,9 @@ private[preferences] final class Form(
         column(2)(label(name, body, p.text), help).wrapHeight
       }
     val pinned = info.output.nonEmpty && !info.inherited
-    val hasIcon = info.editable && (!narrow || pinned)
+    val hasIcon = info.output.nonEmpty && (!narrow || pinned)
     val content =
-      if (pinned && info.lock.nonEmpty)
-        row(11)(icon(Icons.unchain, 17, p.muted), text.grow()).grow()
-      else if (narrow && !hasIcon) text.grow()
+      if (narrow && !hasIcon) text.grow()
       else if (!hasIcon) row(11)(icon(Catalog.title(field).icon, 17, p.muted), text.grow()).grow()
       else {
         val glyph = Catalog.title(field).icon
@@ -326,14 +319,13 @@ private[preferences] final class Form(
   ): View[Edit] = {
     val leading = fieldLabel(field, detail, caption)
     val reset = mark(field)
-    val enabled = control.readOnly(field.locked(prefs))
     val item =
       if (stacked)
         column(3)(
           row(6)(leading, reset).height(if (detail.isEmpty) 28 else 39),
-          enabled,
+          control,
         ).pad(Insets(inset, 6, inset, 10))
-      else row(8)(leading, reset, enabled).pad(inset, 0).height(if (detail.nonEmpty) 64 else 55)
+      else row(8)(leading, reset, control).pad(inset, 0).height(if (detail.nonEmpty) 64 else 55)
     context(field, item.keyed(field.key))
   }
 
@@ -345,10 +337,10 @@ private[preferences] final class Form(
   ): View[Edit] = {
     val value = field.get(prefs)
     val track = widgets.switchTrack(value)
-    if (!allow || field.locked(prefs))
+    if (!allow)
       setting(
         field,
-        stack(track.enabled(allow)).size(42, 30).tip(detail),
+        stack(track.enabled(false)).size(42, 30).tip(detail),
         detail,
         caption = caption,
       )

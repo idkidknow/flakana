@@ -31,7 +31,6 @@ private[waike] final class LookPreview(words: Labels, widgets: Widgets, prefs: P
       h: Float,
   )(select: Background => A): Vector[View[A]] = {
     val side = prefs.bar(output).side
-    val locked = prefs.settings.gui.locked("wallpaper.source", Some(output))
     val body = Font(if (h < 80) 12 else 14, 550)
     def tile(image: Background, index: Int): View[A] = {
       val current = image == wallpaper
@@ -70,7 +69,6 @@ private[waike] final class LookPreview(words: Labels, widgets: Widgets, prefs: P
         )
         .grow()
         .tip(hint)
-        .readOnly(locked)
     }
     choices.zipWithIndex
       .grouped(columns)

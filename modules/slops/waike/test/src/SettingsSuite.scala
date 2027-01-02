@@ -109,15 +109,13 @@ class SettingsSuite extends FunSuite {
     assert(!settings.display("eDP-1").enabled)
     assertEquals(settings.display("DP-2"), settings.bar)
   }
-  test("legacy dock settings and locks retire without discarding other preferences") {
+  test("legacy dock settings retire without discarding other preferences") {
     val s = Settings.parse("""[bar.modules]
       |start=["launcher", "workspaces"]
       |center=["dock"]
       |end=[]
       |[modules]
       |dock_limit=6
-      |[gui]
-      |fixed=["modules.dock_running", "bar.width"]
       |[outputs.DP-1.modules]
       |dock_running=false
       |[outputs.DP-1.bar.modules]
@@ -127,7 +125,6 @@ class SettingsSuite extends FunSuite {
       |""".stripMargin)
     assertEquals(s.bar.start, Vector(Module.Launcher, Module.Workspaces))
     assertEquals(s.bar.center, Vector.empty)
-    assertEquals(s.gui.fixed, Set("bar.width"))
     assertEquals(s.display("DP-1").center, Vector(Module.Workspaces))
   }
   test("invalid and conflicting keys fail validation") {

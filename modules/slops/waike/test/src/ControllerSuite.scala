@@ -881,8 +881,8 @@ class ControllerSuite extends FunSuite {
     )
   }
 
-  test("quick settings only change the open output and respect locks and playlist limits") {
-    import waike.config.{GuiSettings, Playlist}
+  test("quick settings only change the open output and respect playlist limits") {
+    import waike.config.Playlist
     val first = act(initial, Message.Show(Panel.Controls)).model
     val advance = Message.ChangeWallpaper(1)
     val changed = act(first, advance).model
@@ -893,9 +893,6 @@ class ControllerSuite extends FunSuite {
     assertEquals(act(initial, advance).model, initial)
     assertEquals(act(changed, Message.SelectWallpaper(Background.Aurora)).model, changed)
     assertEquals(act(changed, Message.ResetWallpaper).model, changed)
-    val lock = GuiSettings(outputs = Map(output -> Set("wallpaper.source")))
-    val locked = first.copy(settings = first.settings.copy(gui = lock))
-    assertEquals(act(locked, advance).model, locked)
     def withList(items: Background*) = {
       val bar = first.settings.bar.copy(wallpaperPlaylist = Playlist(items.toVector))
       first.copy(settings = first.settings.copy(bar = bar))

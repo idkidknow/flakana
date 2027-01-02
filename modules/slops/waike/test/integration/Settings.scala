@@ -204,12 +204,18 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
       }
       ctrl("z")
       eventually("undo returns to inheritance")(!outputs.obj.contains(primary))
-      click(789, 190) // Select HEADLESS-2 before editing the locked side.
+      click(789, 190) // Select HEADLESS-2.
       snap("bar")
       find("bar.width")
       key("Right")
       find("bar.side")
       key("Left")
+      key("Return")
+      eventually("old gui.fixed does not block editing the side") {
+        outputs.obj.get(secondary).flatMap(value(_, "bar.side")).exists(_.str == "left")
+      }
+      ctrl("z")
+      eventually("undo restores the configured side")(!outputs(secondary).obj.contains("bar.side"))
       click(135, 395)
       drag(432, 270, 418) // Main menu below Clock on the selected display.
       snap("modules")
@@ -348,7 +354,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     )
     assert(exported("commands")("poweroff") == Arr())
     assert(exported("theme")("opacity").num == 96)
-    assert(exported("gui")("fixed").arr.map(_.str).toSet == Set("services.network", "bar.side"))
+    assert(exported("gui") == Obj("remember" -> true))
     assert(exported("bar")("width").num == 52)
     val other = exported("outputs")(secondary)
     assert(other("bar")("width").num == 49 && !other.obj.contains("wallpaper"))
@@ -395,7 +401,7 @@ final class Settings(session: Session, dragPointer: VirtualInput.Drag) {
     click(848, 132)
     eventually("close button dismisses settings")(!visible())
     assert(os.read(profile) == text)
-    println("PASS  settings search, drag and drop, locks, undo, auto-save, export and reset")
+    println("PASS  settings search, drag and drop, undo, auto-save, export and reset")
   }
 
   def checkOsd(): Unit = {
@@ -810,12 +816,12 @@ duration_ms = 2500
       os.write.over(file, ephemeral.replace("refresh_seconds = 30", "refresh_seconds = 20"))
       run(bin, "--reload")
       eventually("unrelated reload keeps temporary side")(frame().near(1406, 21, accent))
-      os.write.over(file, ephemeral + "fixed = [\"bar.side\"]\n")
+      os.write.over(file, ephemeral + "\n[outputs.HEADLESS-1.bar]\nside = \"left\"\n")
       run(bin, "--reload")
-      eventually("new lock overrides temporary side")(ready)
+      eventually("an explicit side replaces the temporary override")(ready)
       os.write.over(file, ephemeral)
       run(bin, "--reload")
-      eventually("removed lock does not resurrect temporary side")(ready)
+      eventually("restoring inheritance does not resurrect the temporary side")(ready)
       toggle("appearance")
       key("Right")
       key("Return")
@@ -826,7 +832,7 @@ duration_ms = 2500
       eventually("session defaults on restart")(ready)
       unchanged()
     }
-    println("PASS  session edits survive reload, respect new locks and expire on restart")
+    println("PASS  session edits survive reload, respect TOML inheritance and expire on restart")
   }
 
   private def switchProfile(): Unit = {
@@ -896,13 +902,14 @@ HEADLESS-2 = ["bar.margin"]
       )
       val result = read(saved)
       eventually("close after switch")(!visible())
-      assert(result("config").str == link.toString && result("outputs") == Obj())
+      assert(result("config").str == link.toString)
+      assert(result("outputs") == Obj(secondary -> Obj("bar.margin" -> screen("bar.margin"))))
       assert(result("settings")("theme.opacity")("value").num == 96)
       assert(result("settings")("general.refresh_seconds")("value").num == 31)
       assert(stateFiles == existing + saved)
       assert(os.isLink(link) && os.read(first) == config && os.read(second) == switched)
     }
-    println("PASS  read-only symlink switch, connector lock and TOML precedence")
+    println("PASS  read-only symlink switch, retired connector rules and TOML precedence")
   }
 
   private def largeCopy(): Unit = {

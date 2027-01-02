@@ -318,18 +318,13 @@ class SearchSuite extends FunSuite {
     assertEquals(rows(h.state).last.id, app.id)
   }
 
-  test("favorites honor GUI locks and reject missing apps and shortcut results") {
-    val locked =
-      base.settings.copy(gui = waike.config.GuiSettings(fixed = Set("launcher.favorites")))
-    val h = new Hub(search("", base.copy(settings = locked), Panel.Launcher))
-    assertEquals(h.click(rows(h.state).head.key, PointerButton.Secondary), None)
+  test("favorites reject missing apps and shortcut results") {
     val configured = base.settings.copy(shortcuts = Vector(Shortcut("Test", List("test"))))
     val shortcut = new Hub(search(">", base.copy(settings = configured), Panel.Launcher))
     assertEquals(shortcut.click(rows(shortcut.state).head.key, PointerButton.Secondary), None)
     assertEquals(shortcut.key(Key.Enter), Some(Message.Run(List("test"))))
     for (
       state <- List(
-        h.state,
         shortcut.state,
         search("", base.copy(apps = Vector.empty), Panel.Launcher),
       )

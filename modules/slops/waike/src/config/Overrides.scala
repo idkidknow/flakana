@@ -123,8 +123,6 @@ private[waike] object Overrides {
                 values.foreach { (id, data) =>
                   tables += assignments(s"[$title.$key.${quote(id)}]", data.obj)
                 }
-              case ujson.Obj(values) if f == Fields.fixedOutputs && values.nonEmpty =>
-                tables += assignments(s"[$title.$key]", values.map((id, v) => quote(id) -> v))
               case ujson.Arr(rows) if rows.nonEmpty && rows.head.objOpt.isDefined =>
                 rows.foreach(row => tables += assignments(s"[[$title.$key]]", row.obj))
               case value => simple += key -> value

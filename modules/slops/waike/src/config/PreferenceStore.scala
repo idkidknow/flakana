@@ -63,15 +63,10 @@ private[waike] object PreferenceStore {
     ) defaults
     else {
       val fields = data.obj.getOrElse("settings", ujson.Obj())
-      val policy = applyEntries(defaults, fields, Fields.policy)
+      val global = applyEntries(defaults, fields, Fields.global ++ Fields.defaults.all)
       val frozen = data.obj.get("rememberBase").contains(ujson.False)
-      if (!base.gui.remember && !policy.settings.gui.remember && !frozen) defaults
+      if (!base.gui.remember && !global.settings.gui.remember && !frozen) defaults
       else {
-        val global = applyEntries(
-          policy,
-          fields,
-          Fields.global.filterNot(Fields.policy.contains) ++ Fields.defaults.all,
-        )
         data.obj.get("outputs").flatMap(_.objOpt).toVector.flatMap(_.iterator).foldLeft(global) {
           case (p, (name, values)) if Fields.connector(name) =>
             applyEntries(p, values, Fields.output(name).all)

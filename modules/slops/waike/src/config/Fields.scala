@@ -14,6 +14,8 @@ object Fields {
       "modules.dock_running",
       "modules.session_overview",
       "general.focus_minutes",
+      "gui.fixed",
+      "gui.outputs",
     )
   private def lower(a: Any): String = a.toString.toLowerCase(Locale.ROOT)
   private val boolean = Codec[Boolean](ujson.Bool(_), _.bool, _ => true, "true or false")
@@ -236,24 +238,6 @@ object Fields {
 
   val remember =
     field("gui.remember", boolean)(_.gui.remember)((s, v) => s.copy(gui = s.gui.copy(remember = v)))
-  private val fixedCodec = Codec[Set[String]](
-    keys => strings(keys.toVector.sorted),
-    v => list(v).toSet -- retired,
-    _.subsetOf(lockable),
-    "known setting keys or groups",
-  )
-  val fixed =
-    field("gui.fixed", fixedCodec)(_.gui.fixed)((s, v) => s.copy(gui = s.gui.copy(fixed = v)))
-  private val outputLocks = Codec[Map[String, Set[String]]](
-    locks => Obj.from(locks.toVector.sortBy(_._1).map((n, keys) => n -> fixedCodec.encode(keys))),
-    v => v.obj.iterator.map((n, keys) => n -> fixedCodec.decode(keys)).toMap,
-    _.forall((n, keys) => connector(n) && keys.subsetOf(outputKeys)),
-    "display names and known display settings",
-  )
-  val fixedOutputs = field("gui.outputs", outputLocks)(_.gui.outputs)((s, v) =>
-    s.copy(gui = s.gui.copy(outputs = v))
-  )
-  val policy = Vector(remember, fixed, fixedOutputs)
   private def service[A](key: String, format: Codec[A])(get: Services => A)(
       put: (Services, A) => Services
   ) = field(key, format)(s => get(s.services))((s, a) => s.copy(services = put(s.services, a)))
@@ -445,7 +429,7 @@ object Fields {
     idle("lock_before_sleep", boolean)(_.lockBeforeSleep)((s, v) => s.copy(lockBeforeSleep = v))
   val serviceFields =
     Vector(tray, audio, media, network, brightness, lockBeforeSleep, idleLock, idleOff, idleSuspend)
-  val generalFields: Vector[Field[?]] = Vector(language, refresh) ++ policy
+  val generalFields: Vector[Field[?]] = Vector(language, refresh, remember)
   val actionFields: Vector[Field[?]] = shortcuts +: commands
   val global: Vector[Field[?]] = appearanceFields ++ Vector(favorites, trayApps) ++ actionFields ++
     notificationFields ++ osdFields ++ serviceFields ++ generalFields
@@ -581,8 +565,4 @@ object Fields {
 
   val defaults = new Output("")
   def output(name: String): Output = if (name.isEmpty) defaults else new Output(name)
-  private def keys(fields: Vector[Field[?]]): Set[String] =
-    fields.flatMap(f => Vector(f.key, f.key.takeWhile(_ != '.'))).toSet
-  lazy val outputKeys: Set[String] = keys(defaults.all)
-  lazy val lockable: Set[String] = keys(global.filterNot(policy.contains)) ++ outputKeys
 }

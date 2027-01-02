@@ -166,6 +166,3 @@ brightness = true
 
 [gui]
 remember = true # Disable to keep subsequent edits in memory until exit.
-fixed = [] # Lock fields or groups, e.g. ["bar.side", "theme", "services.network"]
-# [gui.outputs]
-# eDP-1 = ["bar.enabled", "wallpaper.source"]

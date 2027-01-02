@@ -17,7 +17,6 @@ private[preferences] final class ActionPage(form: Form) {
 
   private def entry(f: Field[List[String]]): View[Edit] = {
     val empty = f.get(prefs).isEmpty
-    val locked = f.locked(prefs)
     val summary = Catalog.format(f, prefs, words)
     val value = label(
       summary,
@@ -31,14 +30,13 @@ private[preferences] final class ActionPage(form: Form) {
       if (compactTitle) column(2)(name, value).wrapHeight
       else row(8)(name, value.grow())
     val trailing =
-      if (locked || f.changed(prefs)) mark(f)
+      if (f.changed(prefs)) mark(f)
       else row()(icon(Icons.right, 16, p.muted).width(28), mark(f, reserve = false)).wrapWidth
     val content = row(10)(icon(Catalog.title(f).icon, 18, p.muted), text.grow(), trailing)
       .pad(Insets(inset, 0, inset - 6, 0))
     val id = "edit-" + f.key
     val button =
-      if (locked) content.keyed(id)
-      else widgets.button(id, Command(CommandDraft.action(f, prefs)), fillRow = true)(content)
+      widgets.button(id, Command(CommandDraft.action(f, prefs)), fillRow = true)(content)
     stack(button).height(if (compactTitle) 56 else 46).keyed(f.key)
   }
 
@@ -78,7 +76,6 @@ private[preferences] final class ActionPage(form: Form) {
         ).pad(Insets(if (compactTitle) 0 else inset, 0, inset - 6, 0))
       )
       .height(56)
-      .readOnly(field.locked(prefs))
   }
 
   def view: View[Edit] = {
@@ -96,7 +93,6 @@ private[preferences] final class ActionPage(form: Form) {
         ).pad(inset, 0)
       )
       .height(44)
-      .enabled(!field.locked(prefs))
     val shortcuts = buttonGroup((items.zipWithIndex.map(shortcut) :+ add)*)
     scroll(
       column(gap)(

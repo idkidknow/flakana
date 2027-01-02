@@ -128,17 +128,13 @@ class SettingsUISuite extends FunSuite {
   }
 
   test("service tabs keep their own reset scope and route settings search to the right controls") {
-    val h = new Harness(cfg = base.copy(gui = GuiSettings(fixed = Set("idle.off_seconds"))))
+    val h = new Harness()
     h.click("page-services")
     assert(h.sheet.bounds("notifications-settings").isEmpty)
     h.click("edit-services.media")
     h.click("services-tab-Idle")
     assert(h.editor.showingIdle)
     assert(h.sheet.bounds("diagnostics").isEmpty)
-    h.click("edit-idle.off_seconds")
-    assert(h.editor.popupMenu.isEmpty)
-    h.edit(Edit.CustomIdle(Fields.idleOff))
-    assert(h.editor.showingIdle)
     h.click("edit-idle.lock_seconds")
     h.sheet.reveal("idle-option-900")
     h.click("idle-option-900")
@@ -449,13 +445,8 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
-  test("search shows the live value, exact scope, key and lock without changing the setting") {
-    val h = new Harness(cfg =
-      base.copy(
-        language = Language.Chinese,
-        gui = GuiSettings(fixed = Set("modules.tray_size")),
-      )
-    )
+  test("search shows the live value, exact scope and key without changing the setting") {
+    val h = new Harness(cfg = base.copy(language = Language.Chinese))
     def tip(key: String) = {
       val id = "match-" + key
       h.sheet.reveal(id)
@@ -471,7 +462,6 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Find)
     h.key(Key.Text("托盘"))
     assert(tip("modules.tray_apps").contains("模块 / 系统托盘 · 全局"))
-    assert(tip("modules.tray_size").contains("锁定规则 gui.fixed · modules.tray_size"))
     assert(tip("modules.tray_limit").contains(s"模块 / 系统托盘 · $left · 跟随默认值"))
     h.click("match-modules.tray_limit")
     assertEquals(h.sheet.focused, Some("edit-modules.tray_limit"))
@@ -510,20 +500,17 @@ class SettingsUISuite extends FunSuite {
     assert(h.state.popup.isEmpty)
   }
 
-  test("a module survives scope and lock changes, and selecting a section clears its trail") {
-    val h = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("modules.tray_limit"))))
+  test("a module survives scope changes, and selecting a section clears its trail") {
+    val h = new Harness()
     h.click("page-modules")
     h.click("customize-Tray")
     h.click("display-more")
     h.click("display-profiles")
     h.click("choose-display-" + right)
     assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
-    h.click("locked-modules.tray_limit")
-    h.key(Key.Enter)
-    h.click("back")
     assertEquals(h.editor.output, right)
-    assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
-    assertEquals(h.sheet.focused, Some("edit-modules.tray_limit"))
+    h.click("more-modules.tray_limit")
+    assertEquals(h.state.bar(right).trayLimit, 5)
     h.click("more-settings")
     assert(h.editor.isPage(Page.Services))
     h.key(Key.AltLeft)
@@ -534,7 +521,7 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.sheet.bounds("back"), None)
     h.key(Key.Undo)
     assert(h.sheet.bounds("back").isEmpty)
-    assert(Fields.output(right).trayLimit.locked(h.editor.values))
+    assertEquals(h.state.bar(right).trayLimit, 4)
   }
 
   test("the session module gear jumps to the session commands and back") {
@@ -735,7 +722,7 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
-  test("TOML palettes are editable in place, and locks cover custom edits") {
+  test("TOML palettes are editable in place") {
     val settings = Settings.parse("[theme.palettes.reef]\npreset='lagoon'\naccent='#abcdef'")
     val h = new Harness(full, settings)
     h.click("color-reef")
@@ -746,12 +733,6 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.Enter)
     assertEquals(h.state.theme.palettes.head.colors.accent, Color.rgb(0xabc999))
     assertEquals(h.state.preferences.base.theme.palettes.head.colors.accent, Color.rgb(0xabcdef))
-    val locked = new Harness(full, settings.copy(gui = GuiSettings(fixed = Set("theme.preset"))))
-    assert(locked.sheet.bounds("customize-palette").isEmpty)
-    locked.edit(Edit.EditPalette)
-    locked.edit(Edit.SavePalette)
-    assert(locked.editor.paletteDraft.isEmpty)
-    assertEquals(locked.state.theme, settings.theme)
   }
 
   test("focus and input capture survive continuous numeric changes, undo is one step") {
@@ -803,29 +784,9 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.sheet.focused, Some("browse-wallpapers"))
   }
 
-  test("locked settings reject pointer, keyboard and stale wallpaper messages") {
-    val cfg = base.copy(gui = GuiSettings(fixed = Set("theme", "wallpaper.source")))
-    val h = new Harness(full, cfg)
-    h.click("color-plum")
-    h.click("page-wallpaper")
-    h.click("wallpaper-next")
-    h.find("theme.radius")
-    h.key(Key.Right)
-    assert(h.editor.overrides.isEmpty)
-    h.emit(Message.Show(Panel.Wallpaper))
-    h.emit(Message.SelectWallpaper(Background.Aurora))
-    assertEquals(h.state.wallpaper(left), base.bar.wallpaper)
-    h.emit(Message.ChangeWallpaper(1))
-    assertEquals(h.state.theme, base.theme)
-  }
-
-  test("module gears edit one display even with the order locked") {
-    val h = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("bar.modules"))))
+  test("module gears edit one display independently of the order") {
+    val h = new Harness()
     h.click("page-modules")
-    assertEquals(h.sheet.bounds("move-module-Tray"), None)
-    assertEquals(h.sheet.bounds("up-module-Tray"), None)
-    h.edit(Edit.MoveModule(Module.Tray, None))
-    assertEquals(h.editor.undo, Nil)
     h.click("drag-module-Tray")
     assertEquals(h.editor.pane, Pane.Customize(Module.Tray))
     h.key(Key.AltLeft)
@@ -959,28 +920,6 @@ class SettingsUISuite extends FunSuite {
     h.key(Key.AltLeft)
     assert(h.editor.showingRules)
     assertEquals(h.state.settings.services.notificationRules, Vector(NotificationRule("Mail")))
-  }
-
-  test("locked notification rules are searchable but cannot be added, removed or moved") {
-    val rules = Vector(NotificationRule("*"), NotificationRule("Mail"))
-    val h = new Harness(cfg =
-      base.copy(
-        services = Services(notificationRules = rules),
-        gui = GuiSettings(fixed = Set("notifications.rules")),
-      )
-    )
-    h.click("page-notifications")
-    h.click("notice-tab-Rules")
-    assertEquals(h.sheet.bounds("pick-rule-app"), None)
-    h.click("rule-search")
-    h.key(Key.Text("Mail"))
-    h.key(Key.Enter)
-    assertEquals(h.editor.selectedRule, Some(1))
-    assertEquals(h.sheet.bounds("remove-rule"), None)
-    h.key(Key.AltUp)
-    h.click("delivery-Quiet")
-    assertEquals(h.state.settings.services.notificationRules, rules)
-    assertEquals(h.editor.undo, Nil)
   }
 
   test("group actions are distinct from child actions and the rule shortcut opens a draft") {
@@ -1471,9 +1410,8 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
-  test("compact OSD settings reveal sliders, respect locks and keep their own switch") {
-    val cfg = base.copy(gui = GuiSettings(fixed = Set("osd.width")))
-    val h = new Harness(Size(420, 480), cfg)
+  test("compact OSD settings reveal sliders and keep their own switch") {
+    val h = new Harness(Size(420, 480))
     h.find("osd.duration_ms")
     assertEquals(h.sheet.focused, Some("edit-osd.duration_ms"))
     h.key(Key.Left)
@@ -1482,7 +1420,7 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.sheet.focused, Some("next-osd-output"))
     h.find("osd.width")
     h.click("more-osd.width")
-    assertEquals(h.state.settings.services.indicators.width, 304)
+    assertEquals(h.state.settings.services.indicators.width, 305)
     h.find("osd.enabled")
     assert(h.editor.isPage(Page.Osd))
     h.key(Key.Enter)
@@ -1538,18 +1476,6 @@ class SettingsUISuite extends FunSuite {
     h.click("reset-modules.tray_apps")
     assertEquals(h.state.settings.trayApps, TrayApps())
     assertEquals(visible, Vector("Music"))
-  }
-
-  test("locked tray preferences cannot be changed through the app list") {
-    val cfg = base.copy(
-      gui = GuiSettings(fixed = Set("modules.tray_apps")),
-      trayApps = TrayApps(Vector("Input")),
-    )
-    val h = new Harness(cfg = cfg)
-    h.emit(Message.TraySettings)
-    h.bounds("locked-modules.tray_apps")
-    h.click("hide-tray-app-Input")
-    assertEquals(h.state.settings.trayApps, cfg.trayApps)
   }
 
   test("module menu follows the row by keyboard, including compact and scrolled pages") {
@@ -1708,11 +1634,6 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.sheet.focused, Some("browse-wallpapers"))
     h.key(Key.Undo)
     assert(h.editor.overrides.isEmpty)
-    val locked = new Harness(full, base.copy(gui = GuiSettings(fixed = Set("wallpaper.source"))))
-    locked.click("page-wallpaper")
-    locked.click("browse-wallpapers")
-    locked.edit(Edit.BrowseWallpapers)
-    assert(!locked.editor.browsing)
   }
 
   test("wallpaper search opens the picker even without a playlist and restores preview focus") {
@@ -1954,31 +1875,6 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.wallpaper(left), list.items.last)
     h.emit(Message.ChangeWallpaper(1))
     assertEquals(h.state.wallpaper(left), Background.Dunes)
-  }
-
-  test("a wallpaper lock follows the connector in both settings and the wallpaper grid") {
-    val cfg = base.copy(gui = GuiSettings(outputs = Map(right -> Set("wallpaper.source"))))
-    val h = new Harness(full, cfg)
-    h.click("page-wallpaper")
-    h.click("output-" + right)
-    h.click("browse-wallpapers")
-    assert(!h.editor.browsing)
-    h.click("wallpaper-next")
-    assert(h.editor.overrides.isEmpty)
-    h.click("output-" + left)
-    h.click("wallpaper-next")
-    assert(h.editor.overrides.nonEmpty)
-    h.key(Key.Undo)
-    h.key(Key.Escape)
-    val opened = Controller.update(h.state, right, Message.Toggle(Panel.Wallpaper), h.time).model
-    for (
-      msg <- List(
-        Message.ChangeWallpaper(1),
-        Message.SelectWallpaper(Background.Dunes),
-        Message.ResetWallpaper,
-      )
-    )
-      assertEquals(Controller.update(opened, right, msg, h.time).model, opened)
   }
 
   test("review copies a TOML snapshot by click or Ctrl+C without changing live settings") {
@@ -2229,42 +2125,6 @@ class SettingsUISuite extends FunSuite {
     }
   }
 
-  test("a lock restore cannot discard another display's changes, even from the overview") {
-    val gui = GuiSettings(fixed = Set("bar.width"), outputs = Map(right -> Set("bar.margin")))
-    val h = new Harness(cfg = base.copy(gui = gui))
-    h.edit(Edit.Change(Fields.fixed, Set.empty[String]))
-    h.edit(Edit.Change(Fields.fixedOutputs, Map.empty[String, Set[String]]))
-    h.edit(Edit.Change(Fields.output(left).width, 66))
-    h.click("page-review")
-    assertEquals(h.editor.affectedDisplays, Vector(left))
-    assert(h.sheet.bounds("review-conflict").nonEmpty)
-    assert(h.editor.blocksRestore(Fields.fixed))
-    assert(!h.editor.blocksRestore(Fields.fixedOutputs))
-    h.click("reset-gui.fixed")
-    assert(h.editor.isPage(Page.Review))
-    assertEquals(h.state.bar(left).width, 66)
-    h.edit(Edit.Change(Fields.output(right).margin, 13))
-    val changed = h.editor.values
-    h.click("review-scope-")
-    assertEquals(h.editor.affectedDisplays, Vector(left, right))
-    h.click("reset-page")
-    assert(!h.editor.confirmReset)
-    h.edit(Edit.Restore(Fields.fixedOutputs))
-    h.edit(Edit.ResetAll)
-    assertEquals(h.editor.values, changed)
-    h.key(Key.AltLeft)
-    h.click("reset-page")
-    assertEquals(h.editor.values, changed)
-    h.click("confirm")
-    assert(h.editor.overrides.isEmpty)
-    assertEquals(h.state.settings.gui, gui)
-    h.key(Key.Undo)
-    assertEquals(h.editor.values, changed)
-    h.click("page-general")
-    h.click("reset-page")
-    assertEquals(h.editor.values, changed)
-  }
-
   test("copying a path gives temporary feedback and never offers a session-only state path") {
     import waike.shell.preferences.{CopyFeedback, CopyTarget}
     val h = new Harness(cfg = base.copy(gui = GuiSettings(remember = false)))
@@ -2324,16 +2184,12 @@ class SettingsUISuite extends FunSuite {
 
   test("command and shortcut controls own their clicks independently of the row") {
     val items = Vector(Shortcut("One", List("one")), Shortcut("Two", List("two")))
-    val h = new Harness(cfg =
-      base.copy(shortcuts = items, gui = GuiSettings(fixed = Set("commands.suspend")))
-    )
+    val h = new Harness(cfg = base.copy(shortcuts = items))
     h.edit(Edit.Section(Page.Actions))
     h.edit(Edit.Change(Fields.lock, List("swaylock")))
     assertEquals(h.bounds("edit-commands.lock"), h.bounds("commands.lock"))
     h.click("reset-commands.lock")
     assertEquals(h.state.settings.commands.lock, base.commands.lock)
-    h.click("edit-commands.suspend")
-    assert(h.editor.isPage(Page.Actions))
     h.click("up-shortcut-0")
     h.click("down-shortcut-1")
     assert(h.editor.isPage(Page.Actions))
@@ -2341,8 +2197,8 @@ class SettingsUISuite extends FunSuite {
     h.click("delete-shortcut-0")
     assertEquals(h.state.settings.shortcuts, items.tail)
     assert(h.editor.isPage(Page.Actions))
-    h.click("locked-commands.suspend")
-    assert(h.editor.pane.isInstanceOf[Pane.Locks])
+    h.click("edit-commands.suspend")
+    assert(h.editor.pane.isInstanceOf[Pane.Command])
   }
 
   test("command drafts preserve literal arguments, cancel, clear and undo without execution") {
@@ -2568,27 +2424,19 @@ class SettingsUISuite extends FunSuite {
     assert(h.sheet.bounds("temporary-changes").isEmpty)
   }
 
-  test("General exposes lock counts and reload only from the configuration section") {
-    val gui = GuiSettings(
-      fixed = Set("theme", "bar.width"),
-      outputs = Map("offline" -> Set("bar.width", "bar.side")),
-    )
-    val h = new Harness(cfg = base.copy(gui = gui, language = Language.English))
+  test("General only exposes current settings and handles reload on its main page") {
+    val h = new Harness()
     h.edit(Edit.Reload)
     assertEquals(h.effects, Nil)
     h.click("page-general")
     h.click("reload-config")
     assertEquals(h.effects, List(Effect.Reload))
     assert(h.editor.isPage(Page.General))
-    def hint(id: String) = {
-      val r = h.bounds(id)
-      h.sheet.move(Point(r.cx, r.cy))
-      h.sheet.tooltip.get._1.gestures
-    }
-    assertEquals(hint("edit-gui.fixed"), "2 rules")
-    assertEquals(hint("edit-gui.outputs"), "1 display")
-    h.click("edit-gui.fixed")
-    assertEquals(h.editor.pane, Pane.Locks(None))
+    assertEquals(h.sheet.bounds("edit-gui.fixed"), None)
+    assertEquals(h.sheet.bounds("edit-gui.outputs"), None)
+    h.click("edit-gui.remember")
+    h.edit(Edit.ShowTemporary)
+    assertEquals(h.editor.pane, Pane.Temporary)
     h.edit(Edit.Reload)
     assertEquals(h.effects, Nil)
   }
@@ -2636,11 +2484,8 @@ class SettingsUISuite extends FunSuite {
     assert(!Fields.output(right).width.inherited(h.editor.values))
   }
 
-  test("settings dwell reveals source and gestures, display locks link to the matching rule") {
-    val cfg = base.copy(
-      language = Language.Chinese,
-      gui = GuiSettings(outputs = Map(left -> Set("bar.side"))),
-    )
+  test("settings dwell reveals the source and available inheritance gestures") {
+    val cfg = base.copy(language = Language.Chinese)
     val h = new Harness(full, cfg, declared = Set("bar.width"))
     h.click("page-bar")
     val b = h.bounds("label-bar.width")
@@ -2661,24 +2506,16 @@ class SettingsUISuite extends FunSuite {
     s.showHint(expand + 500000000L)
     assertEquals(s.hintDetail, 1f)
     h.click("label-bar.side", PointerButton.Secondary)
-    assert(h.editor.popupMenu.isEmpty)
-    assert(h.sheet.tooltip.exists(_._1.gestures.contains("gui.outputs.DP-1")))
-    h.click("locked-bar.side")
-    assertEquals(h.sheet.focused, Some("lock-bar.side"))
+    assert(h.editor.popupMenu.nonEmpty)
+    h.key(Key.Escape)
     assert(h.editor.overrides.isEmpty)
-    h.key(Key.AltLeft)
-    assertEquals(h.sheet.focused, Some("locked-bar.side"))
     h.edit(Edit.Screen(""))
     h.click("label-bar.width", PointerButton.Secondary)
     assert(h.editor.popupMenu.isEmpty)
   }
 
-  test("default impact counts connected followers per field, even for equal pins and locks") {
-    val cfg = base.copy(
-      language = Language.Chinese,
-      gui = GuiSettings(outputs = Map(left -> Set("bar.margin"))),
-    )
-    val h = new Harness(cfg = cfg)
+  test("default impact counts connected followers per field, even for equal pins") {
+    val h = new Harness(cfg = base.copy(language = Language.Chinese))
     def tip(id: String) = {
       val r = h.bounds(id)
       h.sheet.move(Point(r.cx, r.cy))
@@ -2710,8 +2547,7 @@ class SettingsUISuite extends FunSuite {
   }
 
   test("profiles show only independent settings and open the correct display and subpage") {
-    val cfg = base.copy(gui = GuiSettings(outputs = Map(right -> Set("bar.side"))))
-    val h = new Harness(cfg = cfg)
+    val h = new Harness()
     h.click("page-bar")
     h.edit(Edit.Inherit(Fields.output(left).width, false))
     h.edit(Edit.Inherit(Fields.output(right).trayLimit, false))
@@ -2721,8 +2557,7 @@ class SettingsUISuite extends FunSuite {
     h.click("display-profiles")
     assertEquals(h.editor.pane, Pane.Profiles)
     h.bounds("profile-bar.width/" + left)
-    h.bounds("profile-lock-bar.side/" + right)
-    assertEquals(h.sheet.bounds("follow-bar.side/" + right), None)
+    h.bounds("follow-bar.side/" + right)
     assertEquals(h.sheet.bounds("profile-bar.margin/" + left), None)
     h.click("profile-modules.tray_limit/" + right)
     assertEquals(h.editor.output, right)
@@ -2806,7 +2641,7 @@ class SettingsUISuite extends FunSuite {
     assert(h.editor.isPage(Page.Bar))
   }
 
-  test("offline display, inherited defaults, locks and full export are available in the panel") {
+  test("offline display, inherited defaults and full export are available in the panel") {
     val h = new Harness()
     h.click("page-bar")
     h.click("display-more")
@@ -2820,16 +2655,12 @@ class SettingsUISuite extends FunSuite {
     h.click("more-bar.width")
     assertEquals(h.state.bar(left).width, 54)
     assertEquals(h.state.bar("future.1").width, 53)
-    h.find("gui.fixed")
-    h.click("lock-bar.width")
-    assertEquals(h.state.bar(left).width, 52)
-    assert(Fields.defaults.width.locked(h.state.preferences))
     h.click("page-general")
     h.click("copy-full")
     val text = h.effects.collectFirst { case Effect.CopyText(_, text) => text }.get
-    assertEquals(Settings.parse(text).gui, h.state.settings.gui)
-    h.key(Key.Undo)
-    assertEquals(h.state.bar(left).width, 54)
+    val exported = Settings.parse(text)
+    assertEquals(exported.bar.width, 54)
+    assertEquals(exported.display("future.1").width, 53)
   }
 
   test("review restores the matching display when two overrides use the same key") {
@@ -2844,16 +2675,6 @@ class SettingsUISuite extends FunSuite {
     assertEquals(h.state.bar(right).width, base.display(right).width + 1)
     h.click("reset-bar.width/" + right)
     assert(h.editor.overrides.isEmpty)
-  }
-
-  test("display lock search picks a named output even when editing defaults") {
-    val h = new Harness()
-    h.click("page-bar")
-    h.click("output-")
-    h.find("gui.outputs")
-    h.click("lock-bar.width")
-    assertEquals(h.state.settings.gui.outputs, Map(left -> Set("bar.width")))
-    assert(!Fields.defaults.width.locked(h.state.preferences))
   }
 
   test("dismissal drops input immediately and slides surviving banners toward either edge") {

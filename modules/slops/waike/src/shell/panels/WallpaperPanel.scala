@@ -15,8 +15,6 @@ private final class WallpaperPanel(ctx: PanelView) {
   private val gap = if (available < 420) 8f else 14f
   private val preview = new LookPreview(words, widgets, state.preferences)
   private val field = Fields.output(output).wallpaper
-  private val fixedBackground = field.locked(state.preferences)
-  private val fixedHint = words("Locked", "已锁定")
   private val canStep = state.canStepWallpaper(output)
 
   private def arrow(direction: Int): View[Message] = {
@@ -35,8 +33,6 @@ private final class WallpaperPanel(ctx: PanelView) {
       .enabled(canStep)
   }
 
-  private def lock = stack(icon(Icons.lock, 16, palette.muted)).size(34, 34).tip(fixedHint)
-
   def wallpaperRow: View[Message] = {
     val tight = width - 2 * pad < 270
     val title = words("Wallpaper", "壁纸")
@@ -54,7 +50,7 @@ private final class WallpaperPanel(ctx: PanelView) {
           label(title, body, palette.text),
           label(description, small, palette.muted),
         ).wrapHeight.grow()
-    val chevron = Option.when(!fixedBackground && !canStep)(icon(Icons.right, 15, palette.muted))
+    val chevron = Option.when(!canStep)(icon(Icons.right, 15, palette.muted))
     val open = widgets
       .button("wallpaper", Show(Panel.Wallpaper), curve = 9)(
         row(if (tight) 5 else 10)((Vector(thumbnail, caption) ++ chevron)*).pad(4, 0)
@@ -62,8 +58,7 @@ private final class WallpaperPanel(ctx: PanelView) {
       .tip(words("Browse wallpapers", "浏览壁纸"), description)
       .grow()
     val actions =
-      if (fixedBackground) Some(lock)
-      else Option.when(canStep)(row(4)(arrow(-1), arrow(1)).width(72))
+      Option.when(canStep)(row(4)(arrow(-1), arrow(1)).width(72))
     val content = row(6)((Vector(open) ++ actions)*).height(44)
     if (canStep) content.onStep(ChangeWallpaper.apply) else content
   }
@@ -89,20 +84,18 @@ private final class WallpaperPanel(ctx: PanelView) {
 
   def view: View[Message] = {
     val reset =
-      if (fixedBackground) lock
-      else
-        widgets
-          .iconButton(
-            "reset",
-            Icons.reset,
-            ResetWallpaper,
-            words("Restore this display’s wallpaper", "还原本屏壁纸"),
-            palette.muted,
-            palette.surface,
-            32,
-            16,
-          )
-          .enabled(field.changed(state.preferences))
+      widgets
+        .iconButton(
+          "reset",
+          Icons.reset,
+          ResetWallpaper,
+          words("Restore this display’s wallpaper", "还原本屏壁纸"),
+          palette.muted,
+          palette.surface,
+          32,
+          16,
+        )
+        .enabled(field.changed(state.preferences))
     val index = choices.indexOf(source)
     val caption =
       if (index < 0) Catalog.background(source, words) else s"${index + 1} / ${choices.size}"

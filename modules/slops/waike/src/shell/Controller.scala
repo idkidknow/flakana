@@ -371,13 +371,13 @@ private[waike] object Controller {
       case SelectWallpaper(image) =>
         val field = Fields.output(output).wallpaper
         if (
-          !wallpaperPanel || field.locked(state.preferences) ||
+          !wallpaperPanel ||
           !state.bar(output).wallpaperPlaylist.items.contains(image)
         ) Update(state)
         else wallpaper(field.set(state.preferences, image), state.slides - output)
       case ResetWallpaper =>
         val field = Fields.output(output).wallpaper
-        if (!wallpaperPanel || field.locked(state.preferences) || !field.changed(state.preferences))
+        if (!wallpaperPanel || !field.changed(state.preferences))
           Update(state)
         else wallpaper(field.reset(state.preferences), state.slides - output)
       case WallpaperSettings =>
@@ -470,7 +470,7 @@ private[waike] object Controller {
               current.filterNot(app => waike.config.NotificationRule.appKey(app) == n.groupId)
             else current :+ n.source
           val field = Fields.mutedApps
-          if (!n.configurable || field.locked(state.preferences)) Update(state)
+          if (!n.configurable) Update(state)
           else
             state.editor match {
               case Some(editor) => configure(editor, Edit.Change(field, apps))
@@ -491,7 +491,7 @@ private[waike] object Controller {
           )
           val next =
             if (i >= 0) editor.openRule(Right(i), Some(n.source))
-            else if (n.configurable && !Fields.notificationRules.locked(state.preferences)) {
+            else if (n.configurable) {
               val draft = Notifications.rule(n, state.settings.services).copy(app = n.source)
               editor.openRule(Left(draft), Some(n.source))
             } else editor.copy(reveal = Some(Fields.notificationRules.key))

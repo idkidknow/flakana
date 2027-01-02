@@ -24,12 +24,10 @@ private[preferences] object RuleEditor {
 
 private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
   import form.*
-  private val field = Fields.notificationRules
-  private val rules = field.get(prefs)
+  private val rules = Fields.notificationRules.get(prefs)
   private val index = editor.selectedRule
   private val rule = page.target.fold(identity, rules.apply)
   private val source = page.source.getOrElse(rule.app)
-  private val locked = field.locked(prefs)
 
   private def segments[A](id: String, items: Vector[A], active: A)(caption: A => String)(
       change: A => NotificationRule
@@ -133,7 +131,6 @@ private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
   private def header: View[Edit] = {
     val name = if (rule.app == "*") words("All apps", "所有应用") else rule.app
     val edit = index
-      .filterNot(_ => locked)
       .map(i =>
         symbol(
           "edit-rule-app",
@@ -146,7 +143,7 @@ private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
         )
       )
     val order = index.toVector.flatMap { i =>
-      if (locked || rules.size < 2) Vector.empty
+      if (rules.size < 2) Vector.empty
       else
         Vector(
           symbol(
@@ -174,8 +171,7 @@ private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
     val draft = Option.when(index.isEmpty && !narrow)(
       label(words("First edit adds this rule at the top", "首次修改时添加到最前"), small, p.muted)
     )
-    val lock = Option.when(locked)(mark(field))
-    row(7)((prefix.toVector ++ Vector(caption) ++ draft ++ edit ++ order ++ lock)*).height(34)
+    row(7)((prefix.toVector ++ Vector(caption) ++ draft ++ edit ++ order)*).height(34)
   }
 
   def view: View[Edit] = {
@@ -184,7 +180,6 @@ private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
     val unmute = Option.when(prefs.settings.services.muted(source))(
       action("unmute-" + source, words("Unmute", "取消静音"), RuleList.unmute(source, muted))
         .height(32)
-        .enabled(!Fields.mutedApps.locked(prefs))
     )
     val hint = Option.when(messages.nonEmpty)(
       column(6)(
@@ -202,7 +197,7 @@ private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
         .surface(p.warm.opacity(.09f), 12)
         .keyed("rule-warning")
     )
-    val foot = Option.unless(locked) {
+    val foot =
       if (index.isEmpty)
         action("create-rule", words("Create with these settings", "按当前设置创建"), SetRule(rule))
       else
@@ -211,9 +206,8 @@ private[preferences] final class RuleEditor(form: Form, page: Pane.Rule) {
             label(words("Remove rule", "删除规则"), body, p.danger, Align.Center)
           )
           .height(39)
-    }
     val content = column(gap)(
-      (hint.toVector ++ Vector(delivery.readOnly(locked), conditions.readOnly(locked)) ++ foot)*
+      (hint.toVector ++ Vector(delivery, conditions, foot))*
     )
     column(9)(header, scroll(content)).grow()
   }

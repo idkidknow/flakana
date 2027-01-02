@@ -224,7 +224,7 @@ private[preferences] final class ServicesPage(form: Form) {
       measureAt = Some(width),
     ).keyed("idle-time-hint")
     val content = column(gap)(picker, note, example)
-    val footer = draftFooter(valid = !field.locked(prefs))
+    val footer = draftFooter(valid = true)
     if (height < 416) column(10)(scroll(content), footer).grow()
     else column(gap)(stack(content).pad(Insets(0, 0, 9, 0)), footer, space).grow()
   }

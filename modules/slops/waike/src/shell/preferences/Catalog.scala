@@ -46,8 +46,6 @@ private[waike] object Catalog {
       "色卡 调色板 颜色 accent base surface muted warm danger secondary text",
     ),
     "gui.remember" -> Title("Save changes", "自动保存更改", Icons.edit, "session 会话"),
-    "gui.fixed" -> Title("Global locks", "全局锁定", Icons.lock, "固定 保护"),
-    "gui.outputs" -> Title("Display locks", "按屏幕锁定", Icons.monitor, "固定 保护"),
     "modules.menu_tab" -> Title("Opening tab", "初始标签页", Icons.overview),
     "modules.window_icon" -> Title("Active window icon", "当前应用图标", Icons.windows),
     "modules.clock_12h" -> Title("12-hour clock", "12 小时制", Icons.clock),
@@ -234,7 +232,6 @@ private[waike] object Catalog {
   val integrations = Title("Integrations", "系统集成", Icons.sliders)
   val idle = Title("Idle and sleep", "空闲与睡眠", Icons.moon)
   val saving = Title("Configuration & saving", "配置与保存", Icons.files)
-  val locks = Title("Setting locks", "设置锁定", Icons.lock)
   val osdDisplay = Title("Appearance", "外观与位置", Icons.sliders, "style 样式")
   val osdSources = Title("Sources", "提示来源", Icons.list, "来源 source")
 
@@ -249,7 +246,6 @@ private[waike] object Catalog {
     case Page.Appearance if field == Fields.palettes => Some(title(Fields.scheme))
     case Page.Services => Some(if (field.key.startsWith("idle.")) idle else integrations)
     case Page.General if field == Fields.remember => Some(saving)
-    case Page.General if field == Fields.fixed || field == Fields.fixedOutputs => Some(locks)
     case _ => None
   }
 
@@ -483,8 +479,6 @@ private[waike] object Catalog {
       val n = p.settings.shortcuts.size
       words(s"$n shortcuts", s"$n 个快捷方式")
     case xs: List[?] => xs.headOption.fold(words("Hidden", "隐藏"))(_.toString)
-    case xs: Set[?] => words(s"${xs.size} locked", s"锁定 ${xs.size} 项")
-    case xs: Map[?, ?] => words(s"${xs.size} displays", s"${xs.size} 块屏幕")
     case apps: Vector[?] =>
       if (apps.isEmpty) words("None", "无")
       else apps.map(_.toString.stripSuffix(".desktop")).mkString(" · ")

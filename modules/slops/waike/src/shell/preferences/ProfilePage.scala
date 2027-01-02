@@ -72,17 +72,6 @@ private[preferences] final class ProfilePage(form: Form) {
     ).grow()
   }
 
-  private def switch(id: String, name: String, detail: String, on: Boolean, event: Edit) =
-    widgets
-      .button(id, event)(
-        row(9)(
-          column(3)(label(name, body, p.text), label(detail, small, p.muted)).wrapHeight.grow(),
-          widgets.switchTrack(on),
-        ).pad(inset, 0)
-      )
-      .height(56)
-      .tip(detail)
-
   private def independent(field: Field[?], name: String): View[Edit] = {
     val info = new FieldInfo(field, prefs, words)
     val key = field.key + "/" + name
@@ -107,23 +96,20 @@ private[preferences] final class ProfilePage(form: Form) {
       )
       .grow()
       .tip(s"$labelText · $value", s"$detail\n${field.key}")
-    val follow = info.lock match {
-      case Some(rule) =>
-        symbol("profile-lock-" + key, Icons.lock, LocateLock(rule), info.lockReason)
-      case None =>
-        val hint = info.follow + " · " + info.defaultValue
-        val action = Inherit(field, true)
-        if (narrow)
-          symbol("follow-" + key, Icons.chain, action, hint, 32, p.accent, p.base.opacity(.55f))
-        else
-          widgets
-            .button("follow-" + key, action, p.base.opacity(.55f), 10)(
-              row(6)(icon(Icons.chain, 15, p.accent), label(info.follow, small, p.accent))
-                .pad(10, 0)
-            )
-            .wrapWidth
-            .height(32)
-            .tip(hint)
+    val follow = {
+      val hint = info.follow + " · " + info.defaultValue
+      val action = Inherit(field, true)
+      if (narrow)
+        symbol("follow-" + key, Icons.chain, action, hint, 32, p.accent, p.base.opacity(.55f))
+      else
+        widgets
+          .button("follow-" + key, action, p.base.opacity(.55f), 10)(
+            row(6)(icon(Icons.chain, 15, p.accent), label(info.follow, small, p.accent))
+              .pad(10, 0)
+          )
+          .wrapWidth
+          .height(32)
+          .tip(hint)
     }
     row(5)(jump, follow).height(56).pad(Insets(0, 0, inset, 0))
   }
@@ -159,60 +145,5 @@ private[preferences] final class ProfilePage(form: Form) {
       Input(InputTarget.Connector),
     )
     scroll(column(gap)((groups :+ add)*))
-  }
-
-  def locks(scope: Option[String]): View[Edit] = {
-    val policy = prefs.settings.gui
-    val global = scope.isEmpty
-    val names = (screens ++ scope).filter(_.nonEmpty).distinct
-    val options = None +: names.map(Some(_))
-    val selector =
-      carousel("lock-scope", options, scope, scope.getOrElse(words("All displays", "所有屏幕")))(
-        Locks.apply
-      )
-    val choose = row(8)(
-      selector.grow(),
-      symbol(
-        "new-lock-display",
-        Icons.plus,
-        Input(InputTarget.Connector),
-        words("Offline display", "离线屏幕"),
-        34,
-        p.accent,
-        p.surface,
-      ),
-    ).height(35)
-    val keys = scope.fold(policy.fixed)(n => policy.outputs.getOrElse(n, Set.empty[String]))
-    val fields =
-      if (global) Fields.global.filterNot(Fields.policy.contains) ++ Fields.defaults.all
-      else display.all
-    def toggleKey(key: String, caption: String, detail: String) = {
-      val on = keys(key)
-      val changed = if (on) keys - key else keys + key
-      val event = scope match {
-        case None => Change(Fields.fixed, changed)
-        case Some(n) =>
-          Change(
-            Fields.fixedOutputs,
-            if (changed.isEmpty) policy.outputs - n else policy.outputs.updated(n, changed),
-          )
-      }
-      switch("lock-" + key, caption, detail, on, event)
-    }
-    val sections =
-      fields.groupBy(_.key.takeWhile(_ != '.')).toVector.sortBy(_._1).map { (key, items) =>
-        val all = toggleKey(key, words("Entire group", "整个分组"), key)
-        val rows = items.map(f => toggleKey(f.key, title(f), f.key))
-        column(6)(section(key), group((all +: rows)*))
-      }
-    val hint = paragraph(
-      words(
-        "Locking restores the file value. Global and display locks both apply.",
-        "锁定会还原配置值。全局锁与屏幕锁同时生效。",
-      ),
-      small,
-      p.muted,
-    )
-    column(10)(choose, scroll(column(gap)((hint +: sections)*))).grow()
   }
 }

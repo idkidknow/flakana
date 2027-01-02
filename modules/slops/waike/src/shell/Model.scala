@@ -391,7 +391,7 @@ final case class Model(
   private[shell] def canStepWallpaper(output: String): Boolean = {
     val items = bar(output).wallpaperPlaylist.items
     val current = wallpaper(output)
-    items.exists(_ != current) && !settings.gui.locked("wallpaper.source", Some(output))
+    items.exists(_ != current)
   }
 
   private[shell] def controlLight(output: String): Option[Int] =
