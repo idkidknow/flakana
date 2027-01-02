@@ -11,14 +11,13 @@ private final class HubPanel(ctx: PanelView) {
   private val p = palette
   private val search = new SearchPanel(ctx)
   private val inner = width - pad * 2
-  private val tiny = inner < 320
 
   private def tabs: View[Message] = {
     val items = Vector(
       (Panel.Home, Icons.overview, words("Home", "概览")),
       (Panel.Launcher, Icons.apps, words("Apps", "应用")),
       (Panel.Windows, Icons.windows, words.windows),
-      (Panel.Tools, Icons.sliders, words("Tools", "工具")),
+      (Panel.Tools, Icons.bolt, words("Actions", "操作")),
     )
     val font = Font(13, 620)
     val room = (inner - 54) / items.size
@@ -59,41 +58,6 @@ private final class HubPanel(ctx: PanelView) {
     row(8)(strip.grow(), close).height(PanelView.tabHeight)
   }
 
-  private def tools: View[Message] = {
-    def action(id: String, name: String, path: String, msg: Message, active: Boolean = false) =
-      keyButton("tool-" + id, name, path, msg, active).height(48)
-    val desktop = Vector(
-      action("overview", words.overview, Icons.overview, Overview),
-      action("quiet", words.quiet, Icons.moon, DoNotDisturb, state.inbox.quiet),
-      action("calendar", words.calendar, Icons.calendar, Show(Panel.Calendar)),
-      action("notifications", words.notifications, Icons.bell, Show(Panel.Notifications)),
-      action("controls", words.settings, Icons.sliders, Show(Panel.Controls)),
-      action("performance", words.stats, Icons.pulse, Show(Panel.Performance)),
-      action("appearance", words("Appearance", "外观"), Icons.picture, Show(Panel.Appearance)),
-      action("settings", words("Waike settings", "Waike 设置"), Icons.gear, Show(Panel.Settings)),
-    )
-    val quick = quickLaunch.map((id, title, path, msg) => action(id, title, path, msg))
-    val custom = state.settings.shortcuts.zipWithIndex.map { (app, i) =>
-      action("shortcut-" + i, app.name, Icons.code, Run(app.command))
-    }
-    def group(title: String, items: Vector[View[Message]]) = {
-      val count = if (tiny) 1 else 2
-      val rows = items
-        .grouped(count)
-        .map { line =>
-          row(9)(line.map(_.grow())*).height(48)
-        }
-        .toVector
-      column(9)((label(title, body, p.muted) +: rows)*)
-    }
-    val entries = Vector(
-      Some(group(words("Desktop", "桌面"), desktop)),
-      Some(group(words("Quick launch", "快速打开"), quick.toVector)),
-      Option.when(custom.nonEmpty)(group(words("Shortcuts", "快捷方式"), custom)),
-    ).flatten
-    column(18)(entries*).scroll("hub-tools").fadeEdges.grow()
-  }
-
   def view: View[Message] = {
     val page = popup.panel match {
       case Panel.Home =>
@@ -104,7 +68,7 @@ private final class HubPanel(ctx: PanelView) {
           search.search,
           stack(body).page(0, section, vertical = true).grow(),
         )
-      case Panel.Tools => tools
+      case Panel.Tools => column(PanelView.hubGap)(search.search, search.matches)
       case _ => search.launcher
     }
     val content = stack(page.keyed(popup.panel.toString)).page(0, Panel.tabs.indexOf(popup.panel))

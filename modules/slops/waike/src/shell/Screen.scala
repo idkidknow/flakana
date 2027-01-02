@@ -365,7 +365,9 @@ private[waike] final class Screen(
                 (p.selected >= 0 && popup.selected < 0)
             )
           ) sheet.requestFocus("query")
-          if (changed) panel.selectedKey.foreach(sheet.reveal)
+          if (changed && popup.groupedActions && popup.selected == 0)
+            sheet.scrollTo("results", 0)
+          else if (changed) panel.selectedKey.foreach(sheet.reveal)
         } else if (confirming) {
           if (popup.confirm.nonEmpty) sheet.requestFocus("cancel", showRing = true)
           else last.flatMap(_.confirm).foreach(p => sheet.requestFocus(p.toString, showRing = true))

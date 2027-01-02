@@ -290,10 +290,7 @@ private[waike] object Controller {
         Update(state)
       case Show(panel)
           if panel.inHub && state.popup.exists(p => p.output == output && p.panel.inHub) =>
-        change { p =>
-          val query = if (panel == Panel.Tools) "" else p.query
-          p.copy(panel = panel, query = query, selected = 0, openGroup = None)
-        }
+        change(_.copy(panel = panel, selected = 0, openGroup = None))
       case Toggle(panel) if state.popup.exists(p => p.output == output && p.toggledBy(panel)) =>
         Update(closed)
       case Show(panel) => open(state, output, panel)
@@ -313,10 +310,7 @@ private[waike] object Controller {
           .filter(_ => i >= 0 && delta != 0)
           .fold(Update(state))(s => act(Action.FocusWorkspace(s.id)))
       case Query(s) =>
-        change { p =>
-          val panel = if (p.panel == Panel.Tools && s.nonEmpty) Panel.Launcher else p.panel
-          p.copy(panel = panel, query = s, selected = 0, openGroup = None)
-        }
+        change(_.copy(query = s, selected = 0, openGroup = None))
       case ToggleWindows(group) =>
         change { p =>
           val folded = p.copy(openGroup = None)

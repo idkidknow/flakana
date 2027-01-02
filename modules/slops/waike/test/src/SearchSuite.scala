@@ -96,9 +96,16 @@ class SearchSuite extends FunSuite {
     val results = rows(search("firefox", windows(local, recent, title)))
     assertEquals(results.map(_.action), Vector(Message.Window(2), Message.Window(5)))
     assertEquals(results.last.launch, None)
-    val unknown = rows(search("term", windows(title, title.copy(id = 6))))
-    assertEquals(unknown.map(_.count), Vector(2))
+    val running = windows(title, title.copy(id = 6))
+    val unknown = rows(search("term", running))
+    assertEquals(unknown.map(_.count), Vector(2, 0))
     assertEquals(unknown.head.launch, None)
+    assertEquals(unknown.last.action, Message.SetupTerminal)
+    val configured =
+      base.settings.copy(commands = base.settings.commands.copy(terminal = List("foot")))
+    val resultsWithTerminal = rows(search("term", running.copy(settings = configured)))
+    assertEquals(resultsWithTerminal.head, unknown.head)
+    assertEquals(resultsWithTerminal.last.action, Message.Run(List("foot")))
   }
 
   test("equal matches prefer other windows, then output, recency and stable id") {
@@ -138,6 +145,82 @@ class SearchSuite extends FunSuite {
     assert(rows(search(">", base)).isEmpty)
   }
 
+  test("Actions groups configured shortcuts first and searches the same actions as Home") {
+    val folder = Shortcut(
+      "Project",
+      List("xdg-open", "/private/folder"),
+      "Open directory",
+      "files",
+      Vector("workdir"),
+    )
+    val shot = Shortcut("Screenshot", List("mark-shot"))
+    val state = base.copy(settings = base.settings.copy(shortcuts = Vector(folder, shot)))
+    val all = rows(search("  ", state, Panel.Tools))
+    assertEquals(
+      all.flatMap(r => Option.when(r.section.nonEmpty)(r.section)),
+      Vector("Custom shortcuts", "Desktop actions", "Open panels"),
+    )
+    assertEquals(all.take(2).map(_.name), Vector(folder.name, shot.name))
+    assertEquals((all.head.symbol, all.head.detail), ("files", folder.description))
+    assertEquals(all.map(_.key).distinct.size, all.size)
+    assertEquals(rows(search("", panel = Panel.Tools)).head.section, "Desktop actions")
+    for (panel <- List(Panel.Tools, Panel.Home)) {
+      val result = rows(search("workdir", state, panel))
+      assertEquals(result.map(_.action), Vector(Message.Run(folder.command)))
+      assertEquals(result.head.section, "")
+      assertEquals(rows(search("> ", state, panel)).map(_.name), Vector(folder.name, shot.name))
+      assert(rows(search(">volume", state, panel)).isEmpty)
+      assert(rows(search("private", state, panel)).isEmpty)
+      assert(rows(search("echo 987654", state, panel)).isEmpty)
+    }
+    assert(rows(search("firefox", state, Panel.Tools)).isEmpty)
+  }
+
+  test("action aliases work across languages and never dispatch a power command") {
+    for (
+      language <- List(Language.English, Language.Chinese);
+      panel <- List(Panel.Home, Panel.Tools);
+      (text, expected) <- List(
+        "音量" -> Message.Show(Panel.Audio),
+        "AuDio 麦克风" -> Message.Show(Panel.Audio),
+        "壁纸" -> Message.Show(Panel.Appearance),
+        "Wi-Fi" -> Message.Show(Panel.Network),
+        "CPU" -> Message.Show(Panel.Performance),
+        "关机" -> Message.Show(Panel.Session),
+        "dnd" -> Message.DoNotDisturb,
+      )
+    ) {
+      val state = base.copy(settings = base.settings.copy(language = language))
+      val result = rows(search(text, state, panel)).head
+      assertEquals(result.action, expected)
+      assertEquals(result.launch, None)
+    }
+    for (panel <- List(Panel.Launcher, Panel.Windows))
+      assert(rows(search("音量", panel = panel)).isEmpty)
+  }
+
+  test("Home keeps equally named windows, apps and shortcuts ahead of built-in actions") {
+    val network = Application("network.desktop", "Network", "nm", None)
+    val shortcut = Shortcut("Network", List("custom"))
+    val state = base.copy(
+      apps = base.apps :+ network,
+      settings = base.settings.copy(shortcuts = Vector(shortcut)),
+      desktop = base.desktop.copy(windows = Vector(local.copy(title = "Network"))),
+    )
+    val found = rows(search("network", state))
+    assertEquals(found.head.action, Message.Window(local.id))
+    assertEquals(found.last.action, Message.Show(Panel.Network))
+    assertEquals(
+      found.map(_.action).toSet,
+      Set[Message](
+        Message.Window(local.id),
+        Message.Run(shortcut.command),
+        Message.Launch(network.id),
+        Message.Show(Panel.Network),
+      ),
+    )
+  }
+
   private object Fixed extends Metrics {
     def width(s: String, font: Font): Float = s.length * font.size * .56f
   }
@@ -159,6 +242,33 @@ class SearchSuite extends FunSuite {
       moveTo(id)
       sheet.press(button)
       sheet.release(button)
+    }
+  }
+
+  test("Actions skips section headings, scrolls to the selection and filters in place") {
+    for (size <- List(Size(1024, 720), Size(320, 320))) {
+      val h = new Hub(search("", panel = Panel.Tools), size)
+      val origin = h.sheet.bounds("query").get.origin
+      val all = rows(h.state)
+      assert(h.sheet.editing)
+      for (row <- all) {
+        assertEquals(h.key(Key.Enter), Some(row.action))
+        h.send(h.key(Key.Down).get)
+      }
+      assertEquals(h.sheet.scrollOffset("results"), 0f)
+      assertEquals(h.key(Key.Enter), Some(Message.DoNotDisturb))
+      h.send(h.key(Key.Text("音量")).get)
+      assertEquals(h.sheet.bounds("query").get.origin, origin)
+      assertEquals(h.state.popup.get.panel, Panel.Tools)
+      assertEquals(h.key(Key.Enter), Some(Message.Show(Panel.Audio)))
+      assertEquals(h.key(Key.ShiftEnter), None)
+      h.send(Message.Show(Panel.Home))
+      assertEquals(h.key(Key.Enter), Some(Message.Show(Panel.Audio)))
+      h.send(Message.Query("dnd"))
+      h.send(h.key(Key.Enter).get)
+      assert(h.state.inbox.quiet)
+      assertEquals(h.state.indicator, None)
+      assertEquals(h.key(Key.Enter), Some(Message.DoNotDisturb))
     }
   }
 

@@ -582,7 +582,10 @@ class ControllerSuite extends FunSuite {
     val quiet = act(search, Message.DoNotDisturb).model
     assertEquals(quiet.indicator.map(_.source), Some(ToggleSource.DoNotDisturb))
     assertEquals(act(quiet, Message.Query("")).model.indicator, None)
-    assertEquals(act(quiet, Message.Show(Panel.Tools)).model.indicator, None)
+    val actions = act(quiet, Message.Show(Panel.Tools)).model
+    assertEquals(actions.indicator, quiet.indicator)
+    assertEquals(act(actions, Message.Query("dnd")).model.indicator, None)
+    assertEquals(act(quiet, Message.Query("勿扰")).model.indicator, None)
     val controls = act(initial.copy(notificationServer = false), Message.Show(Panel.Controls)).model
     assert(act(controls, Message.DoNotDisturb).model.indicator.isDefined)
   }
@@ -926,8 +929,8 @@ class ControllerSuite extends FunSuite {
     val windows = act(search, Message.Show(Panel.Windows)).model
     assertEquals(windows.popup.map(_.query), Some("term"))
     val tools = act(windows, Message.Show(Panel.Tools)).model
-    assertEquals(tools.popup.map(_.query), Some(""))
-    assertEquals(act(tools, Message.Show(Panel.Home)).model.popup, hub.popup)
+    assertEquals(tools.popup.map(_.query), Some("term"))
+    assertEquals(act(tools, Message.Show(Panel.Home)).model.popup, search.popup)
     Panel.tabs.foreach { tab =>
       val state = act(hub, Message.Show(tab)).model
       assertEquals(state.popup.map(_.panel), Some(tab))

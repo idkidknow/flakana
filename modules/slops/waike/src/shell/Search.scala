@@ -33,6 +33,8 @@ final case class Result(
     count: Int = 0,
     child: Boolean = false,
     launch: Option[Message.Launch] = None,
+    glyph: Option[String] = None,
+    section: String = "",
 ) {
   def expandable: Boolean = count > 1
   def disclosure: String = "windows-" + key
@@ -40,6 +42,7 @@ final case class Result(
   // Key the mounted button by its target too, so a press cannot finish on a replacement.
   def key: String = action match {
     case Message.Window(w) => s"result-$id/$w/" + launch.fold("")(_.id)
+    case _ if glyph.nonEmpty => "tool-" + id
     case _ => "result-" + id
   }
 }
@@ -49,12 +52,23 @@ private[shell] object Search {
     val text = popup.query.trim
     popup.panel match {
       case Panel.Home if popup.homeCards => Vector.empty
-      case Panel.Launcher | Panel.Home if text.startsWith(">") =>
+      case Panel.Launcher | Panel.Home | Panel.Tools if text.startsWith(">") =>
         Applications.filter(state.shortcuts, text.tail).map(entry)
       case Panel.Launcher => Applications.filter(state.launcher, text).map(entry)
-      case Panel.Home | Panel.Windows => new Search(state, popup, text).rows
+      case Panel.Tools if popup.groupedActions => grouped(state)
+      case Panel.Home | Panel.Windows | Panel.Tools => new Search(state, popup, text).rows
       case _ => Vector.empty
     }
+  }
+
+  private def grouped(state: Model): Vector[Result] = {
+    val actions = new HubActions(state)
+    val words = state.labels
+    def section(title: String, rows: Vector[Result]): Vector[Result] =
+      if (rows.isEmpty) rows else rows.updated(0, rows.head.copy(section = title))
+    section(words("Custom shortcuts", "自定义快捷方式"), state.shortcuts.map(entry)) ++
+      section(words("Desktop actions", "桌面操作"), actions.desktop.map(_.result)) ++
+      section(words("Open panels", "打开面板"), actions.panels.map(_.result))
   }
 
   private def entry(a: Application): Result = {
@@ -78,17 +92,17 @@ private[shell] object Search {
 private[shell] final class Search(state: Model, popup: Popup, text: String) {
   private val labels = state.labels
   private val words = text.toLowerCase(Locale.ROOT).split("\\s+").filter(_.nonEmpty).toList
-  private val focus = popup.focus.getOrElse(WindowFocus.capture(state.desktop))
-  private val spaces = state.desktop.workspaces.iterator.map(s => s.id -> s).toMap
+  private lazy val focus = popup.focus.getOrElse(WindowFocus.capture(state.desktop))
+  private lazy val spaces = state.desktop.workspaces.iterator.map(s => s.id -> s).toMap
   private def space(w: Window): Option[Workspace] = w.workspace.flatMap(spaces.get)
   private def current(w: Window): Boolean = focus.current.contains(w.id)
 
   // Apply this order only to equal text matches. It also determines the first child of a group.
-  private val windows = state.desktop.windows.sortBy { w =>
+  private lazy val windows = state.desktop.windows.sortBy { w =>
     (current(w), !space(w).exists(_.output == popup.output), -focus.times.getOrElse(w.id, 0L), w.id)
   }
-  private val order = windows.iterator.zipWithIndex.map((w, i) => w.id -> i).toMap
-  private val owners =
+  private lazy val order = windows.iterator.zipWithIndex.map((w, i) => w.id -> i).toMap
+  private lazy val owners =
     windows.iterator.map(_.app).toSet.iterator.map(a => a -> state.appFor(a)).toMap
 
   private def location(w: Window): String =
@@ -199,20 +213,33 @@ private[shell] final class Search(state: Model, popup: Popup, text: String) {
   }
 
   def rows: Vector[Result] = {
-    val groups =
-      windows.groupBy(w => owners(w.app).fold("raw/" + w.app.toLowerCase(Locale.ROOT))(_.id))
     val hits = Vector.newBuilder[Hit]
+    val groups =
+      if (popup.panel == Panel.Tools) Map.empty[String, Vector[Window]]
+      else windows.groupBy(w => owners(w.app).fold("raw/" + w.app.toLowerCase(Locale.ROOT))(_.id))
     groups.foreach { (id, members) => hits ++= groupHits(id, members) }
-    if (popup.panel == Panel.Home) {
-      state.launcher.foreach { a =>
+    if (popup.panel != Panel.Windows) {
+      val home = popup.panel == Panel.Home
+      val entries = if (home) state.launcher else state.shortcuts
+      entries.foreach { a =>
         if (!groups.contains(a.id)) {
           val score = a.score(words)
           if (score >= 0) {
             val row = Search.entry(a)
             val verb = if (a.shortcut.isEmpty) labels("Launch", "启动") else labels("Run", "运行")
-            hits += Hit(score, Int.MaxValue, row.copy(detail = parts(verb, row.detail)))
+            hits += Hit(
+              score,
+              Int.MaxValue,
+              if (home) row.copy(detail = parts(verb, row.detail)) else row,
+            )
           }
         }
+      }
+      // Stable ties keep launches and user shortcuts ahead of built-in actions.
+      val actions = new HubActions(state)
+      (actions.desktop ++ actions.panels).foreach { item =>
+        val score = item.score(words)
+        if (score >= 0) hits += Hit(score, Int.MaxValue, item.result)
       }
     }
     hits.result().sortBy(h => (-h.score, h.rank)).flatMap { hit =>

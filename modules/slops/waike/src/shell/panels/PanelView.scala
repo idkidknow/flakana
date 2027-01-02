@@ -38,17 +38,6 @@ private[waike] final class PanelView(
   private[panels] val body = Font(14, 550)
   private[panels] val strong = Font(15, 650)
 
-  private[panels] def quickLaunch: List[(String, String, String, Message)] = {
-    val commands = state.settings.commands
-    val terminal = if (commands.terminal.isEmpty) SetupTerminal else Run(commands.terminal)
-    ("terminal", words("Terminal", "终端"), Icons.terminal, terminal) ::
-      Option
-        .when(commands.files.nonEmpty)(
-          ("files", words("Files", "文件管理器"), Icons.files, Run(commands.files))
-        )
-        .toList
-  }
-
   private[panels] val compact = screen.w < 450
   private[panels] val pad = if (compact) 14f else 22f
   private val maxWidth =
@@ -72,9 +61,10 @@ private[waike] final class PanelView(
   def selectedKey: Option[String] = results.lift(popup.selected).map(_.key)
 
   private[panels] val stackSearch = width - pad * 2 < 310
+  private val stackButtons =
+    stackSearch && (popup.panel == Panel.Launcher || popup.panel == Panel.Windows)
   private val searchChrome =
-    hubHeader - 3 + (if (stackSearch && popup.panel != Panel.Home) 44f else 0f) +
-      (if (popup.selected < 0) 24f else 0f)
+    hubHeader - 3 + (if (stackButtons) 44f else 0f) + (if (popup.selected < 0) 24f else 0f)
   private val listRows = ((available - searchChrome) / PanelView.resultStride).toInt.max(1).min(7)
   private val searchHeight = searchChrome + PanelView.resultStride * listRows
 
@@ -82,8 +72,8 @@ private[waike] final class PanelView(
     val rail = Chrome.rail(screen, bar)
     val target = popup.panel match {
       case Panel.Home if popup.homeCards => preferred.h.min(hubHeight)
-      case Panel.Tools => preferred.h.min(hubHeight)
-      case Panel.Home | Panel.Launcher | Panel.Windows =>
+      case Panel.Tools if popup.groupedActions => preferred.h.min(hubHeight)
+      case Panel.Home | Panel.Launcher | Panel.Windows | Panel.Tools =>
         searchHeight.min(if (results.isEmpty) 349f else preferred.h)
       case Panel.Settings => settingsHeight
       case Panel.Calendar => if (clockHeader) 460f else 400f

@@ -9,27 +9,27 @@ import waike.ui.View.*
 private final class SearchPanel(ctx: PanelView) {
   import ctx.*
 
-  private def avatar(
-      name: String,
-      program: String,
-      colorIndex: Int,
-      file: Option[String],
-  ): View[Nothing] =
+  private def avatar(result: Result, colorIndex: Int): View[Nothing] =
     paint(32, 32) { (c, r, _) =>
       val tint =
-        Vector(palette.accent, palette.secondary, palette.warm)(Math.floorMod(colorIndex, 3))
-      if (!file.exists(c.image(_, r.inset(1)))) {
+        if (result.glyph.nonEmpty) palette.accent
+        else Vector(palette.accent, palette.secondary, palette.warm)(Math.floorMod(colorIndex, 3))
+      if (!result.icon.exists(c.image(_, r.inset(1)))) {
         c.rect(r, tint.opacity(.15f), 10)
-        Icons.symbol(c, name, program, r.center(19, 19), tint)
+        val area = r.center(19, 19)
+        result.glyph match {
+          case Some(path) => c.icon(path, area, tint)
+          case None => Icons.symbol(c, result.name, result.symbol, area, tint)
+        }
       }
     }.size(32, 32)
 
   def search: View[Message] = {
-    val apps = popup.panel != Panel.Windows
     val placeholder =
       if (stackSearch) words("Search", "搜索")
-      else if (popup.panel == Panel.Home) words("Search apps and windows", "搜索应用和窗口")
-      else if (!apps) words("Search windows", "搜索窗口")
+      else if (popup.panel == Panel.Home) words("Search apps, windows and actions", "搜索应用、窗口和操作")
+      else if (popup.panel == Panel.Tools) words("Search actions and shortcuts", "搜索操作和快捷方式")
+      else if (popup.panel == Panel.Windows) words("Search windows", "搜索窗口")
       else if (state.shortcuts.nonEmpty && !compact) words("Apps and shortcuts", "应用和快捷方式")
       else words("Search apps", "搜索应用")
     val field = widgets.textField("query", popup.query, placeholder)(Query.apply)
@@ -71,13 +71,17 @@ private final class SearchPanel(ctx: PanelView) {
       }
     }.size(15, 15).value(if (open) 1 else 0)
 
+  private val selection = palette.accent.opacity(.12f)
+
   private def resultRow(index: Int): View[Message] = {
     val result = results(index)
     val selected = popup.selected == index
-    val colorIndex =
-      if (popup.panel == Panel.Home) result.launch.fold(result.symbol)(_.id).hashCode
-      else index
-    val leading = avatar(result.name, result.symbol, colorIndex, result.icon)
+    val colorIndex = result.action match {
+      case Run(_) => result.id.hashCode
+      case _ if popup.panel == Panel.Home => result.launch.fold(result.symbol)(_.id).hashCode
+      case _ => index
+    }
+    val leading = avatar(result, colorIndex)
     val name = label(result.name, body, palette.text)
     val title =
       if (result.detail.isBlank || result.detail.equalsIgnoreCase(result.name)) name.grow()
@@ -98,17 +102,25 @@ private final class SearchPanel(ctx: PanelView) {
           .wrapWidth
           .height(28)
           .tip(help)
-      } else if (selected) icon(Icons.enter, 17, palette.accent)
-      else box(0, 0)
+      } else {
+        val tint = if (selected) palette.accent else palette.muted
+        result.action match {
+          case DoNotDisturb => widgets.switchTrack(state.inbox.quiet)
+          case Show(_) | SetupTerminal => icon(Icons.right, 17, tint)
+          case Run(_) | Overview => icon(Icons.enter, 17, tint)
+          case _ if selected => icon(Icons.enter, 17, tint)
+          case _ => box(0, 0)
+        }
+      }
     val inset = if (result.child) 31f else 11f
     val button = widgets
       .button(
         result.key,
         result.action,
-        Color.Transparent,
+        if (popup.groupedActions && selected) selection else Color.Transparent,
         12,
       )(row(10)(leading, title, hint).pad(Insets(inset, 6, 11, 6)))
-      .height(55)
+      .height(PanelView.resultStride - 3)
     result.launch.fold(button) { launch =>
       val middle = button.onMiddle(launch)
       if (result.action == launch) middle
@@ -116,11 +128,29 @@ private final class SearchPanel(ctx: PanelView) {
     }
   }
 
+  // Keep section headings outside the selectable rows so arrow keys only visit actions.
+  private def sections: View[Message] = {
+    val items = results.indices.flatMap { i =>
+      val heading = results(i).section
+      val header = Option.when(heading.nonEmpty) {
+        val gap = if (i == 0) 0f else 10f
+        row()(label(heading, small, palette.muted).grow())
+          .pad(Insets(11, gap, 0, 0))
+          .height(24 + gap)
+      }
+      header.toList :+ resultRow(i)
+    }
+    column(3)(items*).scroll("results").fadeEdges.grow()
+  }
+
   def matches: View[Message] = {
     val apps = popup.panel != Panel.Windows
-    val rows = lazyColumn(results.indices, PanelView.resultStride - 3, 3)(i => results(i).key)(
-      resultRow
-    ).keyed("results").selection(popup.selected, palette.accent.opacity(.12f)).grow()
+    val rows =
+      if (popup.groupedActions) sections
+      else
+        lazyColumn(results.indices, PanelView.resultStride - 3, 3)(i => results(i).key)(
+          resultRow
+        ).keyed("results").selection(popup.selected, selection).grow()
     if (results.nonEmpty && popup.selected < 0)
       column(4)(
         label(
@@ -141,8 +171,17 @@ private final class SearchPanel(ctx: PanelView) {
     val list = matches
     val shortcuts =
       if (apps)
-        quickLaunch.map { (id, title, path, msg) =>
-          widgets.iconButton(id, path, msg, title, palette.muted, palette.surface, 30, 16)
+        new HubActions(state).quickLaunch.map { item =>
+          widgets.iconButton(
+            item.id,
+            item.glyph,
+            item.action,
+            item.title,
+            palette.muted,
+            palette.surface,
+            30,
+            16,
+          )
         }
       else Nil
     val settings = widgets.iconButton(

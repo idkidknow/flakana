@@ -42,7 +42,7 @@ center = ["clock"]
 end = ["media", "stats", "tray", "notifications", "status", "session"]
 
 [modules]
-menu_tab = "home" # home / launcher / windows / tools
+menu_tab = "home" # home / launcher / windows / tools (Actions)
 workspace_style = "numbers" # numbers / icons / dots
 workspace_previews = true # Show window snapshots in the workspace map
 show_empty = true

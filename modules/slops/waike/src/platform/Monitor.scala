@@ -245,8 +245,6 @@ private final class Monitor(
                 k == "wallpaper-prev" || k == "wallpaper-next" || k == "appearance"
               ) =>
           Some(Message.ChangeWallpaper(if (key == Key.Left) -1 else 1))
-        case Key.Find if popup.panel == Panel.Tools => Some(Message.Show(Panel.Launcher))
-        case Key.Text(text) if popup.panel == Panel.Tools => Some(Message.Query(text))
         case _ => screen.sheet.key(key)
       }
       emit(action, select, activate)

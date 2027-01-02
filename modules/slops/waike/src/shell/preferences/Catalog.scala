@@ -309,7 +309,7 @@ private[waike] object Catalog {
       case MenuTab.Home => words("Home", "概览")
       case MenuTab.Launcher => words("Apps", "应用")
       case MenuTab.Windows => words("Windows", "窗口")
-      case MenuTab.Tools => words("Tools", "工具")
+      case MenuTab.Tools => words("Actions", "操作")
       case PlayOrder.Sequential => words("In order", "顺序")
       case PlayOrder.Shuffle => words("Shuffle", "随机")
       case PlayOrder.PingPong => words("Bounce", "往返")

@@ -71,7 +71,7 @@ Run `waike --doctor` or `waike --doctor -c FILE` to check settings on disk and a
 | Task | Shortcut or gesture |
 | --- | --- |
 | Open settings | Middle-click the star, right-click empty bar space or press **Ctrl+,** in a panel. The command above also works with every bar hidden. |
-| Launch or switch | Type in Home to search. **Ctrl+Tab** cycles tabs. Prefix a query with `>` for custom shortcuts. Window search spans all monitors. |
+| Search and actions | Type in Home to find apps, windows across all monitors and actions. **Ctrl+Tab** cycles tabs and keeps the query. Prefix a query with `>` for custom shortcuts. |
 | Preview a workspace | Hover over it in the bar. Click a window or workspace to switch focus. The map stays open until you move away. |
 | Expand the map | Middle-click a workspace, click All workspaces or click a neighboring row in the preview. Once expanded, click an empty workspace to switch to it. |
 | Calendar and clocks | Click the clock for the calendar or right-click for the countdown. Ctrl+Tab cycles through the five tabs. A dot marks a timer or stopwatch running in another tab. Home shows running clocks first, then the next alarm or a paused clock. Click the card to open its page or right-click for alarms. |
@@ -197,6 +197,10 @@ Keep `kind="hide"` to avoid blacking out the entire output. Viewers see the desk
 ### Searching in Home
 
 Home opens with the search field focused. When the field is empty, click the time on the wallpaper card to open the calendar, or click CPU or RAM to see performance history. Typing replaces the cards with results. Clear the field to bring the cards back.
+
+**Actions** lists custom shortcuts first, followed by desktop actions and panel links. Typing ranks matches across all three groups. In either Actions or Home, search for `volume` to open Audio devices, `wallpaper` to open Appearance, or `dnd` to toggle Do not disturb. Use **↑** and **↓** to select a row and **Enter** to activate it. A chevron opens a panel, a switch shows the current state, and a return arrow runs an action immediately. Search only matches existing entries and never executes the query as a command.
+
+Run `waike --toggle tools` to open Actions directly. Set `menu_tab = "tools"` under `[modules]` to make it the default tab for the sidebar menu.
 
 Type `firefox` to see one row for the app. Its subtitle shows which window **Enter** will focus. Type `github` or `firefox github` to pick a matching window directly. You can also add a workspace name, number or monitor name, as in `firefox DP-1`.
 

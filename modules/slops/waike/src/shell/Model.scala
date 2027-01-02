@@ -114,12 +114,13 @@ final case class Popup(
     processes: Option[Processes.Ranking] = None,
     sortByMemory: Boolean = false,
 ) {
-  def searchable: Boolean = panel == Panel.Home || panel == Panel.Launcher || panel == Panel.Windows
+  def searchable: Boolean = panel.inHub
   def toggledBy(entry: Panel): Boolean =
     (panel == entry && !trayOverflow) || (entry == Panel.Home && panel.inHub) ||
       (entry == Panel.Controls && (panel == Panel.Audio || panel == Panel.Network || panel == Panel.Appearance))
 
   def homeCards: Boolean = panel == Panel.Home && query.isBlank
+  def groupedActions: Boolean = panel == Panel.Tools && query.isBlank
   def results(state: Model): Vector[Result] = Search.results(state, this)
 
   /** Does this panel already show the change? Use the same test on arrival and on navigation. */
@@ -134,7 +135,10 @@ final case class Popup(
     case ChoiceSource.AudioInput =>
       panel == Panel.Audio || (panel == Panel.Controls && state.controlInput.isDefined)
     case ToggleSource.DoNotDisturb =>
-      panel == Panel.Notifications || panel == Panel.Tools || homeCards ||
+      panel == Panel.Notifications || homeCards ||
+      ((panel == Panel.Tools || panel == Panel.Home) && results(state).exists(
+        _.action == Message.DoNotDisturb
+      )) ||
       (panel == Panel.Controls && state.notificationServer)
     case _ => false
   }
@@ -315,7 +319,7 @@ final case class Model(
       val p =
         if (nextDesktop.windows eq desktop.windows) before
         else before.copy(focus = before.focus.map(_.observe(nextDesktop)))
-      if (!p.searchable || p.homeCards || (p.panel == Panel.Launcher && nextApps == apps))
+      if (p.panel == Panel.Tools || p.homeCards || (p.panel == Panel.Launcher && nextApps == apps))
         next.copy(popup = Some(p))
       else {
         val selected = before.results(this).lift(before.selected)
