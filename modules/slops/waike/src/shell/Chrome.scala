@@ -34,6 +34,10 @@ private[waike] object Chrome {
     Rect(x, bar.margin.toFloat, bar.width.toFloat, (size.h - 2 * bar.margin).max(1))
   }
 
+  // Use the narrow gutter between the controls and the attached panel, outside hit targets.
+  def railMarker(rail: Rect, centerY: Float, left: Boolean): Rect =
+    Rect(if (left) rail.right - 5 else rail.x + 2, centerY - 8, 3, 16)
+
   private def shell(
       c: Canvas,
       edge: Float,

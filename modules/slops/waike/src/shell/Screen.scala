@@ -144,31 +144,13 @@ private[waike] final class Screen(
 
   def paintedFrame(now: Long): Rect = geometry.advance(now)
 
-  private def anchor(popup: Popup, screen: Size): Float = {
-    val id = popup.panel match {
-      case Panel.Home | Panel.Launcher | Panel.Tools => "launcher"
-      case Panel.Windows => "windows"
-      case Panel.Controls | Panel.Audio | Panel.Network | Panel.Wallpaper | Panel.Settings =>
-        "status"
-      case Panel.Calendar => "clock"
-      case Panel.Session => "session"
-      case Panel.Notifications => "notifications"
-      case Panel.Performance => "stats"
-      case Panel.Media => "media"
-      case Panel.Tray =>
-        popup.tray.filterNot(_.fromList) match {
-          case Some(menu) => "item-" + menu.item.id
-          case None => if (rail.bounds("tray-more").isDefined) "tray-more" else "tray"
-        }
-    }
-    rail.bounds(id).map(_.cy).getOrElse(screen.h / 2)
-  }
+  private def anchor(popup: Popup, screen: Size): Float =
+    Rail.anchor(popup).flatMap(rail.bounds).map(_.cy).getOrElse(screen.h / 2)
 
   private def railChanged(a: Model, b: Model): Boolean = {
     val left = a.info
     val right = b.info
-    def popup(m: Model) =
-      m.popup.filter(_.output == name).map(p => (p.panel, p.trayOverflow, p.tray.map(_.item.id)))
+    def popup(m: Model) = m.popup.filter(_.output == name).flatMap(Rail.anchor)
     a.settings != b.settings ||
     a.notificationServer != b.notificationServer || a.clock != b.clock || a.desktop != b.desktop || a.items != b.items || a.inbox != b.inbox ||
     a.apps != b.apps || a.time.timer.running != b.time.timer.running ||

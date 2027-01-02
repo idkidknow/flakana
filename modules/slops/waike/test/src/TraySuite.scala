@@ -202,6 +202,29 @@ class TraySuite extends FunSuite {
     assertEquals(menu.key(Key.Enter), List(Effect.Send(BusAction.Activate(apps(3), false))))
   }
 
+  test("tray menus distinguish a direct icon, the full tray and the overflow button") {
+    val menu = new Menu(settings = Settings(bar = centered(2)))
+    menu.receive(BusEvent.Items(apps))
+    val app = apps.head
+    def at(id: String): Unit = {
+      assertEquals(Rail.anchor(menu.popup), Some(id))
+      assertEquals(menu.screen.panelBounds.cy, menu.screen.rail.bounds(id).get.cy)
+    }
+    menu.emit(Message.TrayMenu(app))
+    at("item-" + app.id)
+    menu.emit(Message.TrayBack)
+    menu.emit(Message.Show(Panel.Tray))
+    at("tray")
+    menu.click("menu-" + app.id)
+    assertEquals(menu.popup.tray.map(_.item.id), Some(app.id))
+    at("tray")
+    menu.more()
+    at("tray-more")
+    menu.click("item-" + apps(2).id)
+    assertEquals(menu.popup.tray.map(_.item.id), Some(apps(2).id))
+    at("tray-more")
+  }
+
   test("the command opens all apps in display order, even when overflow was open") {
     val menu = new Menu(settings = Settings(bar = centered(2)))
     menu.receive(BusEvent.Items(apps))

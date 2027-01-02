@@ -27,7 +27,6 @@ private[shell] object WorkspaceMapView {
 
   /** Only the bar draws the marker and numbered strip. Never copy window pixels or titles here. */
   def paintRail(c: Canvas, f: Frame, p: Palette, motion: WorkspaceMotion): Unit = {
-    val r = f.panel
     val geometry = motion.geometry
     if (f.spread > 0) c.saved {
       c.clip(f.strip)
@@ -66,8 +65,7 @@ private[shell] object WorkspaceMapView {
         }
       }
     }
-    val edge = if (r.x > f.rail.x) r.x - 5 else r.right + 2
-    val marker = Rect(edge, f.marker - 8, 3, 16)
+    val marker = Chrome.railMarker(f.rail, f.marker, left = f.panel.x > f.rail.x)
     val visible = if (f.spread == 0) marker else marker.intersection(f.strip)
     c.rect(visible, p.accent.opacity(motion.amount * (1 - f.spread)), 2)
   }

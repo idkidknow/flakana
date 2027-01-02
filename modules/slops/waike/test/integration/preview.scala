@@ -78,13 +78,46 @@ network = false
       "session",
       "tray",
     )
+    // The default rail ends at x=60. Only the selected entry should paint in its inner gutter.
+    def railMarker(image: BufferedImage) =
+      (0 until image.getHeight).filter(y => image.near(56, y, accent, 1))
+    assert(railMarker(plain).isEmpty)
     for (panel <- panels) {
       val opened = render(config, "--panel", panel)
       def changed(x: Int, y: Int) = opened.getRGB(x, y) != plain.getRGB(x, y)
       val changes = (88 until 407 by 24).map(x => (68 until 710 by 24).count(changed(x, _))).sum
       assert(changes > 70, s"$panel missing or transparent")
       assert(!(0 until 760 by 23).exists(changed(642, _)), s"$panel drew outside the sheet")
+      val ys = railMarker(opened)
+      if (Set("home", "launcher", "tools")(panel))
+        assert(ys.isEmpty, s"extra launcher marker on $panel")
+      else {
+        assert(
+          (14 to 16).contains(ys.size) && ys.last - ys.head + 1 == ys.size,
+          s"$panel marker: $ys",
+        )
+        val y = (ys.head + ys.last) / 2
+        if (panel == "notifications" || panel == "session") {
+          assert(changed(21, y) && !opened.near(21, y, accent), s"$panel lost its subtle tint")
+        }
+      }
     }
+    val compact = root / "compact.toml"
+    os.write(
+      compact,
+      """[bar.modules]
+start = []
+center = ["status"]
+end = []
+""",
+    )
+    for (panel <- List("controls", "audio", "network", "wallpaper")) {
+      val image = render(compact, "--size", "840x480", "--panel", panel)
+      assert(image.near(56, 240, accent, 1), s"compact status missing for $panel")
+    }
+    val compactSettings = render(compact, "--size", "840x480", "--panel", "settings")
+    assert(railMarker(compactSettings).isEmpty, "settings selected compact status")
+    println("PASS  rail selection, launcher exception and compact status group")
     val pages = List(
       "appearance",
       "bar",
@@ -98,9 +131,14 @@ network = false
       "actions",
       "review",
     )
+    // Compare the button interiors, away from the changing rail outline.
+    def controls(frame: BufferedImage) = frame.getRGB(15, 15, 38, 730, null, 0, 38)
+    val idleControls = controls(plain)
     val fingerprints = pages.map { page =>
       val image = render(config, "--panel", "settings", "--page", page)
       assert(image.rgb(106, 56) == accent, page)
+      assert(railMarker(image).isEmpty, s"settings selected a rail entry on $page")
+      assert(controls(image).sameElements(idleControls), s"settings tinted the rail on $page")
       assert((0 until 760 by 40).forall(y => image.getRGB(970, y) == plain.getRGB(970, y)), page)
       // Compare the body alone so a highlighted navigation tab cannot distinguish two pages.
       java.util.Arrays.hashCode(image.getRGB(290, 114, 551, 493, null, 0, 551))
@@ -147,6 +185,10 @@ source = "#F4EEE9"
             assert(pixel(0, 12) == 0xf4eee9)
             assert(pixel(0, 648) == 0xf4eee9)
             assert(image.near(x(-2), (44 * scale).toInt, pixel(6, 44), 1))
+          }
+          if (panel == "calendar") {
+            assert(pixel(-4, 330) == accent, s"clock marker at $side $margin $scale")
+            assert(pixel(-4, 340) != accent, "clock marker too long")
           }
           if (panel == "calendar" && margin == 0) {
             val idle = render(joints, "--size", "780x660", "--scale", scale.toString)

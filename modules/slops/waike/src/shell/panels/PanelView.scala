@@ -95,9 +95,8 @@ private[waike] final class PanelView(
       if (bar.side == Side.Left) (if (bar.enabled) rail.right else 0f)
       else (if (bar.enabled) rail.x else screen.w) - width
     val placement = if (popup.panel.inHub) hubHeight else h
-    val center = if (popup.panel == Panel.Settings) screen.h / 2 else anchor
     // Keep the hub header anchored while search results and tabs change height.
-    val fixed = attachment.place(center - placement / 2, placement, previous)
+    val fixed = attachment.place(anchor - placement / 2, placement, previous)
     val span = previous match {
       case Some(prior) if popup.tray.exists(_.parents.nonEmpty) =>
         // Keep the header stationary. Reach toward the originating icon when it's nearby,

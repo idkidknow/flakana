@@ -1,10 +1,33 @@
 package waike.shell
 
-import waike.config.{Module, WorkspaceStyle, ClockDate, MenuTab}
+import waike.config.{Module, WorkspaceStyle, ClockDate, MenuTab, Side}
 import waike.desktop.{Control, Transport}
 import waike.graphics.*
 import waike.ui.*
 import waike.ui.View.*
+
+private[waike] object Rail {
+
+  /** The rail entry that owns the panel. Global settings have no entry and open centered. */
+  def anchor(popup: Popup): Option[String] = popup.panel match {
+    case Panel.Settings => None
+    case Panel.Home | Panel.Launcher | Panel.Tools => Some("launcher")
+    case Panel.Windows => Some("windows")
+    case Panel.Controls | Panel.Audio | Panel.Network | Panel.Wallpaper => Some("status")
+    case Panel.Calendar => Some("clock")
+    case Panel.Session => Some("session")
+    case Panel.Notifications => Some("notifications")
+    case Panel.Performance => Some("stats")
+    case Panel.Media => Some("media")
+    case Panel.Tray =>
+      // A menu opened from a list stays with that list, even if its app also has a rail icon.
+      popup.tray.filterNot(_.fromList) match {
+        case Some(menu) => Some("item-" + menu.item.id)
+        case None if popup.trayOverflow => Some("tray-more")
+        case None => Some("tray")
+      }
+  }
+}
 
 private[waike] final class Rail(state: Model, output: String, size: Size) {
   import Message.*
@@ -14,7 +37,8 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
   private val bounds = Chrome.rail(size, bar)
   private val p = theme.colors
   private val widgets = new Widgets(p)
-  private val popup = state.popup.filter(_.output == output).map(_.panel)
+  private val popup = state.popup.filter(_.output == output)
+  private val selected = popup.flatMap(Rail.anchor)
   private val compact = bounds.h < 700
   private val gap = if (compact) 4f else 8f
   private val side = (bounds.w - 12).min(if (compact) 32f else 38f)
@@ -24,33 +48,24 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
   private val slot = if (compact) 24f else 30f
 
   private case class Piece(node: View[Message], height: Float)
-  private def button(
-      id: String,
-      path: String,
-      label: String,
-      panel: Panel,
-      tint: Color,
-      bg: Color = Color.Transparent,
-      glyph: Float = 19,
-      gestures: String = "",
-  ): View[Message] = {
-    val selected = if (popup.contains(panel)) 1f else 0f
-    val face = paint(side, side) { (c, r, s) =>
-      c.icon(path, r.center(glyph, glyph), tint.mix(p.ink, s.value))
-    }.value(selected)
-    widgets
-      .button(id, Toggle(panel), Color.Transparent, side / 2)(face)
-      .size(side, side)
-      .tip(label, gestures)
-      .behind((c, r, s) =>
-        c.rect(
-          r,
-          if (bg == Color.Transparent) p.accent.opacity(s.value) else bg.mix(p.accent, s.value),
-          side / 2,
-        )
-      )
-      .value(selected)
-  }
+
+  private def indicate(id: String, curve: Float, tint: Float = .12f)(
+      control: View[Message]
+  ): View[Message] =
+    control
+      .behind { (c, r, s) =>
+        if (s.value > 0) {
+          c.rect(r, p.accent.opacity(tint * s.value), curve)
+          val marker = Chrome.railMarker(bounds, r.cy, left = bar.side == Side.Left)
+          c.rect(marker, p.accent.opacity(s.value), 2)
+        }
+      }
+      .value(if (selected.contains(id)) 1 else 0)
+
+  private def button(id: String, action: Message, curve: Float = widgets.radius)(
+      face: View[Message]
+  ): View[Message] =
+    indicate(id, curve)(widgets.button(id, action, curve = curve)(face))
 
   private def workspaces(count: Int): Piece = {
     val index = spaces.indexWhere(_.active).max(0)
@@ -133,7 +148,6 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       case ClockDate.Day => 92f
       case ClockDate.MonthDay => 114f
     }
-    val selected = popup.contains(Panel.Calendar)
     val face = paint(side, height) { (c, r, _) =>
       val digit = Font(if (compact) 17 else 19, 650, mono = true)
       val y = r.y + 34
@@ -172,10 +186,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       }
     }
     Piece(
-      widgets
-        .button("clock", Toggle(Panel.Calendar))(face)
-        .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), widgets.radius))
-        .value(if (selected) 1 else 0)
+      button("clock", Toggle(Panel.Calendar))(face)
         .tip(words.date(today, short = true), words("Right-click for timer", "右键 打开计时器"))
         .onSecondary(OpenClock(ClockPage.Timer)),
       height,
@@ -240,28 +251,17 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       volume.filter(_ => bar.showVolume),
       battery,
     ).flatten
-    if (indicators.isEmpty || bounds.h < 530)
-      Piece(
-        button("status", Icons.sliders, words.settings, Panel.Controls, p.accent, p.surface),
-        side,
-      )
-    else
-      Piece(
-        column()(indicators*)
-          .pad(0, 4)
-          .behind((c, r, s) => c.rect(r, p.surface.mix(p.accent, .18f * s.value), side / 2))
-          .value(
-            if (
-              popup.exists(p =>
-                p == Panel.Controls || p == Panel.Audio ||
-                  p == Panel.Network || p == Panel.Wallpaper || p == Panel.Settings
-              )
-            ) 1
-            else 0
+    val radius = side / 2
+    val (control, height) =
+      if (indicators.isEmpty || bounds.h < 530)
+        widgets
+          .button("status", Toggle(Panel.Controls), curve = radius)(
+            icon(Icons.sliders, 19, p.accent)
           )
-          .keyed("status"),
-        indicators.size * h + 8,
-      )
+          .tip(words.settings) -> side
+      else
+        column()(indicators*).pad(0, 4).keyed("status") -> (indicators.size * h + 8)
+    Piece(indicate("status", radius, .07f)(control).surface(p.surface, radius), height)
   }
 
   val trayLayout: TrayLayout = {
@@ -272,33 +272,23 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
 
   private def tray: Option[Piece] = {
     val items = trayLayout.onRail
-    val opened = state.popup.filter(p => p.output == output && p.panel == Panel.Tray)
     Option.when(state.items.nonEmpty) {
       val icons = items.map { item =>
         val face = TrayIcon.view(item, state, bar.traySize.toFloat)
         val activate = if (item.menuOnly) TrayMenu(item) else TrayClick(item, false)
-        val selected = opened.exists(_.tray.exists(_.item.id == item.id))
-        widgets
-          .button("item-" + item.id, activate)(face)
+        button("item-" + item.id, activate, 12)(face)
           .height(27)
-          .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), 12))
-          .value(if (selected) 1 else 0)
           .tip(TrayIcon.title(item, state))
           .onSecondary(TrayMenu(item))
           .onMiddle(TrayClick(item, true))
       }
       val more = Option.when(trayLayout.more.nonEmpty) {
         val overflow = items.nonEmpty
-        val selected = opened.exists(p => p.trayOverflow == overflow && p.tray.forall(_.fromList))
-        val color = if (selected) p.accent else p.muted
-        widgets
-          .button("tray-more", if (overflow) TrayOverflow else Toggle(Panel.Tray))(
-            if (overflow) label(s"+${trayLayout.more.size}", Font(12, 600), color, Align.Center)
-            else icon(Icons.apps, 17, color)
-          )
+        button("tray-more", if (overflow) TrayOverflow else Toggle(Panel.Tray), 12)(
+          if (overflow) label(s"+${trayLayout.more.size}", Font(12, 600), p.muted, Align.Center)
+          else icon(Icons.apps, 17, p.muted)
+        )
           .height(27)
-          .behind((c, r, s) => c.rect(r, p.surface.fade(s.value), 12))
-          .value(if (selected) 1 else 0)
           .onSecondary(TraySettings)
           .tip(
             if (overflow) words("More apps", "更多应用") else words("System tray", "系统托盘"),
@@ -306,12 +296,13 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
           )
       }
       val all = icons ++ more
-      Piece(column()(all*).keyed("tray"), all.size * 27f)
+      Piece(indicate("tray", widgets.radius)(column()(all*).keyed("tray")), all.size * 27f)
     }
   }
 
   private def build(module: Module, count: Int): Option[Piece] = module match {
     case Module.Launcher =>
+      val inHub = popup.exists(_.panel.inHub)
       val target = bar.menuTab match {
         case MenuTab.Home => Panel.Home
         case MenuTab.Launcher => Panel.Launcher
@@ -331,12 +322,12 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
           glyph
             .keyed("launcher")
             .pressable
-            .value(if (popup.exists(_.inHub)) 1 else 0)
-            .onClick(Toggle(if (popup.exists(_.inHub)) Panel.Home else target))
+            .value(if (inHub) 1 else 0)
+            .onClick(Toggle(if (inHub) Panel.Home else target))
             .onSecondary(Overview)
             .onMiddle(Toggle(Panel.Settings))
             .tip(
-              if (popup.exists(_.inHub)) words.close else words("Main menu", "主菜单"),
+              if (inHub) words.close else words("Main menu", "主菜单"),
               if (state.desktop.connected) words("RMB  Overview    MMB  Settings", "右键 总览    中键 设置")
               else words("Middle-click for settings", "中键 设置"),
             ),
@@ -346,22 +337,22 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     case Module.Workspaces => Option.when(spaces.nonEmpty)(workspaces(count))
     case Module.Windows =>
       Option.when(state.desktop.connected && bounds.h >= 570) {
-        val tip = state.desktop.activeWindow(output).fold(words.windows)(_.title)
+        val active = state.desktop.activeWindow(output)
+        val tip = active.fold(words.windows)(_.title)
+        val face = active.filter(_ => bar.windowIcon) match {
+          case Some(window) =>
+            val app = window.app
+            val file = state.appIcon(app)
+            paint(side, side) { (c, r, _) =>
+              val area = r.center(21, 21)
+              if (!file.exists(f => c.image(f, area))) Icons.symbol(c, app, app, area, p.text)
+            }
+          case None => icon(Icons.windows, 19, p.muted)
+        }
         Piece(
-          (if (bar.windowIcon && state.desktop.activeWindow(output).nonEmpty) {
-             val app = state.desktop.activeWindow(output).get.app
-             val file = state.appIcon(app)
-             widgets
-               .button("windows", Toggle(Panel.Windows))(paint(side, side) { (c, r, _) =>
-                 val bounds = r.center(21, 21)
-                 if (!file.exists(f => c.image(f, bounds)))
-                   Icons.symbol(c, app, app, bounds, p.text)
-               })
-               .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), widgets.radius))
-               .value(if (popup.contains(Panel.Windows)) 1 else 0)
-           } else button("windows", Icons.windows, tip, Panel.Windows, p.muted))
-          .tip(tip, words("Right-click for overview", "右键 总览"))
-          .onSecondary(Overview),
+          button("windows", Toggle(Panel.Windows))(face)
+            .tip(tip, words("Right-click for overview", "右键 总览"))
+            .onSecondary(Overview),
           side,
         )
       }
@@ -374,12 +365,13 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
           ),
           Option.when(track.canGoBack || track.canGoNext)(words("Scroll  Tracks", "滚轮 切歌")),
         ).flatten.mkString("    ")
-        val media = paint(side, side) { (c, r, s) =>
-          c.circle(r.cx, r.cy, side / 2, p.secondary.opacity(.14f + s.hover * .09f + s.value * .2f))
+        val face = paint(side, side) { (c, r, _) =>
           val cover = bar.mediaCover && track.art.exists(file =>
             c.saved {
-              c.roundClip(r, side / 2)
-              c.image(file, r, cover = true)
+              val size = (r.w.min(r.h) - 8).max(1)
+              val art = r.center(size, size)
+              c.roundClip(art, size / 2)
+              c.image(file, art, cover = true)
             }
           )
           if (!cover)
@@ -389,10 +381,9 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
               p.secondary,
               if (track.playing) 1.8f else 0,
             )
-        }.keyed("media")
-          .pressable
-          .value(if (popup.contains(Panel.Media)) 1 else 0)
-          .onClick(Toggle(Panel.Media))
+        }
+        val media = button("media", Toggle(Panel.Media), side / 2)(face)
+          .surface(p.secondary.opacity(.14f), side / 2)
           .onSecondary(Playback(Transport.PlayPause))
           .onStep(d => Playback(if (d > 0) Transport.Next else Transport.Previous))
           .tip(track.title, gestures)
@@ -416,10 +407,7 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
                 .ring(stats.memory.percent.getOrElse(0) / 100f, 16, p.secondary, 3, animate = false),
             )
         Piece(
-          widgets
-            .button("stats", Toggle(Panel.Performance))(rings)
-            .behind((c, r, s) => c.rect(r, p.accent.opacity(.16f * s.value), widgets.radius))
-            .value(if (popup.contains(Panel.Performance)) 1 else 0)
+          button("stats", Toggle(Panel.Performance))(rings)
             .tip(s"CPU $cpu   ·   RAM $memory"),
           side,
         )
@@ -428,17 +416,13 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
     case Module.Notifications if !state.notificationServer && state.inbox.entries.isEmpty => None
     case Module.Notifications =>
       val count = state.inbox.unread
-      val control = button(
-        "notifications",
-        if (state.inbox.quiet) Icons.moon else Icons.bell,
-        if (count > 0) words.unread(count)
-        else if (state.inbox.quiet) words.quiet
-        else words.notifications,
-        Panel.Notifications,
-        if (state.inbox.quiet) p.secondary else p.text,
-        gestures =
-          if (state.inbox.quiet) words("Right-click to turn off Do Not Disturb", "右键 关闭勿扰")
-          else words("Right-click for Do Not Disturb", "右键 开启勿扰"),
+      val quiet = state.inbox.quiet
+      val control = button("notifications", Toggle(Panel.Notifications))(
+        icon(if (quiet) Icons.moon else Icons.bell, 19, if (quiet) p.secondary else p.text)
+      ).tip(
+        if (count > 0) words.unread(count) else if (quiet) words.quiet else words.notifications,
+        if (quiet) words("Right-click to turn off Do Not Disturb", "右键 关闭勿扰")
+        else words("Right-click for Do Not Disturb", "右键 开启勿扰"),
       ).onSecondary(DoNotDisturb)
       val dot = paint(side, side) { (c, r, _) =>
         if (count > 0 && bar.unreadCount) {
@@ -456,7 +440,8 @@ private[waike] final class Rail(state: Model, output: String, size: Size) {
       Some(Piece(stack(control, dot), side))
     case Module.Status => Some(status)
     case Module.Session =>
-      Some(Piece(button("session", Icons.power, words.session, Panel.Session, p.warm), side))
+      val control = button("session", Toggle(Panel.Session))(icon(Icons.power, 19, p.warm))
+      Some(Piece(control.tip(words.session), side))
   }
 
   def view: View[Message] = {

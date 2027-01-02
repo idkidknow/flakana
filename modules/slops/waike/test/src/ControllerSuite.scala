@@ -374,6 +374,7 @@ class ControllerSuite extends FunSuite {
         s"$panel: $r on $size",
       )
       assertEquals(if (side == Side.Left) r.x - edge.right else edge.x - r.right, 0f)
+      if (panel == Panel.Settings) assertEquals(r.cy, size.h / 2)
       if (state.popup.exists(_.searchable)) assert(screen.sheet.editing)
     }
   }
@@ -1042,6 +1043,13 @@ class ControllerSuite extends FunSuite {
     screen.pointer(screen.rail, Point(edge.x + 1, edge.cy), 1)
     screen.button(PointerButton.Primary, true)
     assertEquals(screen.button(PointerButton.Primary, false), Some(Message.Close))
+  }
+
+  test("only panels dismissed by the quick settings button mark the status group") {
+    for (panel <- Panel.values) {
+      val popup = Popup(output, panel)
+      assertEquals(Rail.anchor(popup).contains("status"), popup.toggledBy(Panel.Controls), panel)
+    }
   }
 
   test("toggling a parent dismisses its subpanel, while Show goes back") {
